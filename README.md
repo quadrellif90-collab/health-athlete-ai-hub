@@ -21,7 +21,7 @@ Plancia multiutente per atleta, coach e squadre: Google OAuth via Nhost, integra
 ## Architettura
 
 - **App**: Node 22 senza dipendenze (`server.mjs`) + SPA React/Vite in `web/` (build in `web/dist`, servita dal server). `Dockerfile` per FreeMilk/Render.
-- **Database e auth**: Nhost (free) — GraphQL + Auth (Google OAuth, PKCE). Schema versionato in `nhost/migrations/default/` e permessi Hasura in `nhost/metadata/`; migrazioni e metadata vanno applicati a Nhost prima del deploy.
+- **Database e auth**: Nhost (free) — GraphQL + Auth (Google OAuth, PKCE). Schema versionato in `nhost/migrations/default/` e permessi Hasura in `nhost/metadata/`; migrazioni e metadata vanno applicati a Nhost prima del deploy. Verifica live: le tabelle applicative esistono nel database, ma non sono ancora esposte nel GraphQL API; non inserire dati personali finché metadata e permessi non sono verificati.
 - **Accesso ai dati**: le richieste personali usano il JWT Nhost dell'utente e i filtri `X-Hasura-User-Id`. Il server usa `NHOST_GRAPHQL_ADMIN_SECRET` solo lato server per flussi privilegiati (coach/team, job, MCP) e per leggere o scrivere credenziali provider cifrate con filtro esplicito sull'utente. Nessun accesso PostgreSQL diretto all'avvio o nelle API.
 - **Cifratura**: in produzione `TOKEN_ENCRYPTION_KEY` è obbligatoria e deve codificare 32 byte (64 caratteri esadecimali o Base64). I dati cifrati con la precedente derivazione dalla URL DB restano leggibili durante la transizione; le nuove cifrature usano solo la chiave dedicata.
 - **Sessione**: dopo il login Google il server scambia il codice PKCE con Nhost, verifica l'utente e salva la sessione in un cookie `hah_session` cifrato AES-256-GCM, HttpOnly, SameSite=Lax.

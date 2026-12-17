@@ -81,7 +81,7 @@ Wellness Project fa logging, 8 coach, 21 fonti e analisi; gratis. Il nostro valo
 ## Priorità dei gap (aggiornata)
 
 1. **P0 — cibo e barcode**: Open Food Facts diretto; porzioni, micro, ricette; chiude il gap MacroFactor/Cronometer senza abbonamento.
-2. **P0 — cloud e cron**: migrazione e metadata Nhost versionati; applicazione live e permessi da verificare (`user_state`); sync incrementale; cron (`POST /api/cron`); Resend; Sentry; test.
+2. **P0 — cloud e cron**: tabelle Nhost presenti ma non esposte nel GraphQL API; metadata e permessi Hasura ancora da applicare/verificare; sync incrementale; cron (`POST /api/cron`); Resend; Sentry; test.
 3. **P0 — spesa adattiva**: trend peso + diario + check-in settimanale; etichetta "stima".
 4. **P0 — builder, piani e piano/fatto**: resta il gap principale con TrainingPeaks; push su Intervals; stream REST per il confronto.
 5. **P1 — recupero**: Wellness Project/AI + Vitals/Garmin MCP per sonno, HRV, readiness, Body Battery; check-in manuale; malattia/infortunio.
