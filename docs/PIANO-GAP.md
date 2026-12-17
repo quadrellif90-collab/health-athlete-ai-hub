@@ -25,15 +25,15 @@ Gap principale: i dati sono ancora molto "di giornata"; mancano il livello nutri
 
 ### P0 — chiudere adesso (senza questi la plancia non è affidabile)
 
-1. **Cloud e sync affidabili.** Applicare `sc_state`; aggiungere `sc_sync_runs` con stato, durata, errori, range; primo sync 90 giorni wellness/60 attività, poi incrementale 7 giorni; dedup per id; rate limit e backoff; retry; normalizzare il confine giorno UTC (peso/pressione HUAWEI prima delle 08:00 finisce sul giorno prima); snapshot settimanale di backup; import JSON oltre all'export; "cancella tutti i dati".
-2. **Cron e notifiche.** Cron notturno gratuito (GitHub Actions o Supabase pg_cron/Edge Function) che chiama `/api/sync`; recap settimanale via Resend (free tier); promemoria del giorno prima delle sedute dure; alert readiness bassa; log dei run; niente abbonamenti.
+1. **Cloud e sync affidabili.** Schema, migrazione e metadata Nhost versionati; applicazione live e permessi da verificare (`user_state`); `sync_runs` con stato, durata, errori, range; primo sync 90 giorni wellness/60 attività, poi incrementale 7 giorni; dedup per id; rate limit e backoff; retry; normalizzare il confine giorno UTC (peso/pressione HUAWEI prima delle 08:00 finisce sul giorno prima); snapshot settimanale di backup; import JSON oltre all'export; "cancella tutti i dati".
+2. **Cron e notifiche.** Cron notturno gratuito in-process (03–05) e `POST /api/cron` con header `x-cron-key` contenente il segreto dedicato `CRON_SECRET` (mai nella URL); recap settimanale domenica sera via Resend (free tier); promemoria del giorno prima delle sedute dure; alert readiness bassa; log dei run; niente abbonamenti.
 3. **Database cibo e barcode.** Proxy server su Open Food Facts (API gratuita, senza chiave): ricerca per nome, lookup per barcode, valori per 100 g, Nutri-Score, NOVA, micronutrienti; porzioni e unità; cibi personalizzati; ricette; pasti salvati. Input barcode manuale sempre; fotocamera dove il browser supporta `BarcodeDetector`, altrimenti niente promesse.
 4. **Spesa energetica adattiva e check-in.** Trend peso EWMA (7/14 giorni) + media diario 14 giorni; stima TDEE = media assunzioni + variazione peso × 7700 kcal / giorni; check-in settimanale (domenica) che corregge il target di ±100–200 kcal con guardrail; fallback BMR/passi/formula se cibo incompleto; etichetta sempre "stima" e intervallo di confidenza, mai spacciata per Macrofactor.
 5. **Builder allenamenti e calendario.** Intervalli a tempo/distanza, ripetute, riscaldamento/defaticamento, target %FTP, LTHR, passo o RPE, carico/intensità stimati; libreria, piani, fasi; approvazione prima di scrivere; push su calendario Intervals.icu via REST (sincronizza Garmin/Wahoo/Zwift/HUAWEI); correzioni, riprese, note e disponibilità settimanale.
 6. **Piano contro fatto.** Scaricare stream, intervalli e lap da Intervals REST (non solo MCP); confrontare i passi pianificati con l'attività; mostrare fatto/mancato/parziale, FC, potenza/passo, deriva FC, decoupling, efficienza; non è disponibile step-by-step via MCP: lo facciamo noi con i dati REST.
 7. **Recupero e salute.** Grafici sonno (ore, qualità, punteggio), HRV (baseline 7/28/42 giorni, z-score), FC a riposo, readiness (Intervals o stima), check-in soggettivo (fatica, indolenzimento, stress, umore) scritto su Intervals REST e in locale; malattia/infortunio/ferie come eventi calendario; Body Battery e training readiness Garmin via missingmcp in chat (in app solo se esponiamo un client MCP con OAuth).
-8. **Qualità e sicurezza.** Test con `node:test` per calcoli e normalizzazione; CI GitHub Actions; Sentry (DSN in env, endpoint server per errori client); passcode opzionale; PWA manifest/icona/offline; revisione accessibilità; privacy e dati esportabili; non salvare mai l'API key in `sc_state`.
-9. **Chiavi per il cron.** Per il cron notturno servono `INTERVALS_API_KEY` e `INTERVALS_ATHLETE_ID` lato server (env) oppure Supabase Vault; la plancia continua a usare localStorage per il sync manuale. Decidere una sola fonte.
+8. **Qualità e sicurezza.** Test con `node:test` per calcoli e normalizzazione; CI GitHub Actions; Sentry (DSN in env, endpoint server per errori client); passcode opzionale; PWA manifest/icona/offline; revisione accessibilità; privacy e dati esportabili; non salvare mai l'API key in `user_state`.
+9. **Chiavi per il cron.** Il sync notturno usa le connessioni Intervals.icu cifrate sul server (`integration_connections`); `RESEND_API_KEY` è opzionale per il recap. In produzione la cifratura usa `TOKEN_ENCRYPTION_KEY` esplicita; i cifrati legacy derivati dalla URL DB sono letti solo per la transizione. La plancia usa lo stesso sync anche a mano. Una sola fonte.
 
 ### P1 — colmare i gap di profondità (parità con le migliori)
 
@@ -56,7 +56,7 @@ Gap principale: i dati sono ancora molto "di giornata"; mancano il livello nutri
 
 ## Roadmap a fette
 
-- **Fetta 1 — Cloud affidabile.** Migrazione applicata, `sc_sync_runs`, sync incrementale, cron, recap email, test normalizzazione. Fatto quando: dopo 3 giorni di sync il cloud è aggiornato, nessun duplicato, il peso HUAWEI del giorno prima è normalizzato, l'API key non è nel cloud.
+- **Fetta 1 — Cloud affidabile.** Applicare e verificare migrazione e metadata Nhost, `sync_runs`, sync incrementale, cron, recap email e test normalizzazione. Fatto quando: dopo 3 giorni di sync il cloud è aggiornato, nessun duplicato, il peso HUAWEI del giorno prima è normalizzato, l'API key non è nel cloud.
 - **Fetta 2 — Cibo.** Open Food Facts (ricerca + barcode), porzioni, micro, ricette, cibi personalizzati. Fatto quando: barcode → pasto → macro e micro in diario; pasto salvato tra i preferiti; ricetta riusabile.
 - **Fetta 3 — Spesa adattiva.** Trend peso + diario + check-in settimanale. Fatto quando: con 14 giorni di dati mostra TDEE stimato, range e correzione settimanale; senza dati torna alla formula.
 - **Fetta 4 — Builder.** Builder strutturato, libreria, piani, push su Intervals.icu. Fatto quando: 3 × 10′ a soglia creata, caricata sul calendario e visibile su Garmin/Wahoo/Zwift; piano approvato e scritto.
@@ -76,8 +76,8 @@ Gap principale: i dati sono ancora molto "di giornata"; mancano il livello nutri
 
 ## Decisioni
 
-- **Cron**: GitHub Actions (minuti gratis su repo pubblico) oppure Supabase pg_cron + Edge Function; scegliere dove stanno i segreti.
-- **API key Intervals**: localStorage per il sync manuale; env server (`INTERVALS_API_KEY`, `INTERVALS_ATHLETE_ID`) o Vault per il cron; mai in `sc_state`.
+- **Cron**: sync notturno in-process (03–05) e `POST /api/cron` con header `x-cron-key` contenente il valore di `CRON_SECRET` (mai nella URL, solo POST); il recap settimanale parte la domenica sera se `RESEND_API_KEY` è impostata.
+- **API key Intervals**: salvata cifrata in `integration_connections` dall'utente (Integrazioni); mai nel browser né in `user_state`; il cron la decifra sul server.
 - **Cibo**: Open Food Facts + cibi personalizzati; Nutrition MCP e Garmin food log restano in chat, senza doppio conteggio.
 - **Garmin**: missingmcp in chat come optional; niente credenziali Garmin in app; Body Battery/readiness Garmin in app solo con client MCP OAuth in futuro.
 - **Hosting**: Render free per la web app; PWA, niente app nativa.

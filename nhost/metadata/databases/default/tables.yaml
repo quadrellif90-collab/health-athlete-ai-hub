@@ -1,0 +1,326 @@
+- table:
+    name: profiles
+    schema: public
+  select_permissions:
+    - role: user
+      permission:
+        columns: [id, email, display_name, mode, locale, created_at, updated_at]
+        filter:
+          id:
+            _eq: X-Hasura-User-Id
+  insert_permissions:
+    - role: user
+      permission:
+        check:
+          id:
+            _eq: X-Hasura-User-Id
+        set:
+          id: X-Hasura-User-Id
+        columns: [email, display_name]
+  update_permissions:
+    - role: user
+      permission:
+        columns: [email, display_name, mode, locale]
+        filter:
+          id:
+            _eq: X-Hasura-User-Id
+  delete_permissions:
+    - role: user
+      permission:
+        filter:
+          id:
+            _eq: X-Hasura-User-Id
+
+- table:
+    name: athlete_profiles
+    schema: public
+  select_permissions:
+    - role: user
+      permission:
+        columns: [user_id, sex, birth_year, height_cm, weight_kg, hr_max, ftp]
+        filter:
+          user_id:
+            _eq: X-Hasura-User-Id
+
+- table:
+    name: coach_profiles
+    schema: public
+  select_permissions:
+    - role: user
+      permission:
+        columns: [user_id, bio, sports, public_slug, public_enabled]
+        filter:
+          user_id:
+            _eq: X-Hasura-User-Id
+
+- table:
+    name: coaching_rules
+    schema: public
+  select_permissions:
+    - role: user
+      permission:
+        columns: [user_id, rules, updated_at]
+        filter:
+          user_id:
+            _eq: X-Hasura-User-Id
+  insert_permissions:
+    - role: user
+      permission:
+        check:
+          user_id:
+            _eq: X-Hasura-User-Id
+        set:
+          user_id: X-Hasura-User-Id
+        columns: [rules]
+  update_permissions:
+    - role: user
+      permission:
+        columns: [rules]
+        filter:
+          user_id:
+            _eq: X-Hasura-User-Id
+
+- table:
+    name: teams
+    schema: public
+- table:
+    name: team_members
+    schema: public
+- table:
+    name: coach_athlete_links
+    schema: public
+- table:
+    name: consents
+    schema: public
+- table:
+    name: integration_connections
+    schema: public
+  select_permissions:
+    - role: user
+      permission:
+        columns: [id, user_id, provider, category, auth_type, athlete_ref, scopes, status, last_sync_at, last_error, created_at, updated_at]
+        filter:
+          user_id:
+            _eq: X-Hasura-User-Id
+  insert_permissions:
+    - role: user
+      permission:
+        check:
+          user_id:
+            _eq: X-Hasura-User-Id
+        set:
+          user_id: X-Hasura-User-Id
+        columns: [provider, category, auth_type, athlete_ref, scopes, status, last_sync_at, last_error]
+  update_permissions:
+    - role: user
+      permission:
+        columns: [category, auth_type, athlete_ref, scopes, status, last_sync_at, last_error, updated_at]
+        filter:
+          user_id:
+            _eq: X-Hasura-User-Id
+  delete_permissions:
+    - role: user
+      permission:
+        filter:
+          user_id:
+            _eq: X-Hasura-User-Id
+
+- table:
+    name: sync_runs
+    schema: public
+- table:
+    name: activities
+    schema: public
+  select_permissions:
+    - role: user
+      permission:
+        columns: [id, user_id, date, start_time, type, sport_group, name, distance_km, moving_min, elevation_m, avg_hr, avg_power, load, description, source, source_id, created_at]
+        filter:
+          user_id:
+            _eq: X-Hasura-User-Id
+- table:
+    name: wellness
+    schema: public
+  select_permissions:
+    - role: user
+      permission:
+        columns: [user_id, date, sleep_hours, sleep_quality, hrv, resting_hr, weight_kg, steps, ctl, atl, readiness, fatigue, soreness, stress, mood, notes, source, updated_at]
+        filter:
+          user_id:
+            _eq: X-Hasura-User-Id
+- table:
+    name: events
+    schema: public
+  select_permissions:
+    - role: user
+      permission:
+        columns: [id, user_id, date, start_time, name, category, type, load, moving_min, description, source, source_id, created_at]
+        filter:
+          user_id:
+            _eq: X-Hasura-User-Id
+- table:
+    name: foods
+    schema: public
+  select_permissions:
+    - role: user
+      permission:
+        columns: [id, user_id, name, brand, barcode, kcal, protein, carbs, fat, fiber, sugar, sodium, saturated_fat, caffeine, per, source, created_at]
+        filter:
+          user_id:
+            _eq: X-Hasura-User-Id
+- table:
+    name: meals
+    schema: public
+  select_permissions:
+    - role: user
+      permission:
+        columns: [id, user_id, date, meal, name, kcal, protein, carbs, fat, fiber, sugar, sodium, food_id, created_at]
+        filter:
+          user_id:
+            _eq: X-Hasura-User-Id
+- table:
+    name: body_measurements
+    schema: public
+  select_permissions:
+    - role: user
+      permission:
+        columns: [id, user_id, date, weight_kg, waist_cm, chest_cm, hips_cm, notes, created_at]
+        filter:
+          user_id:
+            _eq: X-Hasura-User-Id
+- table:
+    name: notes
+    schema: public
+  select_permissions:
+    - role: user
+      permission:
+        columns: [id, user_id, date, text, created_at]
+        filter:
+          user_id:
+            _eq: X-Hasura-User-Id
+- table:
+    name: ai_providers
+    schema: public
+  select_permissions:
+    - role: user
+      permission:
+        columns: [id, user_id, name, kind, base_url, model, created_at]
+        filter:
+          user_id:
+            _eq: X-Hasura-User-Id
+  insert_permissions:
+    - role: user
+      permission:
+        check:
+          user_id:
+            _eq: X-Hasura-User-Id
+        set:
+          user_id: X-Hasura-User-Id
+        columns: [name, kind, base_url, model]
+  update_permissions:
+    - role: user
+      permission:
+        columns: [kind, base_url, model]
+        filter:
+          user_id:
+            _eq: X-Hasura-User-Id
+  delete_permissions:
+    - role: user
+      permission:
+        filter:
+          user_id:
+            _eq: X-Hasura-User-Id
+
+- table:
+    name: chat_threads
+    schema: public
+  select_permissions:
+    - role: user
+      permission:
+        columns: [id, user_id, title, provider_id, created_at, updated_at]
+        filter:
+          user_id:
+            _eq: X-Hasura-User-Id
+  insert_permissions:
+    - role: user
+      permission:
+        check:
+          user_id:
+            _eq: X-Hasura-User-Id
+        set:
+          user_id: X-Hasura-User-Id
+        columns: [title, provider_id]
+  update_permissions:
+    - role: user
+      permission:
+        columns: [title, provider_id, updated_at]
+        filter:
+          user_id:
+            _eq: X-Hasura-User-Id
+  delete_permissions:
+    - role: user
+      permission:
+        filter:
+          user_id:
+            _eq: X-Hasura-User-Id
+- table:
+    name: chat_messages
+    schema: public
+  select_permissions:
+    - role: user
+      permission:
+        columns: [id, thread_id, user_id, role, content, created_at]
+        filter:
+          user_id:
+            _eq: X-Hasura-User-Id
+  insert_permissions:
+    - role: user
+      permission:
+        check:
+          user_id:
+            _eq: X-Hasura-User-Id
+        set:
+          user_id: X-Hasura-User-Id
+        columns: [thread_id, role, content]
+  delete_permissions:
+    - role: user
+      permission:
+        filter:
+          user_id:
+            _eq: X-Hasura-User-Id
+
+- table:
+    name: audit_log
+    schema: public
+- table:
+    name: user_state
+    schema: public
+  select_permissions:
+    - role: user
+      permission:
+        columns: [user_id, data, updated_at]
+        filter:
+          user_id:
+            _eq: X-Hasura-User-Id
+  insert_permissions:
+    - role: user
+      permission:
+        check:
+          user_id:
+            _eq: X-Hasura-User-Id
+        set:
+          user_id: X-Hasura-User-Id
+        columns: [data]
+  update_permissions:
+    - role: user
+      permission:
+        columns: [data]
+        filter:
+          user_id:
+            _eq: X-Hasura-User-Id
+  delete_permissions:
+    - role: user
+      permission:
+        filter:
+          user_id:
+            _eq: X-Hasura-User-Id

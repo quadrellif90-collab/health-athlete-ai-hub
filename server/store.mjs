@@ -1,0 +1,425 @@
+import crypto from 'node:crypto';
+import { inviteCode } from './security.mjs';
+import { graphQLRequest, graphqlEndpoint } from './nhost-graphql.mjs';
+
+const DEMO = {
+  athlete: '00000000-0000-4000-8000-000000000001',
+  coach: '00000000-0000-4000-8000-000000000002',
+  owner: '00000000-0000-4000-8000-000000000003'
+};
+
+let isGraphQL = false;
+let mem = null;
+const iso = (d = new Date()) => d.toISOString();
+const day = (offset = 0) => {
+  const d = new Date();
+  d.setDate(d.getDate() + offset);
+  return d.toISOString().slice(0, 10);
+};
+const id = () => crypto.randomUUID();
+const rnd = (i, salt = 1) => {
+  const x = Math.sin((i + 1) * 12.9898 * salt) * 43758.5453;
+  return x - Math.floor(x);
+};
+const round1 = (v) => Math.round(Number(v) * 10) / 10;
+const rows = (data, key) => Array.isArray(data?.[key]) ? data[key] : [];
+
+export function demoIds() { return DEMO; }
+export function isDemoId(userId) { return String(userId || '').startsWith('00000000-0000-4000-8000-'); }
+export function isGraphQLMode() { return isGraphQL; }
+
+export function defaultState() {
+  return {
+    profile: { name: '', sex: 'M', birthYear: 1990, heightCm: 175, weightKg: 75, hrMax: null, ftp: null, lthr: null, thresholdPaceSecPerKm: null, lt1Watts: null },
+    diet: { goal: 'performance', proteinPerKg: 1.8, fatPerKg: 0.9, waterTargetMl: 2500, phase: 'normal', dietStyle: 'onnivoro', caffeinePerDayMg: 0, weeklyWeighIns: 4 },
+    rules: '', nutrition: {}, body: { measurements: [] }, foods: [],
+    intervals: { fetchedAt: null, wellness: [], activities: [], events: [] },
+    preferences: { units: 'metric', weekStart: 'monday' }, workouts: [], analyses: [], gear: [], strength: [],
+    races: [], focuses: [], weather: null, availability: {}, coach: { customRules: [], proposals: [] }
+  };
+}
+
+function clampInt(v, a, b) { return Math.max(a, Math.min(b, Math.round(Number(v) || a))); }
+function demoState() {
+  const st = defaultState();
+  st.profile = { name: 'Siviglino', sex: 'M', birthYear: 1988, heightCm: 178, weightKg: 75, hrMax: 188, ftp: 285 };
+  st.diet = { goal: 'performance', proteinPerKg: 1.9, fatPerKg: 0.9, waterTargetMl: 2800 };
+  st.rules = 'Domenica uscita lunga in Z2. Mai due giorni duri di fila. Mercoledì qualità: soglia o intervalli. Venerdì facile o riposo se la forma è sotto -10.';
+  const wellness = [];
+  const activities = [];
+  for (let i = 13; i >= 0; i--) {
+    const d = day(-i);
+    const dow = new Date(d + 'T12:00:00').getDay();
+    let load = 0; let type = 'Ride'; let name = 'Recupero Z1'; let distanceKm = 28; let movingMin = 60; let elevationM = 180; let avgHr = 126; let avgPower = 145;
+    if (i > 0) {
+      if (dow === 0) { load = 112; name = 'Lungo Z2'; distanceKm = 76; movingMin = 190; elevationM = 520; avgHr = 131; avgPower = 168; }
+      else if (dow === 3) { load = 82; name = 'Soglia 3 × 10'; distanceKm = 42; movingMin = 84; elevationM = 140; avgHr = 154; avgPower = 222; }
+      else if (dow === 6) { load = 48; type = 'Run'; name = 'Corsa facile'; distanceKm = 9; movingMin = 48; elevationM = 70; avgHr = 144; avgPower = null; }
+      else if (dow === 2 || dow === 4) { load = 30; name = 'Recupero Z1'; distanceKm = 22; movingMin = 48; elevationM = 90; avgHr = 118; avgPower = 126; }
+      else { load = 0; name = ''; }
+    }
+    const ctl = 44 + i * 0.16; const atl = 46 + Math.sin(i / 2) * 5;
+    wellness.push({ date: d, sleepHours: round1(7.1 + (rnd(i, 11) - 0.5) * 1.4), sleepQuality: rnd(i, 12) < 0.32 ? 1 : rnd(i, 12) < 0.62 ? 2 : rnd(i, 12) < 0.85 ? 3 : 4, hrv: Math.round(61 + (rnd(i, 13) - 0.5) * 13), restingHr: Math.round(49 + (rnd(i, 14) - 0.5) * 5), weightKg: round1(75.6 - i * 0.015 + (rnd(i, 15) - 0.5) * 0.25), steps: 6800 + Math.round(rnd(i, 16) * 5200), ctl: round1(ctl), atl: round1(atl), readiness: null, fatigue: clampInt(1 + Math.round(rnd(i, 17) * 2), 1, 4), soreness: clampInt(1 + Math.round(rnd(i, 18) * 2), 1, 4), stress: 1 + Math.round(rnd(i, 19) * 2), mood: 1, notes: null, source: 'demo' });
+    if (load > 0 && i > 0) activities.push({ id: 'demo-a-' + i, date: d, time: dow === 0 ? '08:30' : '07:30', type, sportGroup: type === 'Run' ? 'Corsa' : 'Bici', name, distanceKm, movingMin, elevationM, avgHr, avgPower, load, description: '', source: 'demo', sourceId: 'demo-' + i });
+  }
+  st.intervals = { fetchedAt: iso(), wellness, activities, events: [
+    { id: 'demo-e-1', date: day(0), startTime: '18:00', name: 'Soglia 3 × 10', category: 'WORKOUT', type: 'Ride', load: 82, movingMin: 80, description: 'Riscaldamento 20′, 3 × 10′ a soglia con 5′ recupero.', source: 'demo', sourceId: 'demo-e-1' },
+    { id: 'demo-e-2', date: day(2), startTime: '08:30', name: 'Lungo Z2', category: 'WORKOUT', type: 'Ride', load: 115, movingMin: 180, description: '3 ore in Z2, cadenza 85–90.', source: 'demo', sourceId: 'demo-e-2' },
+    { id: 'demo-e-3', date: day(4), startTime: '18:30', name: 'Forza, gambe', category: 'WORKOUT', type: 'WeightTraining', load: 38, movingMin: 50, description: 'Squat, affondi, hip thrust, core. Serie 4 × 6.', source: 'demo', sourceId: 'demo-e-3' }
+  ] };
+  st.nutrition[day(0)] = { meals: [
+    { id: 'dm1', meal: 'colazione', name: 'Yogurt greco 170 g', kcal: 100, protein: 17, carbs: 6, fat: 0 },
+    { id: 'dm2', meal: 'colazione', name: 'Banana', kcal: 90, protein: 1, carbs: 23, fat: 0 },
+    { id: 'dm3', meal: 'pranzo', name: 'Pasta 80 g', kcal: 280, protein: 10, carbs: 56, fat: 2 },
+    { id: 'dm4', meal: 'pranzo', name: 'Pollo 150 g', kcal: 250, protein: 46, carbs: 0, fat: 6 }
+  ], waterMl: 1500 };
+  st.body.measurements = [{ id: 'dbm1', date: day(0), weightKg: round1(75.6 - 13 * 0.015), waistCm: 82, chestCm: 98, hipsCm: 95, notes: 'mattino, a digiuno' }];
+  return st;
+}
+
+function seedMemory() {
+  mem = { profiles: new Map(), states: new Map(), connections: new Map(), links: new Map(), consents: new Map(), teams: new Map(), members: [], ai: new Map(), threads: new Map(), messages: [], audit: [] };
+  mem.profiles.set(DEMO.athlete, { id: DEMO.athlete, email: 'atleta@demo.local', displayName: 'Siviglino', mode: 'coach', locale: 'it' });
+  mem.profiles.set(DEMO.coach, { id: DEMO.coach, email: 'coach@demo.local', displayName: 'Coach Elena', mode: 'coach', locale: 'it' });
+  mem.profiles.set(DEMO.owner, { id: DEMO.owner, email: 'owner@demo.local', displayName: 'Riso Cycling Lab', mode: 'team', locale: 'it' });
+  mem.states.set(DEMO.athlete, demoState()); mem.states.set(DEMO.coach, defaultState()); mem.states.set(DEMO.owner, defaultState());
+  const linkId = 'link-demo-1';
+  mem.links.set(linkId, { id: linkId, coachId: DEMO.coach, athleteId: DEMO.athlete, status: 'active', inviteCode: null, createdAt: iso(), acceptedAt: iso(), revokedAt: null });
+  mem.consents.set(linkId, { linkId, scopes: [] });
+  const teamId = 'team-demo-1';
+  mem.teams.set(teamId, { id: teamId, name: 'Riso Cycling Lab', ownerId: DEMO.owner, inviteCode: 'DEMO2026', createdAt: iso() });
+  mem.members.push({ teamId, userId: DEMO.owner, role: 'owner' }, { teamId, userId: DEMO.coach, role: 'coach' }, { teamId, userId: DEMO.athlete, role: 'athlete' });
+  mem.connections.set(`${DEMO.athlete}:intervals`, { id: 'conn-demo-1', userId: DEMO.athlete, provider: 'intervals', category: 'training', authType: 'api_key', athleteRef: 'demo', encryptedSecret: null, encryptedToken: null, encryptedRefresh: null, scopes: ['WELLNESS_WRITE', 'ACTIVITIES_READ', 'CALENDAR_WRITE'], status: 'connected', lastSyncAt: iso(), lastError: null, demo: true });
+  mem.ai.set('ai-demo-local', { id: 'ai-demo-local', userId: DEMO.athlete, name: 'Coach locale', kind: 'local', baseUrl: null, model: 'rules', encryptedApiKey: null });
+}
+
+export async function initStore() {
+  if (graphqlEndpoint()) {
+    isGraphQL = true;
+    mem = null;
+    console.log('[store] Nhost GraphQL configurato');
+    return;
+  }
+  if (process.env.NODE_ENV !== 'production' && process.env.DEMO_MODE === 'true' && !process.env.NHOST_AUTH_URL && !process.env.NHOST_SUBDOMAIN) {
+    seedMemory();
+    console.log('[store] modalità demo locale esplicita');
+    return;
+  }
+  isGraphQL = false;
+  mem = null;
+  console.warn('[store] Nhost GraphQL non configurato; API dati disattivate.');
+}
+
+function requireMem() {
+  if (!mem) throw new Error('Memoria demo non attiva; configura Nhost GraphQL.');
+  return mem;
+}
+function requireGraphQL() {
+  if (!isGraphQL) throw new Error('Nhost GraphQL non configurato.');
+}
+function mapProfile(row) { return { id: row.id, email: row.email, displayName: row.display_name, mode: row.mode, locale: row.locale }; }
+function mapConnection(x) {
+  return { id: x.id, provider: x.provider, category: x.category, authType: x.auth_type, athleteRef: x.athlete_ref, encryptedSecret: x.encrypted_secret, encryptedToken: x.encrypted_token, encryptedRefresh: x.encrypted_refresh, scopes: x.scopes || [], status: x.status, lastSyncAt: x.last_sync_at, lastError: x.last_error };
+}
+function publicConnection(c) {
+  return { id: c.id, provider: c.provider, category: c.category, authType: c.authType, athleteRef: c.athleteRef, scopes: c.scopes || [], status: c.status, lastSyncAt: c.lastSyncAt, lastError: c.lastError, demo: !!c.demo };
+}
+function mapLink(x) {
+  return { id: x.id, coachId: x.coach_id, athleteId: x.athlete_id, status: x.status, inviteCode: x.invite_code, createdAt: x.created_at, acceptedAt: x.accepted_at, revokedAt: x.revoked_at };
+}
+
+export async function upsertProfile(user) {
+  const userId = String(user.id); const email = user.email || null; const name = user.displayName || user.name || email || 'Atleta';
+  if (!isGraphQL) {
+    const m = requireMem(); const old = m.profiles.get(userId);
+    const p = old ? { ...old, email: email || old.email, displayName: name || old.displayName } : { id: userId, email, displayName: name, mode: 'solo', locale: 'it' };
+    m.profiles.set(userId, p); if (!m.states.has(userId)) m.states.set(userId, defaultState()); return p;
+  }
+  requireGraphQL();
+  const data = await graphQLRequest(`mutation($object: profiles_insert_input!) { insert_profiles_one(object: $object, on_conflict: {constraint: profiles_pkey, update_columns: [email, display_name]}) { id email display_name mode locale } }`, { object: { email, display_name: name } });
+  return mapProfile(data.insert_profiles_one);
+}
+
+export function withDefaults(data) {
+  const base = defaultState();
+  if (!data || typeof data !== 'object') return base;
+  const out = { ...base, ...data };
+  out.profile = { ...base.profile, ...(data.profile || {}) }; out.diet = { ...base.diet, ...(data.diet || {}) };
+  out.body = { ...base.body, ...(data.body || {}) }; out.intervals = { ...base.intervals, ...(data.intervals || {}) };
+  out.preferences = { ...base.preferences, ...(data.preferences || {}) }; out.coach = { ...base.coach, ...(data.coach || {}) };
+  out.nutrition = data.nutrition && typeof data.nutrition === 'object' ? data.nutrition : {};
+  for (const key of ['workouts', 'analyses', 'gear', 'strength', 'races', 'focuses']) if (!Array.isArray(out[key])) out[key] = [];
+  return out;
+}
+
+export async function getState(userId) {
+  if (!isGraphQL) return withDefaults(requireMem().states.get(userId));
+  const data = await graphQLRequest('query($userId: uuid!) { user_state(where: {user_id: {_eq: $userId}}, limit: 1) { data } }', { userId });
+  return withDefaults(rows(data, 'user_state')[0]?.data);
+}
+export async function saveState(userId, data) {
+  const next = withDefaults(data);
+  if (!isGraphQL) { requireMem().states.set(userId, next); return; }
+  await graphQLRequest(`mutation($object: user_state_insert_input!) { insert_user_state_one(object: $object, on_conflict: {constraint: user_state_pkey, update_columns: [data]}) { user_id } }`, { object: { data: next } });
+}
+export async function updateProfile(userId, patch) {
+  if (!isGraphQL) {
+    const m = requireMem(); const p = m.profiles.get(userId) || { id: userId, displayName: 'Atleta', mode: 'solo', locale: 'it' };
+    const next = { ...p, ...(patch.displayName !== undefined ? { displayName: String(patch.displayName || '').slice(0, 80) } : {}), ...(patch.mode !== undefined ? { mode: String(patch.mode || 'solo') } : {}) };
+    m.profiles.set(userId, next); return next;
+  }
+  const set = {};
+  if (patch.displayName !== undefined) set.display_name = String(patch.displayName || '').slice(0, 80);
+  if (patch.mode !== undefined) set.mode = String(patch.mode || 'solo');
+  if (!Object.keys(set).length) return null;
+  const data = await graphQLRequest('mutation($userId: uuid!, $set: profiles_set_input!) { update_profiles(where: {id: {_eq: $userId}}, _set: $set) { returning { id email display_name mode locale } } }', { userId, set });
+  const row = rows(data.update_profiles, 'returning')[0]; return row ? mapProfile(row) : null;
+}
+
+export async function listConnections(userId) {
+  if (!isGraphQL) return [...requireMem().connections.values()].filter((c) => c.userId === userId).map(publicConnection);
+  const data = await graphQLRequest('query($userId: uuid!) { integration_connections(where: {user_id: {_eq: $userId}}, order_by: {provider: asc}) { id provider category auth_type athlete_ref scopes status last_sync_at last_error } }', { userId });
+  return rows(data, 'integration_connections').map((x) => ({ id: x.id, provider: x.provider, category: x.category, authType: x.auth_type, athleteRef: x.athlete_ref, scopes: x.scopes || [], status: x.status, lastSyncAt: x.last_sync_at, lastError: x.last_error }));
+}
+export async function getConnection(userId, provider) {
+  if (!isGraphQL) { const c = requireMem().connections.get(`${userId}:${provider}`); return c ? { ...c } : null; }
+  const data = await graphQLRequest('query($userId: uuid!, $provider: String!) { integration_connections(where: {user_id: {_eq: $userId}, provider: {_eq: $provider}}, limit: 1) { id user_id provider category auth_type athlete_ref encrypted_secret encrypted_token encrypted_refresh scopes status last_sync_at last_error } }', { userId, provider }, { admin: true });
+  const x = rows(data, 'integration_connections')[0]; return x ? { ...mapConnection(x), userId: x.user_id } : null;
+}
+export async function saveConnection(userId, provider, data) {
+  if (!isGraphQL) {
+    const m = requireMem(); const old = m.connections.get(`${userId}:${provider}`);
+    const c = { ...(old || {}), ...data, id: old?.id || id(), userId, provider };
+    m.connections.set(`${userId}:${provider}`, c); return publicConnection(c);
+  }
+  const old = await getConnection(userId, provider);
+  const object = { user_id: userId, provider, category: data.category || 'training', auth_type: data.authType || 'api_key', athlete_ref: data.athleteRef || null, encrypted_secret: data.encryptedSecret || old?.encryptedSecret || null, encrypted_token: data.encryptedToken || null, encrypted_refresh: data.encryptedRefresh || null, scopes: data.scopes || [], status: data.status || 'connected', last_sync_at: data.lastSyncAt || null, last_error: data.lastError || null };
+  await graphQLRequest(`mutation($object: integration_connections_insert_input!) { insert_integration_connections_one(object: $object, on_conflict: {constraint: integration_connections_user_id_provider_key, update_columns: [category, auth_type, athlete_ref, encrypted_secret, encrypted_token, encrypted_refresh, scopes, status, last_sync_at, last_error, updated_at] }) { id } }`, { object }, { admin: true });
+  return (await listConnections(userId)).find((x) => x.provider === provider);
+}
+export async function touchConnection(userId, provider, patch) {
+  if (!isGraphQL) { const m = requireMem(); const c = m.connections.get(`${userId}:${provider}`); if (c) { Object.assign(c, patch); m.connections.set(`${userId}:${provider}`, c); } return c ? publicConnection(c) : null; }
+  const set = { last_error: patch.lastError ?? null };
+  if (patch.status !== undefined) set.status = patch.status;
+  if (patch.lastSyncAt !== undefined) set.last_sync_at = patch.lastSyncAt;
+  await graphQLRequest('mutation($userId: uuid!, $provider: String!, $set: integration_connections_set_input!) { update_integration_connections(where: {user_id: {_eq: $userId}, provider: {_eq: $provider}}, _set: $set) { affected_rows } }', { userId, provider, set });
+  return (await listConnections(userId)).find((x) => x.provider === provider) || null;
+}
+export async function deleteConnection(userId, provider) {
+  if (!isGraphQL) { requireMem().connections.delete(`${userId}:${provider}`); return; }
+  await graphQLRequest('mutation($userId: uuid!, $provider: String!) { delete_integration_connections(where: {user_id: {_eq: $userId}, provider: {_eq: $provider}}) { affected_rows } }', { userId, provider });
+}
+export async function addSyncRun(userId, provider, status, counts, error) {
+  if (!isGraphQL) return;
+  try {
+    await graphQLRequest('mutation($object: sync_runs_insert_input!) { insert_sync_runs_one(object: $object) { id } }', { object: { user_id: userId, provider, status, finished_at: iso(), error: error || null, counts: counts || {} } }, { admin: true });
+  } catch { /* ignore */ }
+}
+export async function listIntervalsConnections() {
+  if (!isGraphQL) return [...requireMem().connections.values()].filter((c) => c.provider === 'intervals' && !c.demo).map((c) => ({ ...c }));
+  const data = await graphQLRequest('query { integration_connections(where: {provider: {_eq: "intervals"}}) { id user_id provider athlete_ref encrypted_secret status last_sync_at } }', {}, { admin: true });
+  return rows(data, 'integration_connections').map((x) => ({ id: x.id, userId: x.user_id, provider: x.provider, athleteRef: x.athlete_ref, encryptedSecret: x.encrypted_secret, status: x.status, lastSyncAt: x.last_sync_at }));
+}
+export async function listProfiles() {
+  if (!isGraphQL) return [...requireMem().profiles.values()].map((p) => ({ ...p }));
+  const data = await graphQLRequest('query { profiles { id email display_name } }', {}, { admin: true });
+  return rows(data, 'profiles').map((x) => ({ id: x.id, email: x.email, displayName: x.display_name }));
+}
+
+export async function listAiProviders(userId) {
+  if (!isGraphQL) return [...requireMem().ai.values()].filter((p) => p.userId === userId).map((p) => ({ id: p.id, name: p.name, kind: p.kind, baseUrl: p.baseUrl, model: p.model, hasKey: !!p.encryptedApiKey }));
+  const data = await graphQLRequest('query($userId: uuid!) { ai_providers(where: {user_id: {_eq: $userId}}, order_by: {created_at: asc}) { id name kind base_url model encrypted_api_key } }', { userId }, { admin: true });
+  return rows(data, 'ai_providers').map((x) => ({ id: x.id, name: x.name, kind: x.kind, baseUrl: x.base_url, model: x.model, hasKey: !!x.encrypted_api_key }));
+}
+export async function getAiProvider(userId, providerId) {
+  if (!isGraphQL) { const p = requireMem().ai.get(providerId); return p && p.userId === userId ? { ...p } : null; }
+  const data = await graphQLRequest('query($userId: uuid!, $id: uuid!) { ai_providers(where: {id: {_eq: $id}, user_id: {_eq: $userId}}, limit: 1) { id user_id name kind base_url model encrypted_api_key } }', { userId, id: providerId }, { admin: true });
+  const x = rows(data, 'ai_providers')[0]; return x ? { id: x.id, userId: x.user_id, name: x.name, kind: x.kind, baseUrl: x.base_url, model: x.model, encryptedApiKey: x.encrypted_api_key } : null;
+}
+export async function saveAiProvider(userId, data) {
+  if (!isGraphQL) { const m = requireMem(); const p = { id: data.id || id(), userId, name: data.name, kind: data.kind, baseUrl: data.baseUrl || null, model: data.model || null, encryptedApiKey: data.encryptedApiKey || null }; m.ai.set(p.id, p); return { id: p.id, name: p.name, kind: p.kind, baseUrl: p.baseUrl, model: p.model, hasKey: !!p.encryptedApiKey }; }
+  const oldData = await graphQLRequest('query($userId: uuid!, $name: String!) { ai_providers(where: {user_id: {_eq: $userId}, name: {_eq: $name}}, limit: 1) { encrypted_api_key } }', { userId, name: data.name }, { admin: true });
+  const encryptedApiKey = data.encryptedApiKey || rows(oldData, 'ai_providers')[0]?.encrypted_api_key || null;
+  const object = { user_id: userId, name: data.name, kind: data.kind, base_url: data.baseUrl || null, model: data.model || null, encrypted_api_key: encryptedApiKey };
+  const result = await graphQLRequest(`mutation($object: ai_providers_insert_input!) { insert_ai_providers_one(object: $object, on_conflict: {constraint: ai_providers_user_id_name_key, update_columns: [kind, base_url, model, encrypted_api_key]}) { id name kind base_url model encrypted_api_key } }`, { object }, { admin: true });
+  const x = result.insert_ai_providers_one; return { id: x.id, name: x.name, kind: x.kind, baseUrl: x.base_url, model: x.model, hasKey: !!x.encrypted_api_key };
+}
+export async function deleteAiProvider(userId, providerId) {
+  if (!isGraphQL) { const m = requireMem(); const p = m.ai.get(providerId); if (p && p.userId === userId) m.ai.delete(providerId); return; }
+  await graphQLRequest('mutation($userId: uuid!, $id: uuid!) { delete_ai_providers(where: {id: {_eq: $id}, user_id: {_eq: $userId}}) { affected_rows } }', { userId, id: providerId });
+}
+
+export async function listThreads(userId) {
+  if (!isGraphQL) return [...requireMem().threads.values()].filter((t) => t.userId === userId).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+  const data = await graphQLRequest('query($userId: uuid!) { chat_threads(where: {user_id: {_eq: $userId}}, order_by: {updated_at: desc}, limit: 20) { id title provider_id created_at updated_at } }', { userId });
+  return rows(data, 'chat_threads').map((x) => ({ id: x.id, title: x.title, providerId: x.provider_id, createdAt: x.created_at, updatedAt: x.updated_at }));
+}
+export async function createThread(userId, title, providerId) {
+  if (!isGraphQL) { const m = requireMem(); const t = { id: id(), userId, title: title || 'Coach', providerId: providerId || null, createdAt: iso(), updatedAt: iso() }; m.threads.set(t.id, t); return t; }
+  const data = await graphQLRequest('mutation($object: chat_threads_insert_input!) { insert_chat_threads_one(object: $object) { id title provider_id created_at updated_at } }', { object: { title: title || 'Coach', provider_id: providerId || null } });
+  const x = data.insert_chat_threads_one; return { id: x.id, userId, title: x.title, providerId: x.provider_id, createdAt: x.created_at, updatedAt: x.updated_at };
+}
+export async function getMessages(userId, threadId) {
+  if (!isGraphQL) { const m = requireMem(); const t = m.threads.get(threadId); if (!t || t.userId !== userId) return []; return m.messages.filter((x) => x.threadId === threadId).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt))); }
+  const data = await graphQLRequest('query($userId: uuid!, $threadId: uuid!) { chat_messages(where: {user_id: {_eq: $userId}, thread_id: {_eq: $threadId}}, order_by: {created_at: asc}, limit: 80) { id thread_id user_id role content created_at } }', { userId, threadId });
+  return rows(data, 'chat_messages').map((x) => ({ id: x.id, threadId: x.thread_id, userId: x.user_id, role: x.role, content: x.content, createdAt: x.created_at }));
+}
+export async function addMessage(userId, threadId, role, content) {
+  if (!isGraphQL) { const m = requireMem(); const x = { id: id(), threadId, userId, role, content, createdAt: iso() }; m.messages.push(x); const t = m.threads.get(threadId); if (t) { t.updatedAt = iso(); m.threads.set(threadId, t); } return x; }
+  const owned = await graphQLRequest('query($userId: uuid!, $threadId: uuid!) { chat_threads(where: {id: {_eq: $threadId}, user_id: {_eq: $userId}}, limit: 1) { id } }', { userId, threadId });
+  if (!rows(owned, 'chat_threads').length) return null;
+  const data = await graphQLRequest('mutation($object: chat_messages_insert_input!) { insert_chat_messages_one(object: $object) { id thread_id user_id role content created_at } }', { object: { thread_id: threadId, role, content } });
+  await graphQLRequest('mutation($threadId: uuid!, $updatedAt: timestamptz!) { update_chat_threads(where: {id: {_eq: $threadId}}, _set: {updated_at: $updatedAt}) { affected_rows } }', { threadId, updatedAt: iso() });
+  const x = data.insert_chat_messages_one; return { id: x.id, threadId: x.thread_id, userId: x.user_id, role: x.role, content: x.content, createdAt: x.created_at };
+}
+
+export async function createCoachInvite(athleteId) {
+  const code = inviteCode();
+  if (!isGraphQL) {
+    const m = requireMem(); const existing = [...m.links.values()].find((l) => l.athleteId === athleteId && l.status === 'active');
+    if (existing) return { existing: true, link: existing };
+    const l = { id: id(), coachId: null, athleteId, status: 'pending', inviteCode: code, createdAt: iso(), acceptedAt: null, revokedAt: null }; m.links.set(l.id, l); return { existing: false, link: l };
+  }
+  const current = await graphQLRequest('query($athleteId: uuid!) { coach_athlete_links(where: {athlete_id: {_eq: $athleteId}, status: {_eq: "active"}}, limit: 1) { id coach_id athlete_id status invite_code created_at accepted_at revoked_at } }', { athleteId }, { admin: true });
+  const existing = rows(current, 'coach_athlete_links')[0]; if (existing) return { existing: true, link: mapLink(existing) };
+  const data = await graphQLRequest('mutation($object: coach_athlete_links_insert_input!) { insert_coach_athlete_links_one(object: $object) { id coach_id athlete_id status invite_code created_at accepted_at revoked_at } }', { object: { athlete_id: athleteId, status: 'pending', invite_code: code } }, { admin: true });
+  return { existing: false, link: mapLink(data.insert_coach_athlete_links_one) };
+}
+export async function acceptCoachInvite(coachId, code) {
+  if (!isGraphQL) {
+    const m = requireMem(); const l = [...m.links.values()].find((x) => x.inviteCode === code && x.status === 'pending');
+    if (!l) return null; if (l.athleteId === coachId) return { error: 'self' };
+    l.coachId = coachId; l.status = 'active'; l.acceptedAt = iso(); l.inviteCode = null; m.links.set(l.id, l); m.consents.set(l.id, { linkId: l.id, scopes: [] }); return l;
+  }
+  const found = await graphQLRequest('query($code: String!) { coach_athlete_links(where: {invite_code: {_eq: $code}, status: {_eq: "pending"}}, limit: 1) { id coach_id athlete_id status invite_code created_at accepted_at revoked_at } }', { code }, { admin: true });
+  const link = rows(found, 'coach_athlete_links')[0]; if (!link) return null; if (link.athlete_id === coachId) return { error: 'self' };
+  const changed = await graphQLRequest('mutation($id: uuid!, $coachId: uuid!, $acceptedAt: timestamptz!) { update_coach_athlete_links(where: {id: {_eq: $id}, status: {_eq: "pending"}}, _set: {coach_id: $coachId, status: "active", accepted_at: $acceptedAt, invite_code: null}) { returning { id coach_id athlete_id status invite_code created_at accepted_at revoked_at } } }', { id: link.id, coachId, acceptedAt: iso() }, { admin: true });
+  const updated = rows(changed.update_coach_athlete_links, 'returning')[0]; if (!updated) return null;
+  await graphQLRequest('mutation($object: consents_insert_input!) { insert_consents_one(object: $object) { link_id } }', { object: { link_id: link.id, scopes: [] } }, { admin: true });
+  return mapLink(updated);
+}
+export async function athleteLinks(athleteId) {
+  if (!isGraphQL) { const m = requireMem(); return [...m.links.values()].filter((l) => l.athleteId === athleteId).map((l) => ({ ...l, coach: l.coachId ? (m.profiles.get(l.coachId) || null) : null, scopes: m.consents.get(l.id)?.scopes || [] })); }
+  const data = await graphQLRequest('query($athleteId: uuid!) { coach_athlete_links(where: {athlete_id: {_eq: $athleteId}}, order_by: {created_at: desc}) { id coach_id athlete_id status invite_code created_at accepted_at revoked_at } }', { athleteId }, { admin: true });
+  const links = rows(data, 'coach_athlete_links'); const output = [];
+  for (const link of links) {
+    const [p, c] = await Promise.all([
+      link.coach_id ? graphQLRequest('query($id: uuid!) { profiles(where: {id: {_eq: $id}}, limit: 1) { id email display_name } }', { id: link.coach_id }, { admin: true }) : Promise.resolve({ profiles: [] }),
+      graphQLRequest('query($linkId: uuid!) { consents(where: {link_id: {_eq: $linkId}}, limit: 1) { scopes } }', { linkId: link.id }, { admin: true })
+    ]);
+    const coach = rows(p, 'profiles')[0]; output.push({ ...mapLink(link), coach: coach ? { id: coach.id, displayName: coach.display_name, email: coach.email } : null, scopes: rows(c, 'consents')[0]?.scopes || [] });
+  }
+  return output;
+}
+export async function coachRoster(coachId) {
+  if (!isGraphQL) { const m = requireMem(); return [...m.links.values()].filter((l) => l.coachId === coachId && l.status === 'active').map((l) => ({ ...l, athlete: m.profiles.get(l.athleteId) || null, scopes: m.consents.get(l.id)?.scopes || [] })); }
+  const data = await graphQLRequest('query($coachId: uuid!) { coach_athlete_links(where: {coach_id: {_eq: $coachId}, status: {_eq: "active"}}, order_by: {accepted_at: desc}) { id coach_id athlete_id status invite_code created_at accepted_at revoked_at } }', { coachId }, { admin: true });
+  const output = [];
+  for (const link of rows(data, 'coach_athlete_links')) {
+    const [p, c] = await Promise.all([
+      graphQLRequest('query($id: uuid!) { profiles(where: {id: {_eq: $id}}, limit: 1) { id email display_name } }', { id: link.athlete_id }, { admin: true }),
+      graphQLRequest('query($linkId: uuid!) { consents(where: {link_id: {_eq: $linkId}}, limit: 1) { scopes } }', { linkId: link.id }, { admin: true })
+    ]);
+    const athlete = rows(p, 'profiles')[0]; output.push({ ...mapLink(link), athlete: athlete ? { id: athlete.id, displayName: athlete.display_name, email: athlete.email } : null, scopes: rows(c, 'consents')[0]?.scopes || [] });
+  }
+  return output;
+}
+export async function updateConsent(actorId, linkId, scopes) {
+  if (!isGraphQL) { const m = requireMem(); const l = m.links.get(linkId); if (!l || l.status !== 'active' || l.athleteId !== actorId) return null; const c = { linkId, scopes: Array.isArray(scopes) ? scopes : [] }; m.consents.set(linkId, c); return c; }
+  const checked = await graphQLRequest('query($linkId: uuid!, $actorId: uuid!) { coach_athlete_links(where: {id: {_eq: $linkId}, athlete_id: {_eq: $actorId}, status: {_eq: "active"}}, limit: 1) { id } }', { linkId, actorId }, { admin: true });
+  if (!rows(checked, 'coach_athlete_links').length) return null;
+  const data = await graphQLRequest('mutation($object: consents_insert_input!) { insert_consents_one(object: $object, on_conflict: {constraint: consents_pkey, update_columns: [scopes, updated_at]}) { link_id scopes } }', { object: { link_id: linkId, scopes: Array.isArray(scopes) ? scopes : [] } }, { admin: true });
+  return { linkId: data.insert_consents_one.link_id, scopes: data.insert_consents_one.scopes || [] };
+}
+export async function revokeLink(actorId, linkId) {
+  if (!isGraphQL) { const m = requireMem(); const l = m.links.get(linkId); if (!l || l.athleteId !== actorId) return false; l.status = 'revoked'; l.revokedAt = iso(); l.coachId = null; l.inviteCode = null; m.links.set(linkId, l); m.consents.delete(linkId); return true; }
+  const data = await graphQLRequest('mutation($linkId: uuid!, $actorId: uuid!, $revokedAt: timestamptz!) { update_coach_athlete_links(where: {id: {_eq: $linkId}, athlete_id: {_eq: $actorId}}, _set: {status: "revoked", revoked_at: $revokedAt, invite_code: null, coach_id: null}) { affected_rows } }', { linkId, actorId, revokedAt: iso() }, { admin: true });
+  if (Number(data.update_coach_athlete_links?.affected_rows || 0) === 0) return false;
+  await graphQLRequest('mutation($linkId: uuid!) { delete_consents(where: {link_id: {_eq: $linkId}}) { affected_rows } }', { linkId }, { admin: true });
+  return true;
+}
+export async function getCoachAthlete(coachId, athleteId) {
+  if (!isGraphQL) { const m = requireMem(); const l = [...m.links.values()].find((x) => x.coachId === coachId && x.athleteId === athleteId && x.status === 'active'); if (!l) return null; return { link: l, scopes: m.consents.get(l.id)?.scopes || [], profile: m.profiles.get(athleteId) || null, state: m.states.get(athleteId) || defaultState() }; }
+  const data = await graphQLRequest('query($coachId: uuid!, $athleteId: uuid!) { coach_athlete_links(where: {coach_id: {_eq: $coachId}, athlete_id: {_eq: $athleteId}, status: {_eq: "active"}}, limit: 1) { id coach_id athlete_id status invite_code created_at accepted_at revoked_at } }', { coachId, athleteId }, { admin: true });
+  const link = rows(data, 'coach_athlete_links')[0]; if (!link) return null;
+  const [p, c, s] = await Promise.all([
+    graphQLRequest('query($id: uuid!) { profiles(where: {id: {_eq: $id}}, limit: 1) { id email display_name mode locale } }', { id: athleteId }, { admin: true }),
+    graphQLRequest('query($linkId: uuid!) { consents(where: {link_id: {_eq: $linkId}}, limit: 1) { scopes } }', { linkId: link.id }, { admin: true }),
+    graphQLRequest('query($userId: uuid!) { user_state(where: {user_id: {_eq: $userId}}, limit: 1) { data } }', { userId: athleteId }, { admin: true })
+  ]);
+  const profile = rows(p, 'profiles')[0]; return { link: mapLink(link), scopes: rows(c, 'consents')[0]?.scopes || [], profile: profile ? mapProfile(profile) : null, state: withDefaults(rows(s, 'user_state')[0]?.data) };
+}
+
+export async function createTeam(ownerId, name) {
+  const safeName = String(name || 'Squadra').slice(0, 60); const code = inviteCode();
+  if (!isGraphQL) { const m = requireMem(); const t = { id: id(), name: safeName, ownerId, inviteCode: code, createdAt: iso() }; m.teams.set(t.id, t); m.members.push({ teamId: t.id, userId: ownerId, role: 'owner' }); return t; }
+  const data = await graphQLRequest('mutation($object: teams_insert_input!) { insert_teams_one(object: $object) { id name owner_id invite_code created_at } }', { object: { name: safeName, owner_id: ownerId, invite_code: code } }, { admin: true });
+  const team = data.insert_teams_one;
+  await graphQLRequest('mutation($object: team_members_insert_input!) { insert_team_members_one(object: $object) { team_id } }', { object: { team_id: team.id, user_id: ownerId, role: 'owner' } }, { admin: true });
+  return { id: team.id, name: team.name, ownerId: team.owner_id, inviteCode: team.invite_code, createdAt: team.created_at };
+}
+export async function joinTeam(userId, code) {
+  if (!isGraphQL) {
+    const m = requireMem(); const t = [...m.teams.values()].find((x) => x.inviteCode === code); if (!t) return null;
+    if (!m.members.some((x) => x.teamId === t.id && x.userId === userId)) m.members.push({ teamId: t.id, userId, role: 'athlete' });
+    return { id: t.id, name: t.name, ownerId: t.ownerId, createdAt: t.createdAt };
+  }
+  const data = await graphQLRequest('query($code: String!) { teams(where: {invite_code: {_eq: $code}}, limit: 1) { id name owner_id created_at } }', { code }, { admin: true });
+  const team = rows(data, 'teams')[0]; if (!team) return null;
+  const existing = await graphQLRequest('query($teamId: uuid!, $userId: uuid!) { team_members(where: {team_id: {_eq: $teamId}, user_id: {_eq: $userId}}, limit: 1) { team_id } }', { teamId: team.id, userId }, { admin: true });
+  if (!rows(existing, 'team_members').length) await graphQLRequest('mutation($object: team_members_insert_input!) { insert_team_members_one(object: $object) { team_id } }', { object: { team_id: team.id, user_id: userId, role: 'athlete' } }, { admin: true });
+  return { id: team.id, name: team.name, ownerId: team.owner_id, createdAt: team.created_at };
+}
+export async function myTeams(userId) {
+  if (!isGraphQL) { const m = requireMem(); return [...m.teams.values()].filter((t) => m.members.some((x) => x.teamId === t.id && x.userId === userId)).map((t) => ({ ...t, members: m.members.filter((x) => x.teamId === t.id).map((x) => ({ ...x, profile: m.profiles.get(x.userId) || null })) })); }
+  const data = await graphQLRequest('query($userId: uuid!) { team_members(where: {user_id: {_eq: $userId}}) { team_id } }', { userId }, { admin: true });
+  const output = [];
+  for (const membership of rows(data, 'team_members')) {
+    const [t, m] = await Promise.all([
+      graphQLRequest('query($id: uuid!) { teams(where: {id: {_eq: $id}}, limit: 1) { id name owner_id invite_code created_at } }', { id: membership.team_id }, { admin: true }),
+      graphQLRequest('query($teamId: uuid!) { team_members(where: {team_id: {_eq: $teamId}}) { team_id user_id role } }', { teamId: membership.team_id }, { admin: true })
+    ]);
+    const team = rows(t, 'teams')[0]; if (!team) continue;
+    const members = [];
+    for (const member of rows(m, 'team_members')) {
+      const profileData = await graphQLRequest('query($id: uuid!) { profiles(where: {id: {_eq: $id}}, limit: 1) { id email display_name } }', { id: member.user_id }, { admin: true });
+      const profile = rows(profileData, 'profiles')[0];
+      members.push({ teamId: member.team_id, userId: member.user_id, role: member.role, profile: profile ? { id: profile.id, displayName: profile.display_name, email: profile.email } : null });
+    }
+    output.push({ id: team.id, name: team.name, ownerId: team.owner_id, inviteCode: team.owner_id === userId ? team.invite_code : null, createdAt: team.created_at, members });
+  }
+  return output;
+}
+
+export async function getMe(userId) {
+  let profile;
+  if (isGraphQL) {
+    const data = await graphQLRequest('query($userId: uuid!) { profiles(where: {id: {_eq: $userId}}, limit: 1) { id email display_name mode locale } }', { userId });
+    profile = rows(data, 'profiles')[0] ? mapProfile(rows(data, 'profiles')[0]) : { id: userId, displayName: 'Atleta', mode: 'solo' };
+  } else profile = requireMem().profiles.get(userId) || { id: userId, displayName: 'Atleta', mode: 'solo', locale: 'it' };
+  const [connections, ai, links, teams, rules, threads] = await Promise.all([
+    listConnections(userId), listAiProviders(userId), athleteLinks(userId), myTeams(userId),
+    isGraphQL ? graphQLRequest('query($userId: uuid!) { coaching_rules(where: {user_id: {_eq: $userId}}, limit: 1) { rules } }', { userId }).then((r) => rows(r, 'coaching_rules')[0]?.rules || '') : Promise.resolve(requireMem().states.get(userId)?.rules || ''),
+    listThreads(userId)
+  ]);
+  return { user: { id: userId, email: profile.email, displayName: profile.displayName }, profile, connections, aiProviders: ai, links, teams, rules, threads };
+}
+export async function saveRules(userId, rules) {
+  const value = String(rules || '').slice(0, 4000);
+  if (!isGraphQL) { const m = requireMem(); const st = m.states.get(userId) || defaultState(); st.rules = value; m.states.set(userId, st); return st.rules; }
+  await graphQLRequest('mutation($object: coaching_rules_insert_input!) { insert_coaching_rules_one(object: $object, on_conflict: {constraint: coaching_rules_pkey, update_columns: [rules]}) { user_id } }', { object: { rules: value } });
+  return value;
+}
+export async function audit(actorId, action, resource, resourceId, meta) {
+  if (!isGraphQL) return;
+  try { await graphQLRequest('mutation($object: audit_log_insert_input!) { insert_audit_log_one(object: $object) { id } }', { object: { actor_id: actorId || null, action, resource: resource || null, resource_id: resourceId || null, meta: meta || null } }, { admin: true }); } catch { /* ignore */ }
+}
+export async function exportUser(userId) {
+  const me = await getMe(userId); const state = await getState(userId);
+  return { exportedAt: iso(), user: me.user, profile: me.profile, state, connections: me.connections, links: me.links, teams: me.teams, aiProviders: me.aiProviders };
+}
+export async function demoLogin(role) {
+  const r = ['athlete', 'coach', 'owner'].includes(role) ? role : 'athlete'; const uid = DEMO[r];
+  await upsertProfile({ id: uid, email: `${r}@demo.local`, displayName: r === 'athlete' ? 'Siviglino' : r === 'coach' ? 'Coach Elena' : 'Riso Cycling Lab' });
+  return { id: uid, email: `${r}@demo.local`, displayName: r === 'athlete' ? 'Siviglino' : r === 'coach' ? 'Coach Elena' : 'Riso Cycling Lab', demoRole: r };
+}

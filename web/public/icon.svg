@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Health Athlete AI Hub">
+  <rect width="512" height="512" rx="112" fill="#111920"/>
+  <path d="M96 300h56l28-96 44 168 40-112 28 40h68" fill="none" stroke="#d9f24a" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="404" cy="300" r="18" fill="#d9f24a"/>
+</svg>

@@ -1,0 +1,244 @@
+const INTERVALS_BASE = 'https://intervals.icu/api/v1';
+const num = (v) => { if (v === null || v === undefined || v === '') return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
+const round1 = (v) => { const n = num(v); return n === null ? null : Math.round(n * 10) / 10; };
+const round2 = (v) => { const n = num(v); return n === null ? null : Math.round(n * 100) / 100; };
+const isoDate = (d = new Date()) => d.toISOString().slice(0, 10);
+const addDays = (s, n) => { const [y, m, d] = s.split('-').map(Number); const dt = new Date(Date.UTC(y, m - 1, d)); dt.setUTCDate(dt.getUTCDate() + n); return dt.toISOString().slice(0, 10); };
+
+export function sportGroup(type) {
+  const t = String(type || '').toLowerCase();
+  if (t.includes('swim')) return 'Nuoto';
+  if (t.includes('run') || t.includes('jog')) return 'Corsa';
+  if (t.includes('ride') || t.includes('cycl') || t.includes('bike') || t.includes('gravel') || t.includes('mountain')) return 'Bici';
+  if (t.includes('weight') || t.includes('strength') || t.includes('workout') || t.includes('fitness')) return 'Forza';
+  if (t.includes('walk') || t.includes('hike')) return 'Cammino';
+  return 'Altro';
+}
+
+async function intervalsGet(athleteId, apiKey, suffix) {
+  const url = `${INTERVALS_BASE}/athlete/${encodeURIComponent(athleteId)}${suffix}`;
+  const auth = 'Basic ' + Buffer.from(`API_KEY:${apiKey}`, 'utf8').toString('base64');
+  const res = await fetch(url, { headers: { Authorization: auth, Accept: 'application/json' }, signal: AbortSignal.timeout(20000) });
+  const text = await res.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = null; }
+  if (!res.ok) {
+    const msg = data && (data.message || data.error) ? String(data.message || data.error) : res.statusText;
+    const err = new Error(msg || 'Errore Intervals.icu');
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+function normWellness(w) {
+  if (!w || typeof w !== 'object') return null;
+  const date = String(w.id || w.date || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  const sleepRaw = num(w.sleep);
+  const sleepSecs = num(w.sleepSecs) ?? num(w.sleep_secs) ?? (sleepRaw !== null && sleepRaw < 24 ? sleepRaw * 3600 : sleepRaw);
+  const score = num(w.sleepScore) ?? num(w.sleep_score);
+  let quality = num(w.sleepQuality) ?? num(w.sleep_quality);
+  if (quality === null && score !== null) quality = score >= 85 ? 1 : score >= 70 ? 2 : score >= 55 ? 3 : 4;
+  return {
+    date,
+    sleepHours: sleepSecs !== null ? round1(sleepSecs / 3600) : null,
+    sleepQuality: quality !== null ? Math.round(quality) : null,
+    hrv: round1(num(w.hrv)),
+    restingHr: round1(num(w.restingHR) ?? num(w.restingHr)),
+    weightKg: round2(num(w.weight) ?? num(w.weightKg)),
+    steps: num(w.steps),
+    stress: num(w.stress),
+    mood: num(w.mood),
+    fatigue: num(w.fatigue),
+    soreness: num(w.soreness),
+    readiness: num(w.readiness),
+    ctl: round1(num(w.ctl)),
+    atl: round1(num(w.atl)),
+    notes: w.comments ? String(w.comments).slice(0, 500) : null,
+    source: 'intervals'
+  };
+}
+function normActivity(a) {
+  if (!a || typeof a !== 'object') return null;
+  const dt = String(a.start_date_local || a.start_date || '');
+  const date = dt.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  const type = String(a.type || a.sport_type || a.activity_type || '');
+  return {
+    id: `int-${String(a.id ?? '')}`,
+    date,
+    time: dt.length >= 16 ? dt.slice(11, 16) : '',
+    type,
+    sportGroup: sportGroup(type),
+    name: String(a.name || 'Attività').slice(0, 140),
+    distanceKm: round1((num(a.distance) ?? 0) / 1000),
+    movingMin: round1((num(a.moving_time) ?? num(a.elapsed_time) ?? 0) / 60),
+    elevationM: round1(num(a.total_elevation_gain) ?? num(a.elevation_gain) ?? num(a.elevation)),
+    avgHr: round1(num(a.average_heartrate) ?? num(a.average_hr)),
+    avgPower: round1(num(a.icu_average_watts) ?? num(a.average_watts)),
+    load: Math.round(num(a.icu_training_load) ?? num(a.training_load) ?? 0),
+    gear: a.gear ? String(a.gear.name || a.gear.id || '').slice(0, 60) || null : null,
+    description: a.description ? String(a.description).slice(0, 500) : '',
+    source: 'intervals',
+    sourceId: String(a.id ?? '')
+  };
+}
+function normEvent(e) {
+  if (!e || typeof e !== 'object') return null;
+  const dt = String(e.start_date_local || e.start_date || '');
+  const date = dt.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  const type = String(e.type || e.sport_type || '');
+  return {
+    id: `int-${String(e.id ?? '')}`,
+    date,
+    startTime: dt.length >= 16 ? dt.slice(11, 16) : '',
+    name: String(e.name || 'Evento').slice(0, 140),
+    category: String(e.category || 'WORKOUT').toUpperCase(),
+    type,
+    sportGroup: sportGroup(type),
+    load: Math.round(num(e.icu_training_load) ?? num(e.training_load) ?? 0),
+    movingMin: round1((num(e.moving_time) ?? 0) / 60),
+    description: e.description ? String(e.description).slice(0, 700) : '',
+    source: 'intervals',
+    sourceId: String(e.id ?? '')
+  };
+}
+
+export async function syncIntervals(athleteId, apiKey, options = {}) {
+  const today = isoDate();
+  const days = Math.max(7, Math.min(120, Number(options.days) || 30));
+  const range = {
+    wellness: { oldest: addDays(today, -days), newest: today },
+    activities: { oldest: addDays(today, -days), newest: today },
+    events: { oldest: addDays(today, -7), newest: addDays(today, 21) }
+  };
+  const results = await Promise.allSettled([
+    intervalsGet(athleteId, apiKey, `/wellness?oldest=${range.wellness.oldest}&newest=${range.wellness.newest}`),
+    intervalsGet(athleteId, apiKey, `/activities?oldest=${range.activities.oldest}&newest=${range.activities.newest}`),
+    intervalsGet(athleteId, apiKey, `/events?oldest=${range.events.oldest}&newest=${range.events.newest}`)
+  ]);
+  const labels = ['wellness', 'activities', 'events'];
+  const errors = [];
+  results.forEach((r, i) => { if (r.status === 'rejected') errors.push(`${labels[i]}: ${r.reason?.message || r.reason}`); });
+  if (results.every((r) => r.status === 'rejected')) {
+    const first = results.find((r) => r.status === 'rejected')?.reason;
+    const err = new Error(errors.join('; ')); err.status = first?.status; throw err;
+  }
+  const wellness = (results[0].status === 'fulfilled' && Array.isArray(results[0].value) ? results[0].value : []).map(normWellness).filter(Boolean);
+  const activities = (results[1].status === 'fulfilled' && Array.isArray(results[1].value) ? results[1].value : []).map(normActivity).filter(Boolean);
+  const events = (results[2].status === 'fulfilled' && Array.isArray(results[2].value) ? results[2].value : []).map(normEvent).filter(Boolean);
+  return { fetchedAt: new Date().toISOString(), range, wellness, activities, events, errors };
+}
+
+export async function intervalsActivity(athleteId, apiKey, activityId) {
+  return intervalsGet(athleteId, apiKey, `/activity/${encodeURIComponent(String(activityId).replace(/^int-/, ''))}`);
+}
+
+export async function intervalsActivityStreams(athleteId, apiKey, activityId) {
+  return intervalsGet(athleteId, apiKey, `/activity/${encodeURIComponent(String(activityId).replace(/^int-/, ''))}/streams`);
+}
+
+/** Crea un evento nel calendario Intervals.icu (workout, gara o nota). */
+export async function intervalsPushEvent(athleteId, apiKey, event) {
+  const url = `${INTERVALS_BASE}/athlete/${encodeURIComponent(athleteId)}/events`;
+  const auth = 'Basic ' + Buffer.from(`API_KEY:${apiKey}`, 'utf8').toString('base64');
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { Authorization: auth, 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(event),
+    signal: AbortSignal.timeout(20000)
+  });
+  const text = await res.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = null; }
+  if (!res.ok) {
+    const msg = data && (data.message || data.error) ? String(data.message || data.error) : res.statusText;
+    const err = new Error(msg || 'Intervals.icu ha rifiutato l’evento');
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+export async function intervalsDeleteEvent(athleteId, apiKey, eventId) {
+  const url = `${INTERVALS_BASE}/athlete/${encodeURIComponent(athleteId)}/events/${encodeURIComponent(String(eventId).replace(/^int-/, ''))}`;
+  const auth = 'Basic ' + Buffer.from(`API_KEY:${apiKey}`, 'utf8').toString('base64');
+  const res = await fetch(url, { method: 'DELETE', headers: { Authorization: auth, Accept: 'application/json' }, signal: AbortSignal.timeout(15000) });
+  if (!res.ok && res.status !== 404) {
+    const err = new Error(`Intervals.icu ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
+  return { ok: true };
+}
+
+export async function mergeIntervals(state, data) {
+  const iv = state.intervals || { fetchedAt: null, wellness: [], activities: [], events: [] };
+  const wMap = new Map((iv.wellness || []).map((w) => [w.date, w]));
+  data.wellness.forEach((w) => wMap.set(w.date, { ...(wMap.get(w.date) || {}), ...w }));
+  const aMap = new Map((iv.activities || []).map((a) => [`${a.source || 'x'}:${a.sourceId || a.id}`, a]));
+  data.activities.forEach((a) => aMap.set(`${a.source}:${a.sourceId}`, a));
+  const eMap = new Map((iv.events || []).map((e) => [`${e.source || 'x'}:${e.sourceId || e.id}`, e]));
+  data.events.forEach((e) => eMap.set(`${e.source}:${e.sourceId}`, e));
+  state.intervals = {
+    fetchedAt: data.fetchedAt,
+    wellness: [...wMap.values()].sort((a, b) => String(a.date).localeCompare(String(b.date))),
+    activities: [...aMap.values()].sort((a, b) => (String(b.date) + String(b.time || '')).localeCompare(String(a.date) + String(a.time || ''))),
+    events: [...eMap.values()].sort((a, b) => (String(a.date) + String(a.startTime || '')).localeCompare(String(b.date) + String(b.startTime || '')))
+  };
+  return state;
+}
+
+function productToFood(p) {
+  if (!p || typeof p !== 'object') return null;
+  const n = p.nutriments || {};
+  const kcal = num(n['energy-kcal_100g']) ?? (num(n['energy-kj_100g']) !== null ? round1(num(n['energy-kj_100g']) / 4.184) : (num(n.energy_100g) !== null ? round1(num(n.energy_100g) / 4.184) : null));
+  const name = String(p.product_name_it || p.product_name || p.generic_name || '').trim();
+  if (!name) return null;
+  return {
+    name: name.slice(0, 100),
+    brand: p.brands ? String(p.brands).slice(0, 80) : null,
+    barcode: p.code ? String(p.code) : null,
+    kcal: kcal === null ? 0 : Math.round(kcal),
+    protein: round1(num(n.proteins_100g) ?? 0),
+    carbs: round1(num(n.carbohydrates_100g) ?? 0),
+    fat: round1(num(n.fat_100g) ?? 0),
+    fiber: round1(num(n.fiber_100g) ?? null),
+    sugar: round1(num(n.sugars_100g) ?? null),
+    sodium: round1(num(n.sodium_100g) ?? null),
+    saturatedFat: round1(num(n['saturated-fat_100g']) ?? null),
+    caffeine: round1(num(n.caffeine_100g) ?? null),
+    per: '100g',
+    source: 'openfoodfacts'
+  };
+}
+
+export async function foodLookup({ q, barcode }) {
+  if (barcode) {
+    const res = await fetch(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(barcode)}.json`, { headers: { 'User-Agent': 'HealthAthleteAIHub/0.2 (free personal dashboard)' }, signal: AbortSignal.timeout(15000) });
+    if (!res.ok) throw new Error(`Open Food Facts ${res.status}`);
+    const data = await res.json();
+    const food = data && data.status === 1 ? productToFood(data.product) : null;
+    return { foods: food ? [food] : [], source: 'openfoodfacts' };
+  }
+  const term = String(q || '').trim();
+  if (!term) return { foods: [], source: 'openfoodfacts' };
+  const url = `https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(term)}&search_simple=1&action=process&json=1&page_size=12&fields=code,product_name,product_name_it,brands,nutriments`;
+  const res = await fetch(url, { headers: { 'User-Agent': 'HealthAthleteAIHub/0.2 (free personal dashboard)' }, signal: AbortSignal.timeout(20000) });
+  if (!res.ok) throw new Error(`Open Food Facts ${res.status}`);
+  const data = await res.json();
+  const foods = (Array.isArray(data.products) ? data.products : []).map(productToFood).filter(Boolean);
+  return { foods, source: 'openfoodfacts' };
+}
+
+export async function weatherLookup(lat, lon) {
+  const la = Number(lat); const lo = Number(lon);
+  if (!Number.isFinite(la) || !Number.isFinite(lo)) throw new Error('Coordinate non valide');
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${la}&longitude=${lo}&current=temperature_2m,apparent_temperature,precipitation,wind_speed_10m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max&forecast_days=3&timezone=auto`;
+  const res = await fetch(url, { signal: AbortSignal.timeout(12000) });
+  if (!res.ok) throw new Error(`Open-Meteo ${res.status}`);
+  const data = await res.json();
+  return { source: 'open-meteo', current: data.current || null, daily: data.daily || null, units: data.current_units || null };
+}
