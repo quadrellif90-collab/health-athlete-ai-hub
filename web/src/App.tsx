@@ -369,14 +369,14 @@ function TodayView({ state, save, toast, onGoConnect }: { state: Any; save: (s: 
         <article className="card">
           <div className="card-head"><span className="kicker">Bilancio energetico</span><span className="pill">{fmt(nut.kcal)} / {fmt(tg.kcal)} kcal</span></div>
           {remaining === null ? <p className="empty-mini">Target non disponibile: completa il profilo atleta in Corpo ({tg.missing.join(', ')}).</p> : <div className="display sm">{remaining >= 0 ? fmt(remaining) : `+${fmt(Math.abs(remaining))}`}<span className="unit">kcal {remaining >= 0 ? 'rimaste' : 'oltre'}</span></div>}
-          <div className="macro"><div><span>Proteine</span><span>{fmt(nut.protein)} / {fmt(tg.protein)} g</span></div><div className="progress"><span style={{ width: `${Math.min(100, tg.protein ? nut.protein / tg.protein * 100 : 0)}%`, background: '#e76f51' }} /></div></div>
-          <div className="macro"><div><span>Carboidrati</span><span>{fmt(nut.carbs)} / {fmt(tg.carbs)} g</span></div><div className="progress"><span style={{ width: `${Math.min(100, tg.carbs ? nut.carbs / tg.carbs * 100 : 0)}%`, background: '#2e6f4e' }} /></div></div>
-          <div className="macro"><div><span>Grassi</span><span>{fmt(nut.fat)} / {fmt(tg.fat)} g</span></div><div className="progress"><span style={{ width: `${Math.min(100, tg.fat ? nut.fat / tg.fat * 100 : 0)}%`, background: '#d9a441' }} /></div></div>
+          <div className="macro"><div><span>Proteine</span><span>{fmt(nut.protein)} / {fmt(tg.protein)} g</span></div><div className="progress"><span style={{ width: `${Math.min(100, tg.protein ? nut.protein / tg.protein * 100 : 0)}%`, background: '#d94f26' }} /></div></div>
+          <div className="macro"><div><span>Carboidrati</span><span>{fmt(nut.carbs)} / {fmt(tg.carbs)} g</span></div><div className="progress"><span style={{ width: `${Math.min(100, tg.carbs ? nut.carbs / tg.carbs * 100 : 0)}%`, background: '#0a6b57' }} /></div></div>
+          <div className="macro"><div><span>Grassi</span><span>{fmt(nut.fat)} / {fmt(tg.fat)} g</span></div><div className="progress"><span style={{ width: `${Math.min(100, tg.fat ? nut.fat / tg.fat * 100 : 0)}%`, background: '#c98f1f' }} /></div></div>
           <p className="hint">Acqua {fmt(nut.waterMl)} / {fmt(state?.diet?.waterTargetMl || 2500)} ml. Carico di oggi {fmt(tg.load)}.</p>
         </article>
         <article className="card">
           <div className="card-head"><span className="kicker">Forma e peso</span><span className="pill">{wt ? `${fmt(wt.kg, 1)} kg` : '—'}</span></div>
-          <div className="metrics"><div><strong>{r.ctl === null ? '—' : fmt(r.ctl, 1)}</strong><span>Fitness</span></div><div><strong>{r.atl === null ? '—' : fmt(r.atl, 1)}</strong><span>Fatica</span></div><div><strong style={{ color: r.form !== null && r.form >= 0 ? '#2e6f4e' : '#e76f51' }}>{r.form === null ? '—' : `${r.form > 0 ? '+' : ''}${fmt(r.form, 1)}`}</strong><span>Forma</span></div></div>
+          <div className="metrics"><div><strong>{r.ctl === null ? '—' : fmt(r.ctl, 1)}</strong><span>Fitness</span></div><div><strong>{r.atl === null ? '—' : fmt(r.atl, 1)}</strong><span>Fatica</span></div><div><strong style={{ color: r.form !== null && r.form >= 0 ? 'var(--moss)' : 'var(--danger)' }}>{r.form === null ? '—' : `${r.form > 0 ? '+' : ''}${fmt(r.form, 1)}`}</strong><span>Forma</span></div></div>
           <p className="hint">Fitness, fatica e forma arrivano da Intervals.icu; sonno, HRV e FC a riposo sono nel Corpo. Le stime restano marcate come tali.</p>
         </article>
       </div>
@@ -514,9 +514,9 @@ function NutritionView({ state, save, toast, refresh }: { state: Any; save: (s: 
         <article className="card">
           <div className="card-head"><span className="kicker">Oggi</span><span className="pill">{fmt(nut.kcal)} kcal</span></div>
           {tg.kcal == null ? <p className="empty-mini">Completa il profilo in Corpo per vedere il target kcal.</p> : <div className="display sm">{nut.kcal - tg.kcal <= 0 ? fmt(tg.kcal - nut.kcal) : `+${fmt(nut.kcal - tg.kcal)}`}<span className="unit">kcal {nut.kcal <= tg.kcal ? 'rimaste' : 'oltre'}</span></div>}
-          <div className="macro"><div><span>Proteine</span><span>{fmt(nut.protein)} / {fmt(tg.protein)} g</span></div><div className="progress"><span style={{ width: `${Math.min(100, tg.protein ? nut.protein / tg.protein * 100 : 0)}%`, background: '#e76f51' }} /></div></div>
-          <div className="macro"><div><span>Carboidrati</span><span>{fmt(nut.carbs)} / {fmt(tg.carbs)} g</span></div><div className="progress"><span style={{ width: `${Math.min(100, tg.carbs ? nut.carbs / tg.carbs * 100 : 0)}%`, background: '#2e6f4e' }} /></div></div>
-          <div className="macro"><div><span>Grassi</span><span>{fmt(nut.fat)} / {fmt(tg.fat)} g</span></div><div className="progress"><span style={{ width: `${Math.min(100, tg.fat ? nut.fat / tg.fat * 100 : 0)}%`, background: '#d9a441' }} /></div></div>
+          <div className="macro"><div><span>Proteine</span><span>{fmt(nut.protein)} / {fmt(tg.protein)} g</span></div><div className="progress"><span style={{ width: `${Math.min(100, tg.protein ? nut.protein / tg.protein * 100 : 0)}%`, background: '#d94f26' }} /></div></div>
+          <div className="macro"><div><span>Carboidrati</span><span>{fmt(nut.carbs)} / {fmt(tg.carbs)} g</span></div><div className="progress"><span style={{ width: `${Math.min(100, tg.carbs ? nut.carbs / tg.carbs * 100 : 0)}%`, background: '#0a6b57' }} /></div></div>
+          <div className="macro"><div><span>Grassi</span><span>{fmt(nut.fat)} / {fmt(tg.fat)} g</span></div><div className="progress"><span style={{ width: `${Math.min(100, tg.fat ? nut.fat / tg.fat * 100 : 0)}%`, background: '#c98f1f' }} /></div></div>
           <div className="row" style={{ marginTop: 14 }}><button className="btn small" onClick={addWater}>+250 ml acqua</button><span className="mini">{fmt(nut.waterMl)} ml</span></div>
         </article>
         <article className="card">

@@ -118,7 +118,7 @@ export async function discoverMcpOAuth(resourceUrl, options = {}) {
   const probe = await httpJson(resource, {
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'health-athlete-ai-hub', version: '0.8.0' } } })
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'health-athlete-ai-hub', version: '0.9.0' } } })
   }, fetchImpl).catch(() => null);
   if (probe?.ok) throw fail(409, 'Questo server MCP risponde senza autenticazione: collegalo con lo strumento e il token, non serve OAuth.');
 

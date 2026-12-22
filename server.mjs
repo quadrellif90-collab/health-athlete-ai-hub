@@ -63,7 +63,7 @@ const RECAP_FROM = process.env.RECAP_FROM || 'Health Athlete AI Hub <onboarding@
 const SESSION_COOKIE = 'hah_session';
 const SESSION_MAX_AGE = SESSION_MAX_AGE_SECONDS;
 const ALLOWED_SCOPES = ['activities', 'wellness', 'nutrition', 'notes', 'chat', 'plans'];
-const APP_VERSION = '0.8.0';
+const APP_VERSION = '0.9.0';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',

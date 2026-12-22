@@ -166,6 +166,10 @@ Filippo ha applicato il master product engineering prompt: Fase 0/1/2 in [ROADMA
 
 Step sicuri eseguiti in locale con gate a ogni commit (push/deploy/verifica live a carico del coordinamento): P1-08 osservabilità (log JSON sanitizzati, `X-Request-Id`, health con componenti), P1-04 merge con cancellazioni/tombstone/priorità fonte, P1-06 profilo nuovo utente senza valori inventati (target non disponibili finché Corpo non è completo), P1-05 timezone atleta con fallback Europe/Rome, P2-04 gzip/ETag asset, P2-02 lint senza dipendenze anche in Docker verify, P2-05 archivio docs storici, P2-01 parziale (modulo recap puro, dead code rimosso), P1-09 parziale (smoke HTTP percorsi critici). Saltati dichiarati: font self-hosted (binari non pushabili via snapshot, system font = decisione estetica), pin Docker/action, target workout P1-07, CAS P1-03, gate P0 e P3.
 
+## 3-septies. Redesign UI "Pulse" (locale, 2026-12-22, v0.9.0)
+
+Filippo ha chiesto grafica nuova, moderna e usabile prima del cron esterno (P0-03 in pausa dietro questa priorità). Nuovo design system in `web/src/styles.css`: palette teal/volt su superfici chiare e **tema scuro automatico** da `prefers-color-scheme` (prima solo chiaro), token semantici con contrasti WCAG AA calcolati in entrambi i temi, hero readiness a gradiente scuro con KPI grandi, navigazione mobile fissa in basso a vetro (target >=44 px mantenuti), card radius 20 con ombre morbide, pulsanti primari teal, input con focus ring, barre/progress a gradiente, chat/tabelle/badge/stati vuoti/loading coerenti in tutte le viste incluse quelle lazy. Nessuna dipendenza nuova, nessun font nuovo (Anybody/Instrument Sans), nessun contratto API/testo/funzione cambiato. Da verificare visivamente su iPhone dopo il deploy.
+
 ## 4. Roadmap rimanente
 
 Stato roadmap: **73/76 fatte**. Restano questi tre ticket (implementare solo se l’utente li chiede):
