@@ -41,4 +41,10 @@ test('health dichiara componenti senza segreti', () => {
   assert.equal(demo.components.database, 'demo-in-memoria');
   assert.equal(demo.components.auth, 'demo');
   assert.equal(demo.uptimeSec, 0);
+  const cron = healthPayload({ version: '1.1.1', graphql: true, demo: false, encryptionConfigured: true, authConfigured: true, uptimeSec: 1, cronSecretChars: 64 });
+  assert.equal(cron.components.cron, 'configurato');
+  assert.equal(cron.cronSecretChars, 64);
+  const short = healthPayload({ version: '1.1.1', graphql: true, demo: false, encryptionConfigured: true, authConfigured: true, uptimeSec: 1, cronSecretChars: 12 });
+  assert.equal(short.components.cron, 'non-configurato');
+  assert.equal(short.cronSecretChars, 12);
 });

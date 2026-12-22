@@ -17,7 +17,7 @@ import {
   listWeekTags, saveWeekTag, deleteWeekTag
 } from './server/store.mjs';
 import { encryptSecret, decryptSecret, encryptionStatus } from './server/security.mjs';
-import { isAuthorizedCronRequest } from './server/cron-security.mjs';
+import { isAuthorizedCronRequest, trimmedCronSecret, cronSecretLengths } from './server/cron-security.mjs';
 import { isSameOriginRequest, requestOrigin } from './server/http-security.mjs';
 import { withGraphQLContext, setGraphQLAccessToken, withGraphQLAdmin } from './server/nhost-graphql.mjs';
 import { syncIntervals, mergeIntervals, addTombstone, foodLookup, weatherLookup, intervalsActivityStreams, intervalsPushEvent, intervalsDeleteEvent } from './server/providers.mjs';
@@ -678,7 +678,7 @@ async function handleRequest(req, res) {
     return sendError(res, 403, 'origin', 'Richiesta non consentita.');
   }
 
-  if (p === '/api/health') return sendJson(res, 200, healthPayload({ version: APP_VERSION, graphql: isGraphQLMode(), demo: DEMO_ENABLED, encryptionConfigured: encryptionStatus().configured, authConfigured: !!AUTH_URL, uptimeSec: process.uptime() }));
+  if (p === '/api/health') return sendJson(res, 200, healthPayload({ version: APP_VERSION, graphql: isGraphQLMode(), demo: DEMO_ENABLED, encryptionConfigured: encryptionStatus().configured, authConfigured: !!AUTH_URL, uptimeSec: process.uptime(), cronSecretChars: trimmedCronSecret(process.env.CRON_SECRET).length }));
 
   if (p === '/api/client-error' && method === 'POST') {
     if (!enforceRateLimit(req, res, RATE_LIMITERS.clientError)) return;
@@ -770,7 +770,10 @@ async function handleRequest(req, res) {
       res.setHeader('Allow', 'POST');
       return sendError(res, 405, 'method', 'Metodo non consentito.');
     }
-    if (!isAuthorizedCronRequest(req, process.env.CRON_SECRET)) return sendError(res, 403, 'cron', 'Chiave cron non valida.');
+    if (!isAuthorizedCronRequest(req, process.env.CRON_SECRET)) {
+      logEvent('warn', 'cron-rifiutato', { requestId: req.requestId, ...cronSecretLengths(req, process.env.CRON_SECRET) });
+      return sendError(res, 403, 'cron', 'Chiave cron non valida.');
+    }
     const nightly = await withGraphQLAdmin(() => runNightly());
     const alerts = await withGraphQLAdmin(() => runTrainingAlerts());
     const weekly = url.searchParams.get('weekly') === '1' ? await withGraphQLAdmin(() => runWeeklyRecap()) : null;

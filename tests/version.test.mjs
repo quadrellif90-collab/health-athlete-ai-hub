@@ -10,8 +10,8 @@ import { APP_VERSION } from '../server/version.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const json = (rel) => JSON.parse(fs.readFileSync(path.join(root, rel), 'utf8'));
 
-test('versione 1.1.0 allineata in package e lockfile root+web', () => {
-  assert.equal(APP_VERSION, '1.1.0');
+test('versione 1.1.1 allineata in package e lockfile root+web', () => {
+  assert.equal(APP_VERSION, '1.1.1');
   for (const rel of ['package.json', 'web/package.json']) {
     assert.equal(json(rel).version, APP_VERSION, rel);
   }

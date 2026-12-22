@@ -50,7 +50,7 @@ export function logEvent(level, event, fields = {}, writer = null) {
  * Health non sensibile: stato componenti configurati, senza provare il DB
  * (il health check dell'host deve restare leggero e non dipendere da Nhost).
  */
-export function healthPayload({ version, graphql, demo, encryptionConfigured, authConfigured, uptimeSec }) {
+export function healthPayload({ version, graphql, demo, encryptionConfigured, authConfigured, uptimeSec, cronSecretChars = 0 }) {
   return {
     ok: true,
     app: 'Health Athlete AI Hub',
@@ -59,8 +59,10 @@ export function healthPayload({ version, graphql, demo, encryptionConfigured, au
     components: {
       database: graphql ? 'configurato' : demo ? 'demo-in-memoria' : 'non-configurato',
       auth: authConfigured ? 'configurata' : demo ? 'demo' : 'non-configurata',
-      encryption: encryptionConfigured ? 'configurata' : 'non-configurata'
+      encryption: encryptionConfigured ? 'configurata' : 'non-configurata',
+      cron: Number(cronSecretChars) >= 32 ? 'configurato' : 'non-configurato'
     },
+    cronSecretChars: Math.max(0, Math.round(Number(cronSecretChars) || 0)),
     uptimeSec: Math.max(0, Math.round(Number(uptimeSec) || 0))
   };
 }
