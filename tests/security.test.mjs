@@ -75,3 +75,17 @@ test('una chiave sostitutiva malformata blocca la cifratura invece di ripiegare'
   assert.equal(out.status.configured, false);
   assert.equal(out.writeBlocked, true);
 });
+
+test('un segreto casuale generato dall host (>=32 caratteri) viene derivato in chiave stabile', () => {
+  const env = { TOKEN_ENCRYPTION_KEY: 'valore-casuale-generato-da-render-0123456789' };
+  const out = JSON.parse(evaluate(env, `
+    const payload = encryptSecret('token-provider');
+    console.log(JSON.stringify({ status: encryptionStatus(), roundTrip: decryptSecret(payload) }));
+  `));
+  assert.equal(out.status.configured, true);
+  assert.equal(out.roundTrip, 'token-provider');
+  // Stesso valore in un altro processo: stessa chiave derivata, decifra il payload.
+  const payload = evaluate(env, `console.log(encryptSecret('token-provider'));`);
+  const out2 = evaluate(env, `console.log(decryptSecret(${JSON.stringify(payload)}));`);
+  assert.equal(out2, 'token-provider');
+});

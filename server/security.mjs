@@ -31,7 +31,10 @@ function configuredKey() {
   if (/^[a-f0-9]{64}$/i.test(raw)) return Buffer.from(raw, 'hex');
   const buf = Buffer.from(raw, 'base64');
   if (buf.length === 32 && buf.toString('base64').replace(/=+$/, '') === raw.replace(/=+$/, '')) return buf;
-  throw new Error('TOKEN_ENCRYPTION_KEY_OVERRIDE or TOKEN_ENCRYPTION_KEY must encode exactly 32 bytes.');
+  // Valore casuale generato dall'host (es. pulsante Generate di Render):
+  // derivazione deterministica SHA-256, stabile tra riavvii finché il valore non cambia.
+  if (raw.length >= 32) return crypto.createHash('sha256').update(`hah-encryption-key:${raw}`).digest();
+  throw new Error('TOKEN_ENCRYPTION_KEY_OVERRIDE or TOKEN_ENCRYPTION_KEY must encode exactly 32 bytes or be a random secret of at least 32 characters.');
 }
 
 function loadKey() {
