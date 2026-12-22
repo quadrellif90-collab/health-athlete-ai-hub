@@ -68,7 +68,10 @@ test('HTTP demo: /api/health e /api/config dichiarano demo', async () => {
   assert.equal(health.status, 200);
   const healthBody = await health.json();
   assert.equal(healthBody.ok, true);
-  assert.equal(healthBody.version, '0.7.1');
+  assert.equal(healthBody.version, '0.8.0');
+  assert.equal(healthBody.components.database, 'demo-in-memoria');
+  assert.equal(typeof healthBody.uptimeSec, 'number');
+  assert.ok(health.headers.get('x-request-id'));
 
   const config = await fetch(`${base}/api/config`);
   assert.equal(config.status, 200);
@@ -119,6 +122,34 @@ test('HTTP demo: login demo, lettura e PUT stato valido/invalido', async () => {
   assert.equal(invalid.status, 400);
 });
 
+test('HTTP demo: percorsi critici autenticati (me, piano nutrizione, export)', async () => {
+  const auth = { Authorization: 'Bearer demo:athlete' };
+  const me = await fetch(`${base}/api/me`, { headers: auth });
+  assert.equal(me.status, 200);
+  const meBody = await me.json();
+  assert.equal(meBody.ok, true);
+  assert.ok(meBody.mcp?.url?.endsWith('/mcp'));
+
+  const plan = await fetch(`${base}/api/nutrition/plan`, { headers: auth });
+  assert.equal(plan.status, 200);
+  const planBody = await plan.json();
+  assert.equal(planBody.ok, true);
+  assert.ok(planBody.targets, 'target dichiarati nella risposta piano');
+
+  const exported = await fetch(`${base}/api/export`, { headers: auth });
+  assert.equal(exported.status, 200);
+  const exportBody = await exported.json();
+  assert.equal(exportBody.ok, true);
+  assert.ok(exportBody.export?.state, 'export contiene lo stato senza token');
+  assert.ok(!JSON.stringify(exportBody).includes('encryptedSecret'));
+
+  const deletion = await fetch(`${base}/api/account`, {
+    method: 'DELETE',
+    headers: mutatingHeaders(auth)
+  });
+  assert.equal(deletion.status, 501, 'cancellazione account resta gate dichiarato P0-01');
+});
+
 test('HTTP demo: mutazione da origine diversa rifiutata 403', async () => {
   const res = await fetch(`${base}/api/demo-login`, {
     method: 'POST',
@@ -146,6 +177,18 @@ test('HTTP demo: POST /mcp senza token risponde 401', async () => {
   assert.equal(res.status, 401);
   const body = await res.json();
   assert.equal(body.error.code, -32001);
+});
+
+test('HTTP demo: asset statico con ETag, 304 e gzip se la build web esiste', async () => {
+  const res = await fetch(`${base}/`, { headers: { 'Accept-Encoding': 'gzip' } });
+  if (res.status === 503) return; // CI server senza web/dist: logica coperta dai test puri
+  assert.equal(res.status, 200);
+  const etag = res.headers.get('etag');
+  assert.ok(etag);
+  assert.equal(res.headers.get('vary'), 'Accept-Encoding');
+  await res.arrayBuffer();
+  const cached = await fetch(`${base}/`, { headers: { 'If-None-Match': etag } });
+  assert.equal(cached.status, 304);
 });
 
 test('HTTP demo: SIGTERM chiude il processo con exit 0 (deploy senza tagli)', async () => {

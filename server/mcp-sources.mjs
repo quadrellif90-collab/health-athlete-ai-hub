@@ -7,7 +7,7 @@
 import { readResponseText } from './provider-http.mjs';
 
 const PROTOCOL_VERSION = '2025-03-26';
-const CLIENT_INFO = { name: 'health-athlete-ai-hub', version: '0.7.1' };
+const CLIENT_INFO = { name: 'health-athlete-ai-hub', version: '0.8.0' };
 const DEFAULT_DAYS = 14;
 const MAX_ROWS = 120;
 
@@ -223,13 +223,14 @@ export function argsForTool(tool, days) {
   return {};
 }
 
-const WELLNESS_KEYS = ['sleepHours', 'sleepQuality', 'hrv', 'restingHr', 'weightKg', 'steps', 'stress', 'mood', 'fatigue', 'soreness', 'readiness', 'ctl', 'atl'];
+const WELLNESS_KEYS = ['sleepHours', 'sleepQuality', 'sleepScore', 'hrv', 'restingHr', 'weightKg', 'steps', 'stress', 'mood', 'fatigue', 'soreness', 'readiness', 'ctl', 'atl'];
 
 const DATE_KEYS = ['date', 'day', 'startdate', 'start_date', 'localdate', 'local_date', 'calendardate', 'calendar_date', 'timestamp', 'datetime', 'start'];
 
 const FIELD_ALIASES = {
   sleepHours: ['sleephours', 'sleep_hours', 'sleep', 'sleepduration', 'sleep_duration', 'total_sleep', 'totalsleep', 'hours_slept', 'hoursslept', 'time_asleep', 'timeasleep', 'asleep', 'asleep_duration', 'sleep_seconds', 'sleep_secs', 'sleep_minutes', 'sleepmins'],
-  sleepQuality: ['sleepquality', 'sleep_quality', 'sleepscore', 'sleep_score'],
+  sleepQuality: ['sleepquality', 'sleep_quality'],
+  sleepScore: ['sleepscore', 'sleep_score'],
   hrv: ['hrv', 'hrvrmssd', 'hrv_rmssd', 'hrvrmssdms', 'rmssd', 'hrvavg', 'hrvaverage', 'hrv_ms'],
   restingHr: ['restinghr', 'resting_hr', 'restingheartrate', 'resting_heart_rate', 'rhr', 'resthr'],
   weightKg: ['weightkg', 'weight_kg', 'weight', 'weight_g', 'weightgrams', 'bodymass', 'body_mass'],
@@ -244,7 +245,7 @@ const FIELD_ALIASES = {
 };
 
 const RANGES = {
-  sleepQuality: [0, 100], hrv: [5, 400], restingHr: [25, 150], steps: [0, 200000],
+  sleepQuality: [1, 4], sleepScore: [0, 100], hrv: [5, 400], restingHr: [25, 150], steps: [0, 200000],
   stress: [0, 100], mood: [0, 10], fatigue: [0, 10], soreness: [0, 10],
   readiness: [0, 100], ctl: [0, 300], atl: [0, 300]
 };
@@ -280,7 +281,7 @@ function bounded(field, value) {
   const n = num(value);
   if (n === null) return null;
   const [min, max] = RANGES[field] || [Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY];
-  const rounded = field === 'steps' || field === 'sleepQuality' || field === 'stress' ? Math.round(n) : round1(n);
+  const rounded = field === 'steps' || field === 'sleepQuality' || field === 'sleepScore' || field === 'stress' ? Math.round(n) : round1(n);
   if (rounded < min || rounded > max) return null;
   return rounded;
 }
@@ -349,6 +350,7 @@ export function wellnessRow(raw, source = 'mcp') {
     date,
     sleepHours: sleepHoursFrom(findField(map, FIELD_ALIASES.sleepHours)),
     sleepQuality: bounded('sleepQuality', numericValue(findField(map, FIELD_ALIASES.sleepQuality))),
+    sleepScore: bounded('sleepScore', numericValue(findField(map, FIELD_ALIASES.sleepScore))),
     hrv: bounded('hrv', numericValue(findField(map, FIELD_ALIASES.hrv), ['rmssd', 'hrv', 'avg', 'average', 'value', 'ms'])),
     restingHr: bounded('restingHr', numericValue(findField(map, FIELD_ALIASES.restingHr))),
     weightKg: weightFrom(findField(map, FIELD_ALIASES.weightKg)),

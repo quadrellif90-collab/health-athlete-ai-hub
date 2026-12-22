@@ -185,3 +185,26 @@ test('plannedWorkoutForActivity sceglie il workout omonimo con orario più vicin
   const result = plannedWorkoutForActivity(events, [], { date: '2026-04-02', time: '08:40', type: 'Ride', name: 'Fondo' });
   assert.equal(result.event.id, 'nearest');
 });
+
+test('A14: target assente non inventa intensità, carico né descrizione', () => {
+  const w = buildWorkout({ name: 'Libera', steps: [{ kind: 'work', durationMin: 60 }] }, profile);
+  assert.equal(w.steps[0].target.kind, null);
+  assert.equal(w.load, null);
+  assert.equal(w.intensity, null);
+  assert.doesNotMatch(w.description, /65-75%|70-80%|RPE 6|soglia/);
+  const ev = toIntervalsEvent(w, '2026-06-14');
+  assert.equal('icu_training_load' in ev, false);
+  const est = estimateLoad([{ kind: 'work', durationMin: 60, repeat: 1, target: { kind: 'power', from: null, to: null } }], profile);
+  assert.equal(est.load, null);
+  assert.equal(est.unknownMinutes, 60);
+});
+
+test('A14: libreria dichiara requisiti e run-tempo senza passo assoluto inventato', () => {
+  const noProfile = workoutLibrary({});
+  const tempo = noProfile.find((w) => w.id === 'run-tempo');
+  assert.equal(tempo.source, 'libreria');
+  assert.ok(tempo.requires.includes('lthr'));
+  assert.doesNotMatch(tempo.description, /4:25|4:15/);
+  const withPace = workoutLibrary({ thresholdPaceSecPerKm: 270 }).find((w) => w.id === 'run-tempo');
+  assert.match(withPace.description, /4:45-4:35\/km/);
+});

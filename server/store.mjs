@@ -3,6 +3,7 @@ import { inviteCode } from './security.mjs';
 import { graphQLRequest, graphqlEndpoint, isGraphQLAdminContext } from './nhost-graphql.mjs';
 import { demoEnabled } from './runtime-config.mjs';
 import { DEFAULT_TRAINING_ALERT_PREFERENCES, normalizeTrainingAlertPreferences } from './training-alerts.mjs';
+import { logEvent } from './observability.mjs';
 
 const DEMO = {
   athlete: '00000000-0000-4000-8000-000000000001',
@@ -26,13 +27,11 @@ const rnd = (i, salt = 1) => {
 const round1 = (v) => Math.round(Number(v) * 10) / 10;
 const rows = (data, key) => Array.isArray(data?.[key]) ? data[key] : [];
 
-export function demoIds() { return DEMO; }
-export function isDemoId(userId) { return String(userId || '').startsWith('00000000-0000-4000-8000-'); }
 export function isGraphQLMode() { return isGraphQL; }
 
 export function defaultState() {
   return {
-    profile: { name: '', sex: 'M', birthYear: 1990, heightCm: 175, weightKg: 75, hrMax: null, ftp: null, lthr: null, thresholdPaceSecPerKm: null, lt1Watts: null },
+    profile: { name: '', sex: null, birthYear: null, heightCm: null, weightKg: null, hrMax: null, ftp: null, lthr: null, thresholdPaceSecPerKm: null, lt1Watts: null, timezone: null },
     diet: { goal: 'performance', proteinPerKg: 1.8, fatPerKg: 0.9, waterTargetMl: 2500, phase: 'normal', dietStyle: 'onnivoro', caffeinePerDayMg: 0, weeklyWeighIns: 4 },
     rules: '', nutrition: {}, body: { measurements: [] }, foods: [], recipes: [], savedMeals: [], checkins: [],
     intervals: { fetchedAt: null, wellness: [], activities: [], events: [] },
@@ -100,17 +99,17 @@ export async function initStore() {
   if (graphqlEndpoint()) {
     isGraphQL = true;
     mem = null;
-    console.log('[store] Nhost GraphQL configurato');
+    logEvent('info', 'store-graphql-configurato');
     return;
   }
   if (demoEnabled()) {
     seedMemory();
-    console.log('[store] modalità demo locale esplicita');
+    logEvent('info', 'store-demo-locale');
     return;
   }
   isGraphQL = false;
   mem = null;
-  console.warn('[store] Nhost GraphQL non configurato; API dati disattivate.');
+  logEvent('warn', 'store-non-configurato', { message: 'Nhost GraphQL non configurato; API dati disattivate.' });
 }
 
 function requireMem() {

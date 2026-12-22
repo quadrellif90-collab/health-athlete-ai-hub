@@ -19,6 +19,7 @@ Prima di modificare codice leggi [docs/HANDOFF.md](docs/HANDOFF.md): contiene st
 
 ```bash
 npm ci
+npm run lint       # lint leggero senza dipendenze (scripts/lint.mjs)
 npm run check      # node --check su tutti i moduli del server
 npm test           # node --test tests/*.test.mjs
 cd web && npm ci && npm run build   # tsc -b + vite build

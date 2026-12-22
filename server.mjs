@@ -1,6 +1,7 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
+import { gzipSync } from 'node:zlib';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -19,7 +20,7 @@ import { encryptSecret, decryptSecret, encryptionStatus } from './server/securit
 import { isAuthorizedCronRequest } from './server/cron-security.mjs';
 import { isJsonContentType, isSameOriginRequest, requestOrigin } from './server/http-security.mjs';
 import { withGraphQLContext, setGraphQLAccessToken, withGraphQLAdmin } from './server/nhost-graphql.mjs';
-import { syncIntervals, mergeIntervals, foodLookup, weatherLookup, intervalsActivityStreams, intervalsPushEvent, intervalsDeleteEvent } from './server/providers.mjs';
+import { syncIntervals, mergeIntervals, addTombstone, foodLookup, weatherLookup, intervalsActivityStreams, intervalsPushEvent, intervalsDeleteEvent } from './server/providers.mjs';
 import { syncMcpSource, mcpTools, normalizeMcpUrl, mcpProviderId, isMcpProvider, encodeMcpMeta, decodeMcpMeta, providerLabel } from './server/mcp-sources.mjs';
 import { discoverMcpOAuth, registerOAuthClient, buildAuthorizeUrl, exchangeOAuthCode, refreshOAuthToken, pkcePair, sealState, openState, serializeTokenBlob, parseTokenBlob, expiresAtFrom, tokenNeedsRefresh } from './server/mcp-oauth.mjs';
 import { buildContext, chatWithProvider, localCoach, validateProviderBase } from './server/llm.mjs';
@@ -31,7 +32,7 @@ import { buildWeekArchive, hasOlderWeekArchiveData, MAX_ARCHIVE_PAGE } from './s
 import { validateRecipe, validateSavedMeal, computeRecipe, recipeToDiaryEntry, savedMealFromDiary, savedMealToDiaryEntries, savedMealTotals, LIMITS } from './server/recipes.mjs';
 import { validateCheckin, upsertCheckin, recoveryTrends, latestCheckin, subjectiveTrend, SUBJECTIVE, METRICS, WINDOWS, SOURCE_LABELS } from './server/recovery.mjs';
 import { buildWorkout, workoutLibrary, toIntervalsEvent, plannedWorkoutForActivity, weekPlanVsActual, checkWeek, proposeWeek, gearStatus, COACH_RULES } from './server/planning.mjs';
-import { dailyPlan, raceStrategy, adherence, nutritionInsights, focusProgress, FOCUS_PLANS, FOODS, aroundTraining } from './server/fueling.mjs';
+import { dailyPlan, raceStrategy, adherence, nutritionInsights, focusProgress, FOCUS_PLANS, FOODS } from './server/fueling.mjs';
 import { strengthProgression, sessionVolume, normalizeSet, EXERCISES } from './server/strength.mjs';
 import { normalizeTrainingAlertPreferences, trainingAlertCandidates, weekRecapPeriod, hasWeeklyRecapAttempt, hasTrainingAlertAttempt, isStaleSending, liveEmailDeliveryAllowed } from './server/training-alerts.mjs';
 import { readResponseJson } from './server/provider-http.mjs';
@@ -42,6 +43,10 @@ import { resolveRuntimeConfig } from './server/runtime-config.mjs';
 import { createUserLock } from './server/user-lock.mjs';
 import { validateClientState } from './server/state-schema.mjs';
 import { nutritionTargets, resolveWeight } from './server/nutrition-targets.mjs';
+import { createRequestId, logEvent, healthPayload } from './server/observability.mjs';
+import { shouldGzip, etagFor, ifNoneMatchMatches } from './server/static-assets.mjs';
+import { resolveTimezone, isoDayInTimezone, dayInTimezone, hourInTimezone, DEFAULT_TIMEZONE } from './server/timezone.mjs';
+import { filteredState, weekRecapText, trainingAlertEmail } from './server/recap.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.join(__dirname, 'web', 'dist');
@@ -58,6 +63,7 @@ const RECAP_FROM = process.env.RECAP_FROM || 'Health Athlete AI Hub <onboarding@
 const SESSION_COOKIE = 'hah_session';
 const SESSION_MAX_AGE = SESSION_MAX_AGE_SECONDS;
 const ALLOWED_SCOPES = ['activities', 'wellness', 'nutrition', 'notes', 'chat', 'plans'];
+const APP_VERSION = '0.8.0';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -211,28 +217,8 @@ async function authenticate(req, res) {
   }
 }
 
-function filteredState(state, scopes) {
-  const out = {};
-  if (scopes.includes('wellness')) {
-    out.profile = { sex: state.profile?.sex || null, birthYear: state.profile?.birthYear || null, heightCm: state.profile?.heightCm || null, weightKg: state.profile?.weightKg || null };
-    out.intervals = { fetchedAt: state.intervals?.fetchedAt || null, wellness: state.intervals?.wellness || [] };
-    out.body = state.body || { measurements: [] };
-  }
-  if (scopes.includes('activities') || scopes.includes('plans')) {
-    out.intervals = { ...(out.intervals || {}), activities: state.intervals?.activities || [], events: state.intervals?.events || [] };
-  }
-  if (scopes.includes('notes') || scopes.includes('plans')) out.rules = state.rules || '';
-  if (scopes.includes('nutrition')) {
-    out.nutrition = state.nutrition || {};
-    out.diet = state.diet || {};
-  }
-  return out;
-}
-
-function isoDay(offset = 0) {
-  const d = new Date();
-  d.setDate(d.getDate() + offset);
-  return d.toISOString().slice(0, 10);
+function isoDay(offset = 0, timezone = DEFAULT_TIMEZONE) {
+  return isoDayInTimezone(offset, timezone);
 }
 
 // Serializza le mutazioni dello stato per utente su questa istanza (mitigazione
@@ -249,27 +235,6 @@ async function mutateState(userId, fn) {
   });
 }
 
-function weekRecapText(state, name) {
-  const days = Array.from({ length: 7 }, (_, i) => isoDay(i - 6));
-  const w = Array.isArray(state?.intervals?.wellness) ? state.intervals.wellness : [];
-  const acts = Array.isArray(state?.intervals?.activities) ? state.intervals.activities : [];
-  const weekActs = acts.filter((a) => days.includes(String(a.date)));
-  const load = weekActs.reduce((s, a) => s + (Number(a.load) || 0), 0);
-  const minutes = weekActs.reduce((s, a) => s + (Number(a.movingMin) || 0), 0);
-  const sleep = w.filter((x) => days.includes(String(x.date))).map((x) => Number(x.sleepHours)).filter((v) => Number.isFinite(v) && v > 0);
-  const sleepAvg = sleep.length ? (sleep.reduce((s, v) => s + v, 0) / sleep.length).toFixed(1) : null;
-  const last = w.slice().sort((a, b) => String(a.date).localeCompare(String(b.date))).pop() || {};
-  return [
-    `Ciao ${name || 'Atleta'},`,
-    '',
-    `Settimana ${days[0]} → ${days[6]}:`,
-    `- Attività: ${weekActs.length} (${Math.round(minutes)} min), carico ${Math.round(load)}`,
-    sleepAvg ? `- Sonno medio: ${sleepAvg} h` : '',
-    last.ctl != null && last.atl != null && Number.isFinite(Number(last.ctl)) && Number.isFinite(Number(last.atl)) ? `- Fitness ${Math.round(Number(last.ctl))} · Fatica ${Math.round(Number(last.atl))}` : '',
-    '',
-    'Apri Health Athlete AI Hub per il dettaglio. I numeri Intervals restano Intervals; le stime sono marcate come tali.'
-  ].filter((x) => x !== '').join('\n');
-}
 async function sendRecapEmail(to, subject, text) {
   // Invio reale solo con APP_URL configurata, HTTPS e non-preview: mai da header Host.
   if (!liveEmailDeliveryAllowed(APP_URL)) return { ok: true, simulated: true };
@@ -298,21 +263,6 @@ async function saveTrainingAlertAttempt(userId, key, status, attemptedAt) {
       deliveries: [...deliveries.filter((item) => item.key !== key), { key, status, attemptedAt }].slice(-60)
     };
   });
-}
-function trainingAlertEmail(profile, candidate) {
-  const name = profile.displayName || 'Atleta';
-  if (candidate.type === 'hard-workout') {
-    const lines = candidate.workouts.map((event) => `- ${event.startTime ? `${event.startTime} · ` : ''}${event.name || 'Seduta'} · carico ${Math.round(Number(event.load))}`);
-    return {
-      subject: `Allenamento intenso domani · ${candidate.date}`,
-      text: [`Ciao ${name},`, '', `Domani (${candidate.date}) hai in programma una o più sedute dure:`, ...lines, '', 'Promemoria informativo: adatta il piano alle tue sensazioni e al recupero.'].join('\n')
-    };
-  }
-  const source = candidate.readiness.source === 'intervals' ? 'Intervals' : 'stima locale';
-  return {
-    subject: `Readiness bassa · ${candidate.date}`,
-    text: [`Ciao ${name},`, '', `L’ultimo readiness disponibile è ${candidate.readiness.score}/100 (${source}, dato del ${candidate.readiness.date}), sotto la soglia di 55.`, 'Valuta come ti senti prima di allenarti. Questo avviso è informativo e non costituisce un parere medico.'].join('\n')
-  };
 }
 const SYNC_INCREMENTAL_DAYS = 21;
 function syncOldestFrom(lastSyncAt) {
@@ -533,12 +483,12 @@ function runWeeklyRecap() {
 async function executeWeeklyRecap() {
   if (!isGraphQLMode()) return { skipped: 'database', sent: 0, simulated: 0, failed: 0, skippedUsers: 0 };
   const profiles = await listProfiles();
-  const period = weekRecapPeriod();
   const out = { sent: 0, simulated: 0, failed: 0, skippedUsers: 0 };
   for (const profile of profiles) {
     let attemptedAt = null;
     try {
       let state = await getState(profile.id);
+      const period = weekRecapPeriod(new Date(), resolveTimezone(state?.profile));
       if (!normalizeTrainingAlertPreferences(state.preferences?.trainingAlerts).weeklyRecap) {
         out.skippedUsers += 1;
         continue;
@@ -629,7 +579,7 @@ async function mcpCall(uid, name, args) {
   const wl = (Array.isArray(st?.intervals?.wellness) ? st.intervals.wellness : []).slice().sort((a, b) => String(a.date).localeCompare(String(b.date)));
   const acts = Array.isArray(st?.intervals?.activities) ? st.intervals.activities : [];
   const evs = Array.isArray(st?.intervals?.events) ? st.intervals.events : [];
-  const today = isoDay(0);
+  const today = isoDay(0, resolveTimezone(st?.profile));
   if (name === 'get_today') {
     const w = wl[wl.length - 1] || {};
     const day = st?.nutrition?.[today] || {};
@@ -682,7 +632,7 @@ async function mcpHandle(res, msg, uid) {
   if (method.startsWith('notifications/')) { res.writeHead(202); res.end(); return; }
   const reply = (result) => sendJson(res, 200, { jsonrpc: '2.0', id, result });
   if (method === 'initialize') {
-    return reply({ protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'health-athlete-ai-hub', version: '0.7.1' } });
+    return reply({ protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'health-athlete-ai-hub', version: APP_VERSION } });
   }
   if (method === 'ping') return reply({});
   if (method === 'tools/list') return reply({ tools: MCP_TOOLS });
@@ -711,12 +661,12 @@ async function forwardSentry(dsn, payload) {
     const eventId = crypto.randomBytes(16).toString('hex');
     const res = await fetch(`https://${u.host}/api/${projectId}/store/`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Sentry-Auth': `Sentry sentry_version=7, sentry_key=${key}, sentry_client=health-athlete-ai-hub/0.7.1` },
+      headers: { 'Content-Type': 'application/json', 'X-Sentry-Auth': `Sentry sentry_version=7, sentry_key=${key}, sentry_client=health-athlete-ai-hub/${APP_VERSION}` },
       body: JSON.stringify({ event_id: eventId, timestamp: new Date().toISOString(), platform: 'javascript', level: 'error', logger: 'client', message: payload.message, tags: { app: payload.app }, extra: { where: payload.where, stack: payload.stack } }),
       redirect: 'error', signal: AbortSignal.timeout(8000)
     });
-    if (!res.ok) console.error('[sentry]', res.status);
-  } catch (err) { console.error('[sentry]', String(err.message || err).slice(0, 120)); }
+    if (!res.ok) logEvent('error', 'sentry-forward-failed', { status: res.status });
+  } catch (err) { logEvent('error', 'sentry-forward-failed', { message: String(err.message || err) }); }
 }
 
 async function handleRequest(req, res) {
@@ -728,7 +678,7 @@ async function handleRequest(req, res) {
     return sendError(res, 403, 'origin', 'Richiesta non consentita.');
   }
 
-  if (p === '/api/health') return sendJson(res, 200, { ok: true, app: 'Health Athlete AI Hub', graphql: isGraphQLMode(), version: '0.7.1' });
+  if (p === '/api/health') return sendJson(res, 200, healthPayload({ version: APP_VERSION, graphql: isGraphQLMode(), demo: DEMO_ENABLED, encryptionConfigured: encryptionStatus().configured, authConfigured: !!AUTH_URL, uptimeSec: process.uptime() }));
 
   if (p === '/api/client-error' && method === 'POST') {
     if (!enforceRateLimit(req, res, RATE_LIMITERS.clientError)) return;
@@ -737,7 +687,7 @@ async function handleRequest(req, res) {
     const message = sanitizeLogText(body.message || 'Errore client', 500);
     const where = sanitizeLogText(body.where || '', 200);
     const stack = sanitizeLogText(body.stack || '', 2000);
-    console.error('[client-error]', message, where);
+    logEvent('error', 'client-error', { requestId: req.requestId, message, where });
     const dsn = process.env.SENTRY_DSN || '';
     const forwarded = !!dsn && sentryDedupe.first(`${message}\n${where}`);
     if (forwarded) void forwardSentry(dsn, { message, where, stack, app: 'health-athlete-ai-hub' });
@@ -1223,7 +1173,9 @@ async function handleAuthed(req, res, url, p, method, user) {
     try {
       await intervalsDeleteEvent(connector.athleteRef, apiKey, eventId);
       const st = await getState(user.id);
+      const removedEvent = (st.intervals.events || []).find((e) => String(e.sourceId) === String(eventId) || String(e.id) === `int-${eventId}`);
       st.intervals.events = (st.intervals.events || []).filter((e) => String(e.sourceId) !== String(eventId) && String(e.id) !== `int-${eventId}`);
+      addTombstone(st.intervals, { kind: 'events', key: `intervals:${eventId}`, date: removedEvent?.date || null, plannedSteps: removedEvent?.plannedSteps });
       await saveState(user.id, st);
       return sendJson(res, 200, { ok: true });
     } catch (err) { return sendError(res, 502, 'intervals', err.message || 'Cancellazione non riuscita.'); }
@@ -1241,7 +1193,7 @@ async function handleAuthed(req, res, url, p, method, user) {
     let streams;
     try { streams = await intervalsActivityStreams(connector.athleteRef, apiKey, activity?.sourceId || activityId); }
     catch (err) { return sendError(res, err.status === 404 ? 404 : 502, 'streams', err.status === 404 ? 'Stream non disponibili per questa attività.' : (err.message || 'Stream non disponibili.')); }
-    const analysis = activityAnalysis(activity || { id: activityId }, streams, st.profile || {});
+    const analysis = activityAnalysis(activity || { id: activityId }, streams, { ...(st.profile || {}), weightKg: resolveWeight(st).kg });
     const planned = plannedWorkoutForActivity(st.intervals.events, st.workouts, activity);
     if (planned) {
       const comparison = compareWorkoutSteps(planned.steps, streams, st.profile || {}, activity);
@@ -1524,7 +1476,8 @@ async function handleAuthed(req, res, url, p, method, user) {
     const events = (st.intervals.events || []).filter((e) => e.date === date);
     const load = events.reduce((s, e) => s + (Number(e.load) || 0), 0);
     const tg = nutritionTargets(st, load);
-    const plan = { date, ...dailyPlan({ targets: tg, weightKg: tg.weight, load, events, intake, goal: st.diet?.goal || 'performance', phase: st.diet?.phase || 'normal' }) };
+    const daily = dailyPlan({ targets: tg, weightKg: tg.weight, load, events, intake, goal: st.diet?.goal || 'performance', phase: st.diet?.phase || 'normal' });
+    const plan = daily ? { date, ...daily } : null;
     return sendJson(res, 200, { ok: true, plan, targets: tg, insights: nutritionInsights({ plan, adherence: adherence(st), weightTrendKg: null, goal: st.diet?.goal || 'performance' }) });
   }
   if (p === '/api/nutrition/race' && method === 'POST') {
@@ -1877,6 +1830,7 @@ async function handle(req, res) {
   return withGraphQLContext(() => handleRequest(req, res));
 }
 
+const gzipCache = new Map();
 async function serveStatic(req, res, pathname) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return sendError(res, 405, 'method', 'Metodo non consentito.');
   let rel = pathname === '/' ? '/index.html' : pathname;
@@ -1886,11 +1840,30 @@ async function serveStatic(req, res, pathname) {
   const file = path.resolve(DIST_DIR, '.' + (isAsset ? decoded : '/index.html'));
   if (!(file === DIST_DIR || file.startsWith(DIST_DIR + path.sep))) return sendError(res, 403, 'forbidden', 'Accesso negato.');
   try {
-    const data = await fs.readFile(file);
+    const [data, stat] = await Promise.all([fs.readFile(file), fs.stat(file)]);
     const ext = path.extname(file).toLowerCase();
     const cache = ext === '.html' ? 'no-store' : decoded.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'public, max-age=3600';
-    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': cache, 'X-Content-Type-Options': 'nosniff' });
-    res.end(req.method === 'HEAD' ? undefined : data);
+    const etag = etagFor({ size: stat.size, mtimeMs: stat.mtimeMs });
+    const headers = { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': cache, 'X-Content-Type-Options': 'nosniff', ETag: etag, Vary: 'Accept-Encoding' };
+    if (ifNoneMatchMatches(req.headers['if-none-match'], etag)) {
+      res.writeHead(304, headers);
+      res.end();
+      return;
+    }
+    let body = data;
+    if (req.method !== 'HEAD' && shouldGzip({ ext, size: data.length, acceptEncoding: req.headers['accept-encoding'] })) {
+      const key = `${file}:${stat.size}:${Math.round(stat.mtimeMs)}`;
+      body = gzipCache.get(key);
+      if (!body) {
+        body = gzipSync(data, { level: 6 });
+        if (gzipCache.size >= 64) gzipCache.clear();
+        gzipCache.set(key, body);
+      }
+      headers['Content-Encoding'] = 'gzip';
+    }
+    headers['Content-Length'] = req.method === 'HEAD' ? data.length : body.length;
+    res.writeHead(200, headers);
+    res.end(req.method === 'HEAD' ? undefined : body);
   } catch {
     if (isAsset) {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -1908,41 +1881,47 @@ async function serveStatic(req, res, pathname) {
   }
 }
 
-for (const warning of RUNTIME.warnings) console.warn('[config]', warning);
+for (const warning of RUNTIME.warnings) logEvent('warn', 'config-warning', { message: warning });
 if (RUNTIME.errors.length) {
-  for (const error of RUNTIME.errors) console.error('[config]', error);
-  console.error('[config] Avvio rifiutato: correggi la configurazione e riavvia.');
+  for (const error of RUNTIME.errors) logEvent('error', 'config-error', { message: error });
+  logEvent('error', 'avvio-rifiutato', { message: 'Correggi la configurazione e riavvia.' });
   process.exit(1);
 }
 
 try { await initStore(); }
-catch (err) { console.error('[store]', String((err && err.message) || 'Avvio storage fallito.').slice(0, 300)); }
+catch (err) { logEvent('error', 'store-init-failed', { message: String((err && err.message) || 'Avvio storage fallito.') }); }
 
 const cronMarks = { nightly: '', weekly: '' };
 const cronTimer = setInterval(async () => {
   try {
     if (!isGraphQLMode()) return;
     const now = new Date();
-    const day = now.toISOString().slice(0, 10);
-    if (now.getHours() >= 3 && now.getHours() < 5 && cronMarks.nightly !== day) {
+    const day = dayInTimezone(now, DEFAULT_TIMEZONE);
+    const hour = hourInTimezone(now, DEFAULT_TIMEZONE);
+    if (hour >= 3 && hour < 5 && cronMarks.nightly !== day) {
       cronMarks.nightly = day;
       const r = await withGraphQLAdmin(() => runNightly());
-      console.log('[cron] sync notturno', r.synced, 'ok,', r.errors, 'errori');
+      logEvent('info', 'cron-sync-notturno', { synced: r.synced, errors: r.errors });
       const alerts = await withGraphQLAdmin(() => runTrainingAlerts());
-      console.log('[cron] alert training', alerts.sent, 'inviati,', alerts.simulated, 'simulati,', alerts.failed, 'falliti');
+      logEvent('info', 'cron-alert-training', { sent: alerts.sent, simulated: alerts.simulated, failed: alerts.failed });
     }
-    if (now.getDay() === 0 && now.getHours() >= 18 && cronMarks.weekly !== day) {
+    if (new Date(`${day}T12:00:00.000Z`).getUTCDay() === 0 && hour >= 18 && cronMarks.weekly !== day) {
       cronMarks.weekly = day;
       const r = await withGraphQLAdmin(() => runWeeklyRecap());
-      console.log('[cron] recap settimanale', r.sent, 'inviati,', r.simulated, 'simulati,', r.failed, 'falliti');
+      logEvent('info', 'cron-recap-settimanale', { sent: r.sent, simulated: r.simulated, failed: r.failed });
     }
-  } catch (err) { console.error('[cron] errore', err.message); }
+  } catch (err) { logEvent('error', 'cron-failed', { message: err.message }); }
 }, 20 * 60 * 1000);
 
 const server = http.createServer(async (req, res) => {
+  req.requestId = createRequestId();
+  res.setHeader('X-Request-Id', req.requestId);
+  const startedAt = Date.now();
   applySecurityHeaders(res);
   try { await handle(req, res); }
   catch (err) {
+    const status = err.status || 500;
+    if (status >= 500) logEvent('error', 'richiesta-fallita', { requestId: req.requestId, method: req.method, path: String(req.url || '').split('?')[0], status, durationMs: Date.now() - startedAt, message: String(err.message || err) });
     if (!res.headersSent) sendError(res, err.status || 500, 'server', err.status && err.status < 500 ? String(err.message || 'Errore') : 'Errore interno del server.');
     else { try { res.end(); } catch { /* ignore */ } }
   }
@@ -1950,7 +1929,7 @@ const server = http.createServer(async (req, res) => {
 server.headersTimeout = 30_000;
 server.requestTimeout = 180_000;
 server.keepAliveTimeout = 5_000;
-server.listen(PORT, '0.0.0.0', () => console.log(`Health Athlete AI Hub in ascolto su :${PORT} (${AUTH_URL ? 'Nhost + Google' : 'demo locale'})`));
+server.listen(PORT, '0.0.0.0', () => logEvent('info', 'avvio', { port: PORT, mode: AUTH_URL ? 'nhost' : 'demo', version: APP_VERSION }));
 
 // Shutdown pulito: Render manda SIGTERM a ogni deploy; smetti di accettare
 // richieste, lascia finire quelle in corso e chiudi entro il grace period.
@@ -1960,7 +1939,7 @@ for (const signal of ['SIGTERM', 'SIGINT']) {
     if (shuttingDown) return;
     shuttingDown = true;
     clearInterval(cronTimer);
-    console.log(`[server] ${signal}: chiusura in corso`);
+    logEvent('info', 'shutdown', { signal });
     const force = setTimeout(() => process.exit(0), 10_000);
     force.unref();
     server.close(() => process.exit(0));

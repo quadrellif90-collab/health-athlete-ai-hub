@@ -1,3 +1,5 @@
+import { dayInTimezone, resolveTimezone } from './timezone.mjs';
+
 export const DEFAULT_TRAINING_ALERT_PREFERENCES = Object.freeze({
   weeklyRecap: false,
   hardWorkoutReminder: false,
@@ -34,9 +36,9 @@ function validDate(value) {
   return Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date ? null : date;
 }
 
-function todayKey(now = new Date()) {
+function todayKey(now = new Date(), timezone = null) {
   if (typeof now === 'string') return validDate(now);
-  return new Date(now).toISOString().slice(0, 10);
+  return dayInTimezone(new Date(now), timezone || undefined);
 }
 
 function addDays(date, count) {
@@ -45,8 +47,8 @@ function addDays(date, count) {
   return parsed.toISOString().slice(0, 10);
 }
 
-export function weekRecapPeriod(now = new Date()) {
-  const date = todayKey(now);
+export function weekRecapPeriod(now = new Date(), timezone = null) {
+  const date = todayKey(now, timezone);
   if (!date) return null;
   const parsed = new Date(`${date}T00:00:00.000Z`);
   const daysFromMonday = (parsed.getUTCDay() + 6) % 7;
@@ -54,8 +56,8 @@ export function weekRecapPeriod(now = new Date()) {
   return parsed.toISOString().slice(0, 10);
 }
 
-export function assessReadiness(state, now = new Date()) {
-  const today = todayKey(now);
+export function assessReadiness(state, now = new Date(), timezone = null) {
+  const today = todayKey(now, timezone || resolveTimezone(state?.profile));
   if (!today) return null;
   const wellness = Array.isArray(state?.intervals?.wellness) ? state.intervals.wellness : [];
   const latest = wellness
@@ -110,8 +112,8 @@ export function hardWorkoutsForDate(state, date, threshold = HARD_WORKOUT_LOAD_T
     .sort((a, b) => String(a.startTime || '').localeCompare(String(b.startTime || '')));
 }
 
-export function trainingAlertCandidates(state, now = new Date()) {
-  const today = todayKey(now);
+export function trainingAlertCandidates(state, now = new Date(), timezone = null) {
+  const today = todayKey(now, timezone || resolveTimezone(state?.profile));
   if (!today) return [];
   const tomorrow = addDays(today, 1);
   const candidates = [];

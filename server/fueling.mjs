@@ -1,3 +1,6 @@
+import { resolveWeight } from './nutrition-targets.mjs';
+import { resolveTimezone, isoDayInTimezone } from './timezone.mjs';
+
 // Nutrizione dinamica per atleti: piano pasti ricalcolato su carico e obiettivo,
 // fueling attorno all'allenamento, carb loading e strategia gara, aderenza.
 // Tutto deterministico e senza rete: usa una libreria di alimenti comuni inclusa qui.
@@ -55,8 +58,6 @@ export const FOODS = [
   { id: 'bar', name: 'Barretta di cereali', group: 'carb', kcal: 400, p: 8, c: 65, f: 11, fiber: 5 }
 ];
 
-const byId = new Map(FOODS.map((f) => [f.id, f]));
-export const foodById = (id) => byId.get(String(id)) || null;
 
 export const MEAL_SHARES = [
   { meal: 'colazione', share: 0.25, carb: ['oats', 'bread', 'honey'], protein: ['yogurt', 'egg', 'whey'], fat: ['almonds', 'peanut'], fruit: 'banana', veg: null },
@@ -121,7 +122,8 @@ export function buildMealPlan(daily, shares = MEAL_SHARES, foods = FOODS) {
 /** Fabbisogno attorno alla seduta: carboidrati prima, durante e dopo. */
 export function aroundTraining({ durationMin, load, weightKg, startTime }) {
   const min = num(durationMin) || 0;
-  const kg = num(weightKg) || 75;
+  const kg = num(weightKg);
+  if (!(kg > 0)) return null; // niente peso inventato
   const hard = (num(load) || 0) >= 60 || min >= 120;
   const pre = min >= 90 || hard ? { when: '2-3 h prima', carbs: Math.round(kg * 1.5), protein: Math.round(kg * 0.3) } : { when: '1-2 h prima', carbs: Math.round(kg * 0.8), protein: Math.round(kg * 0.2) };
   const during = min >= 180 ? { carbsPerHour: 90, fluidMlPerHour: 700, sodiumMgPerHour: 700 }
@@ -138,7 +140,8 @@ export function aroundTraining({ durationMin, load, weightKg, startTime }) {
  * e fase (normale, carico, gara). Restituisce anche i pasti rimanenti ricalcolati.
  */
 export function dailyPlan({ targets, weightKg, load, events = [], intake = { kcal: 0, protein: 0, carbs: 0, fat: 0, meals: 0 }, goal = 'performance', phase = 'normal' }) {
-  const kg = num(weightKg) || 75;
+  const kg = num(weightKg);
+  if (!(kg > 0) || targets?.available === false || !(num(targets?.kcal) > 0)) return null;
   const t = targets || {};
   let kcal = num(t.kcal) || Math.round(kg * 35);
   let carbs = num(t.carbs) || Math.round(kg * 5);
@@ -193,7 +196,8 @@ export function dailyPlan({ targets, weightKg, load, events = [], intake = { kca
 
 /** Strategia gara: carb loading nei giorni prima, piano del giorno gara e recupero. */
 export function raceStrategy({ raceDate, distanceKm, durationMin, weightKg, startTime, intensity = 'race' }) {
-  const kg = num(weightKg) || 75;
+  const kg = num(weightKg);
+  if (!(kg > 0)) return null;
   const km = num(distanceKm) || 0;
   const min = num(durationMin) || Math.round(km * (km > 60 ? 2.2 : km > 20 ? 3.5 : 5.5));
   const days = [];
@@ -216,11 +220,9 @@ export function raceStrategy({ raceDate, distanceKm, durationMin, weightKg, star
 export function adherence(state, days = 7) {
   const nut = state?.nutrition || {};
   const rows = [];
-  const today = new Date();
+  const timezone = resolveTimezone(state?.profile);
   for (let i = days - 1; i >= 0; i--) {
-    const d = new Date(today);
-    d.setDate(d.getDate() - i);
-    const key = d.toISOString().slice(0, 10);
+    const key = isoDayInTimezone(-i, timezone);
     const day = nut[key];
     const meals = Array.isArray(day?.meals) ? day.meals : [];
     const kcal = meals.reduce((s, m) => s + (Number(m.kcal) || 0), 0);
@@ -228,7 +230,8 @@ export function adherence(state, days = 7) {
     rows.push({ date: key, logged: meals.length > 0, meals: meals.length, kcal: r0(kcal), protein: r0(protein), waterMl: r0(day?.waterMl) });
   }
   const logged = rows.filter((r) => r.logged);
-  const target = num(state?.diet?.proteinPerKg) && num(state?.profile?.weightKg) ? Math.round(num(state.diet.proteinPerKg) * num(state.profile.weightKg)) : null;
+  const weightKg = resolveWeight(state).kg;
+  const target = num(state?.diet?.proteinPerKg) && weightKg ? Math.round(num(state.diet.proteinPerKg) * weightKg) : null;
   return {
     days: rows,
     loggedDays: logged.length,

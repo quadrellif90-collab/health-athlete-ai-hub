@@ -7,7 +7,8 @@ COPY server ./server
 COPY tests ./tests
 COPY web/src/*.mjs ./web/src/
 COPY nhost ./nhost
-RUN npm run check && npm test
+COPY scripts ./scripts
+RUN npm run lint && npm run check && npm test
 
 FROM node:22-slim AS web
 WORKDIR /app/web

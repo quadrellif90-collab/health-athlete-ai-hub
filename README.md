@@ -21,7 +21,7 @@ Plancia multiutente per atleta, coach e squadre: Google OAuth via Nhost, integra
 ## Architettura
 
 - **App**: Node 22 senza dipendenze (`server.mjs`) + SPA React/Vite in `web/` (build in `web/dist`, servita dal server). `Dockerfile` per hosting Docker (Render/Koyeb); `render.yaml` per Render Blueprint.
-- **Database e auth**: Nhost (free) — GraphQL + Auth (Google OAuth, PKCE). Schema versionato in `nhost/migrations/default/` e permessi Hasura in `nhost/metadata/`; le 25 tabelle applicative (4 migrazioni versionate) sono state riconciliate con le migrazioni e i metadata importati con esito consistente. Filtri e preset owner-only sono presenti nei metadata e nel codice, ma **la prova di isolamento con due account reali resta da fare** (vedi `docs/plans/pre-personal-data-security.plan.md`): finché non è eseguita e finché non si decide su PostgreSQL Public access in Nhost, non usare dati reali di terzi. L'endpoint GraphQL di Nhost è `https://<subdomain>.graphql.<region>.nhost.run/v1` (senza suffisso `/graphql`).
+- **Database e auth**: Nhost (free) — GraphQL + Auth (Google OAuth, PKCE). Schema versionato in `nhost/migrations/default/` e permessi Hasura in `nhost/metadata/`; le 25 tabelle applicative (4 migrazioni versionate) sono state riconciliate con le migrazioni e i metadata importati con esito consistente. Filtri e preset owner-only sono presenti nei metadata e nel codice, ma **la prova di isolamento con due account reali resta da fare** (vedi `docs/archive/pre-personal-data-security.plan.md`): finché non è eseguita e finché non si decide su PostgreSQL Public access in Nhost, non usare dati reali di terzi. L'endpoint GraphQL di Nhost è `https://<subdomain>.graphql.<region>.nhost.run/v1` (senza suffisso `/graphql`).
 - **Accesso ai dati**: le richieste personali usano il JWT Nhost dell'utente e i filtri `X-Hasura-User-Id`. Il server usa `NHOST_GRAPHQL_ADMIN_SECRET` solo lato server per flussi privilegiati (coach/team, job, MCP) e per leggere o scrivere credenziali provider cifrate con filtro esplicito sull'utente. Nessun accesso PostgreSQL diretto all'avvio o nelle API.
 - **Cifratura**: in produzione è richiesta una chiave `TOKEN_ENCRYPTION_KEY_OVERRIDE` o `TOKEN_ENCRYPTION_KEY` di 32 byte (64 caratteri esadecimali o Base64); se entrambe sono impostate, prevale l’override. I dati cifrati con la precedente derivazione dalla URL DB restano leggibili durante la transizione; le nuove cifrature usano la chiave dedicata configurata.
 - **Sessione**: dopo il login Google il server scambia il codice PKCE con Nhost, verifica l'utente e salva la sessione in un cookie `hah_session` cifrato AES-256-GCM, HttpOnly, SameSite=Lax, con scadenza assoluta di 30 giorni dal login verificata lato server (`iat`/`exp` nel payload; i cookie emessi prima di questa modifica richiedono un nuovo login). Il logout cancella il cookie; la revoca del refresh token Nhost non è ancora implementata (nessun endpoint di sign-out documentato nel repo).
@@ -93,7 +93,7 @@ Tutte sotto `/api`; sessione richiesta tranne `/api/health`, `/api/config` e `/a
 ## Limiti noti
 
 - **Cancellazione account/dati non implementata**: `DELETE /api/account` risponde 501 e non esiste ancora un percorso di erasure. È il gate privacy da chiudere, con verifica sul progetto Nhost reale, prima di invitare terzi.
-- **Isolamento cross-account non ancora provato con due account reali** e decisione su PostgreSQL Public access in Nhost ancora aperta (vedi piano di sicurezza in `docs/plans/`).
+- **Isolamento cross-account non ancora provato con due account reali** e decisione su PostgreSQL Public access in Nhost ancora aperta (vedi piano di sicurezza in `docs/archive/`).
 - OAuth reale Garmin/WHOOP via MCP non ancora provato end-to-end con credenziali vere; test HTTP demo-mode in `tests/http-demo.test.mjs`; nessuna suite E2E browser.
 - Le tabelle con dati personali applicano filtri per utente in Hasura; il ruolo `user` non può leggere i campi delle credenziali provider cifrate. Il server li legge e aggiorna con il segreto admin e filtro esplicito sull'utente; le letture coach cross-account avvengono solo dopo il controllo del link attivo e degli scope di consenso (`activities`, `wellness`, `nutrition`, `notes`, `chat`, `plans`). Il segreto admin non arriva al browser.
 
@@ -115,6 +115,5 @@ Tutte sotto `/api`; sessione richiesta tranne `/api/health`, `/api/config` e `/a
 
 - [AGENTS.md](AGENTS.md) — guida rapida per agenti e sviluppatori
 - [docs/HANDOFF.md](docs/HANDOFF.md) — passaggio di consegne: stato, roadmap, come portare avanti
-- [docs/GAP-MERCATO.md](docs/GAP-MERCATO.md) — gap rimanenti rispetto al top del mercato
-- [docs/PIANO-GAP.md](docs/PIANO-GAP.md) — gap e prossime fette
+- [docs/archive/](docs/archive/README.md) — documenti storici archiviati (gap mercato, piani FreeMilk/sicurezza)
 - [docs/MCP-FREE-OPZIONI.md](docs/MCP-FREE-OPZIONI.md) — opzioni MCP/integrazioni gratuite

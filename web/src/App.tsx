@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentType, type FormEvent, type KeyboardEvent } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type ComponentType, type FormEvent, type KeyboardEvent } from 'react';
 import { api, loadConfig, demoLogin, exchangeNhostCallback, getToken, setToken, googleLoginUrl, type Config } from './api';
 // Viste pesanti caricate a richiesta: login e shell restano leggeri,
 // i chunk arrivano quando apri la sezione (cache immutabile sugli asset).
@@ -99,10 +99,21 @@ function todayMeals(state: Any) {
 function targets(state: Any) {
   const profile = state?.profile || {};
   const wt = weightOf(state);
-  const weight = Math.max(30, Math.min(250, wt?.kg ?? (Number(profile.weightKg) || 75)));
-  const height = Math.max(120, Math.min(230, Number(profile.heightCm) || 175));
-  const age = Math.min(100, Math.max(10, new Date().getFullYear() - (Number(profile.birthYear) || 1990)));
-  const bmr = Math.max(900, Math.round(10 * weight + 6.25 * height - 5 * age + (profile.sex === 'F' ? -161 : 5)));
+  const weightRaw = wt?.kg ?? (Number(profile.weightKg) > 0 ? Number(profile.weightKg) : null);
+  const weight = weightRaw ? Math.max(30, Math.min(250, weightRaw)) : null;
+  const missing: string[] = [];
+  if (profile.sex !== 'M' && profile.sex !== 'F') missing.push('sesso');
+  if (!(Number(profile.birthYear) > 0)) missing.push('anno di nascita');
+  if (!(Number(profile.heightCm) > 0)) missing.push('altezza');
+  if (!weight) missing.push('peso');
+  const evs0 = todayEvents(state);
+  const load0 = evs0.reduce((s, e) => s + (Number(e.load) || 0), 0);
+  if (missing.length) {
+    return { available: false, missing, weight, bmr: null, load: load0, kcal: null, protein: weight ? Math.round(weight * 1.8) : null, fat: weight ? Math.round(weight * 0.9) : null, carbs: null, goal: state?.diet?.goal || 'performance', tdee: null, checkin: 0 };
+  }
+  const height = Math.max(120, Math.min(230, Number(profile.heightCm)));
+  const age = Math.min(100, Math.max(10, new Date().getFullYear() - Number(profile.birthYear)));
+  const bmr = Math.max(900, Math.round(10 * (weight as number) + 6.25 * height - 5 * age + (profile.sex === 'F' ? -161 : 5)));
   const evs = todayEvents(state);
   const load = evs.reduce((s, e) => s + (Number(e.load) || 0), 0);
   const goal = state?.diet?.goal || 'performance';
@@ -112,10 +123,10 @@ function targets(state: Any) {
   const ad = adaptiveTdee(state, bmr);
   const base = ad ? ad.tdee : Math.round(bmr * 1.2 + load * 8);
   const kcal = Math.max(1200, Math.round(base + adj + ckAdj));
-  const protein = Math.round(weight * Math.max(0.8, Math.min(4, Number(state?.diet?.proteinPerKg) > 0 ? Number(state.diet.proteinPerKg) : 1.8)));
-  const fat = Math.round(weight * Math.max(0.4, Math.min(2, Number(state?.diet?.fatPerKg) > 0 ? Number(state.diet.fatPerKg) : 0.9)));
+  const protein = Math.round((weight as number) * Math.max(0.8, Math.min(4, Number(state?.diet?.proteinPerKg) > 0 ? Number(state.diet.proteinPerKg) : 1.8)));
+  const fat = Math.round((weight as number) * Math.max(0.4, Math.min(2, Number(state?.diet?.fatPerKg) > 0 ? Number(state.diet.fatPerKg) : 0.9)));
   const carbs = Math.max(0, Math.round((kcal - protein * 4 - fat * 9) / 4));
-  return { weight, bmr, load, kcal, protein, fat, carbs, goal, tdee: ad?.tdee || null, checkin: ckAdj };
+  return { available: true, missing: [] as string[], weight, bmr, load, kcal, protein, fat, carbs, goal, tdee: ad?.tdee || null, checkin: ckAdj };
 }
 
 function weightSeries(state: Any) {
@@ -192,13 +203,22 @@ function parsePaceValue(input: string): number | null {
 /** Profilo atleta: dati usati per calorie, potenza, FC e passo. */
 function ProfileCard({ state, save, toast }: { state: Any; save: (s: Any) => Promise<void>; toast: (s: string) => void }) {
   const profile = state?.profile || {};
-  const [sex, setSex] = useState(profile.sex === 'F' ? 'F' : 'M');
-  const [birthYear, setBirthYear] = useState(String(profile.birthYear || 1990));
-  const [heightCm, setHeightCm] = useState(String(profile.heightCm || 175));
-  const [weightKg, setWeightKg] = useState(String(profile.weightKg || 75));
+  const [sex, setSex] = useState(profile.sex === 'F' || profile.sex === 'M' ? profile.sex : '');
+  const [birthYear, setBirthYear] = useState(profile.birthYear ? String(profile.birthYear) : '');
+  const [heightCm, setHeightCm] = useState(profile.heightCm ? String(profile.heightCm) : '');
+  const [weightKg, setWeightKg] = useState(profile.weightKg ? String(profile.weightKg) : '');
   const [ftp, setFtp] = useState(profile.ftp == null ? '' : String(profile.ftp));
   const [lthr, setLthr] = useState(profile.lthr == null ? '' : String(profile.lthr));
   const [hrMax, setHrMax] = useState(profile.hrMax == null ? '' : String(profile.hrMax));
+  const detectedTz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Rome'; } catch { return 'Europe/Rome'; } })();
+  const [timezone, setTimezone] = useState(profile.timezone || detectedTz);
+  const timezoneOptions = (() => {
+    const common = ['Europe/Rome', 'Europe/London', 'Europe/Paris', 'Europe/Berlin', 'Europe/Madrid', 'America/New_York', 'America/Chicago', 'America/Denver', 'America/Los_Angeles', 'Asia/Tokyo', 'Australia/Sydney', 'UTC'];
+    try {
+      const all = (Intl as Any).supportedValuesOf ? (Intl as Any).supportedValuesOf('timeZone') : common;
+      return [...new Set([timezone, detectedTz, ...all])];
+    } catch { return [...new Set([timezone, detectedTz, ...common])]; }
+  })();
   const [pace, setPace] = useState(() => {
     const seconds = Number(profile.thresholdPaceSecPerKm);
     if (!Number.isFinite(seconds) || seconds <= 0) return '';
@@ -213,12 +233,13 @@ function ProfileCard({ state, save, toast }: { state: Any; save: (s: Any) => Pro
   };
   async function saveProfile(e: FormEvent) {
     e.preventDefault();
-    const year = Number(birthYear);
-    if (!Number.isInteger(year) || year < 1900 || year > currentYear) { toast(`Anno di nascita tra 1900 e ${currentYear}`); return; }
+    // Salvataggio parziale consentito: si validano solo i campi compilati.
+    const year = birthYear.trim() ? Number(birthYear) : null;
+    if (year !== null && (!Number.isInteger(year) || year < 1900 || year > currentYear)) { toast(`Anno di nascita tra 1900 e ${currentYear}`); return; }
     const height = numberOrNull(heightCm);
-    if (height == null || height < 100 || height > 250) { toast('Altezza tra 100 e 250 cm'); return; }
+    if (heightCm.trim() && (height == null || height < 100 || height > 250)) { toast('Altezza tra 100 e 250 cm'); return; }
     const weight = numberOrNull(weightKg);
-    if (weight == null || weight < 30 || weight > 250) { toast('Peso tra 30 e 250 kg'); return; }
+    if (weightKg.trim() && (weight == null || weight < 30 || weight > 250)) { toast('Peso tra 30 e 250 kg'); return; }
     const ftpValue = numberOrNull(ftp);
     if (ftp.trim() && (ftpValue == null || ftpValue < 50 || ftpValue > 800)) { toast('FTP tra 50 e 800 W'); return; }
     const lthrValue = numberOrNull(lthr);
@@ -228,7 +249,7 @@ function ProfileCard({ state, save, toast }: { state: Any; save: (s: Any) => Pro
     if (lthrValue != null && hrMaxValue != null && lthrValue > hrMaxValue) { toast('LTHR non può superare la FC massima'); return; }
     const paceValue = parsePaceValue(pace);
     if (paceValue !== null && Number.isNaN(paceValue)) { toast('Passo soglia: usa il formato min:sec (es. 4:30)'); return; }
-    const next = { ...state, profile: { ...profile, sex, birthYear: year, heightCm: height, weightKg: weight, ftp: ftpValue, lthr: lthrValue, hrMax: hrMaxValue, thresholdPaceSecPerKm: paceValue } };
+    const next = { ...state, profile: { ...profile, sex: sex === 'M' || sex === 'F' ? sex : null, birthYear: year, heightCm: height, weightKg: weight, ftp: ftpValue, lthr: lthrValue, hrMax: hrMaxValue, thresholdPaceSecPerKm: paceValue, timezone } };
     await save(next);
     toast('Profilo atleta salvato');
   }
@@ -238,12 +259,12 @@ function ProfileCard({ state, save, toast }: { state: Any; save: (s: Any) => Pro
       <p className="hint">Altezza, peso e anno di nascita servono per il fabbisogno kcal; FTP, LTHR e passo soglia per i confronti con i target e la stima del carico.</p>
       <form className="form" onSubmit={saveProfile}>
         <div className="form-row three">
-          <label>Sesso<select value={sex} onChange={(e) => setSex(e.target.value)}><option value="M">Uomo</option><option value="F">Donna</option></select></label>
-          <label>Anno di nascita<input type="number" inputMode="numeric" min={1900} max={currentYear} value={birthYear} onChange={(e) => setBirthYear(e.target.value)} /></label>
-          <label>Altezza cm<input type="number" inputMode="decimal" min={100} max={250} value={heightCm} onChange={(e) => setHeightCm(e.target.value)} /></label>
+          <label>Sesso<select value={sex} onChange={(e) => setSex(e.target.value)}><option value="">Seleziona…</option><option value="M">Uomo</option><option value="F">Donna</option></select></label>
+          <label>Anno di nascita<input placeholder="es. 1990" type="number" inputMode="numeric" min={1900} max={currentYear} value={birthYear} onChange={(e) => setBirthYear(e.target.value)} /></label>
+          <label>Altezza cm<input placeholder="es. 175" type="number" inputMode="decimal" min={100} max={250} value={heightCm} onChange={(e) => setHeightCm(e.target.value)} /></label>
         </div>
         <div className="form-row">
-          <label>Peso kg<input type="number" inputMode="decimal" step="0.1" min={30} max={250} value={weightKg} onChange={(e) => setWeightKg(e.target.value)} /></label>
+          <label>Peso kg<input placeholder="es. 75" type="number" inputMode="decimal" step="0.1" min={30} max={250} value={weightKg} onChange={(e) => setWeightKg(e.target.value)} /></label>
           <label>FTP W<input type="number" inputMode="numeric" min={50} max={800} placeholder="es. 250" value={ftp} onChange={(e) => setFtp(e.target.value)} /></label>
         </div>
         <div className="form-row three">
@@ -251,6 +272,7 @@ function ProfileCard({ state, save, toast }: { state: Any; save: (s: Any) => Pro
           <label>LTHR bpm<input type="number" inputMode="numeric" min={80} max={230} placeholder="es. 170" value={lthr} onChange={(e) => setLthr(e.target.value)} /></label>
           <label>Passo soglia /km<input value={pace} onChange={(e) => setPace(e.target.value)} placeholder="4:30" autoComplete="off" autoCapitalize="off" spellCheck={false} /></label>
         </div>
+        <div className="form-row"><label>Fuso orario<select value={timezone} onChange={(e) => setTimezone(e.target.value)}>{timezoneOptions.map((tz: string) => <option key={tz} value={tz}>{tz}{tz === detectedTz ? ' (rilevato)' : ''}</option>)}</select></label></div>
         <div className="row"><button className="btn primary" type="submit">Salva profilo</button><span className="mini">Il peso più recente nelle misure ha precedenza su questo.</span></div>
       </form>
     </article>
@@ -312,7 +334,7 @@ function TodayView({ state, save, toast, onGoConnect }: { state: Any; save: (s: 
   const nut = todayMeals(state);
   const tg = targets(state);
   const wt = weightOf(state);
-  const remaining = tg.kcal - nut.kcal;
+  const remaining = tg.kcal == null ? null : tg.kcal - nut.kcal;
   const noData = !acts.length && !wellness(state).length;
   if (noData) {
     return (
@@ -346,7 +368,7 @@ function TodayView({ state, save, toast, onGoConnect }: { state: Any; save: (s: 
         </article>
         <article className="card">
           <div className="card-head"><span className="kicker">Bilancio energetico</span><span className="pill">{fmt(nut.kcal)} / {fmt(tg.kcal)} kcal</span></div>
-          <div className="display sm">{remaining >= 0 ? fmt(remaining) : `+${fmt(Math.abs(remaining))}`}<span className="unit">kcal {remaining >= 0 ? 'rimaste' : 'oltre'}</span></div>
+          {remaining === null ? <p className="empty-mini">Target non disponibile: completa il profilo atleta in Corpo ({tg.missing.join(', ')}).</p> : <div className="display sm">{remaining >= 0 ? fmt(remaining) : `+${fmt(Math.abs(remaining))}`}<span className="unit">kcal {remaining >= 0 ? 'rimaste' : 'oltre'}</span></div>}
           <div className="macro"><div><span>Proteine</span><span>{fmt(nut.protein)} / {fmt(tg.protein)} g</span></div><div className="progress"><span style={{ width: `${Math.min(100, tg.protein ? nut.protein / tg.protein * 100 : 0)}%`, background: '#e76f51' }} /></div></div>
           <div className="macro"><div><span>Carboidrati</span><span>{fmt(nut.carbs)} / {fmt(tg.carbs)} g</span></div><div className="progress"><span style={{ width: `${Math.min(100, tg.carbs ? nut.carbs / tg.carbs * 100 : 0)}%`, background: '#2e6f4e' }} /></div></div>
           <div className="macro"><div><span>Grassi</span><span>{fmt(nut.fat)} / {fmt(tg.fat)} g</span></div><div className="progress"><span style={{ width: `${Math.min(100, tg.fat ? nut.fat / tg.fat * 100 : 0)}%`, background: '#d9a441' }} /></div></div>
@@ -481,7 +503,7 @@ function NutritionView({ state, save, toast, refresh }: { state: Any; save: (s: 
   }
   return (
     <section>
-      <div className="view-head"><p className="kicker">CARBURANTE E DIETE</p><h1>Nutrizione.</h1><p>Il cibo segue l’allenamento: più carico, più carboidrati. Obiettivo {fmt(tg.kcal)} kcal{tg.tdee ? ` (stima TDEE ${fmt(tg.tdee)}${tg.checkin ? `, check-in ${tg.checkin > 0 ? '+' : ''}${tg.checkin}` : ''})` : ''}, P {fmt(tg.protein)} g, C {fmt(tg.carbs)} g, G {fmt(tg.fat)} g.{tg.load >= 60 ? ' Giorno duro: più carboidrati.' : ''}</p></div>
+      <div className="view-head"><p className="kicker">CARBURANTE E DIETE</p><h1>Nutrizione.</h1>{tg.available ? <p>Il cibo segue l’allenamento: più carico, più carboidrati. Obiettivo {fmt(tg.kcal)} kcal{tg.tdee ? ` (stima TDEE ${fmt(tg.tdee)}${tg.checkin ? `, check-in ${tg.checkin > 0 ? '+' : ''}${tg.checkin}` : ''})` : ''}, P {fmt(tg.protein)} g, C {fmt(tg.carbs)} g, G {fmt(tg.fat)} g.{tg.load >= 60 ? ' Giorno duro: più carboidrati.' : ''}</p> : <p>Target non disponibile: completa il profilo atleta in Corpo ({tg.missing.join(', ')}). Niente valori inventati.</p>}</div>
       <div className="subtabs" role="tablist" aria-label="Sezioni nutrizione" onKeyDown={tabKeyNav}>
         {[['piano', 'Piano e gara'], ['diario', 'Diario'], ['ricette', 'Ricette e pasti']].map(([id, label]) => <button key={id} role="tab" aria-selected={sub === id} tabIndex={sub === id ? 0 : -1} className={sub === id ? 'active' : ''} onClick={() => { setSub(id); window.scrollTo({ top: 0 }); }}>{label}</button>)}
       </div>
@@ -491,7 +513,7 @@ function NutritionView({ state, save, toast, refresh }: { state: Any; save: (s: 
       <div className="grid two">
         <article className="card">
           <div className="card-head"><span className="kicker">Oggi</span><span className="pill">{fmt(nut.kcal)} kcal</span></div>
-          <div className="display sm">{nut.kcal - tg.kcal <= 0 ? fmt(tg.kcal - nut.kcal) : `+${fmt(nut.kcal - tg.kcal)}`}<span className="unit">kcal {nut.kcal <= tg.kcal ? 'rimaste' : 'oltre'}</span></div>
+          {tg.kcal == null ? <p className="empty-mini">Completa il profilo in Corpo per vedere il target kcal.</p> : <div className="display sm">{nut.kcal - tg.kcal <= 0 ? fmt(tg.kcal - nut.kcal) : `+${fmt(nut.kcal - tg.kcal)}`}<span className="unit">kcal {nut.kcal <= tg.kcal ? 'rimaste' : 'oltre'}</span></div>}
           <div className="macro"><div><span>Proteine</span><span>{fmt(nut.protein)} / {fmt(tg.protein)} g</span></div><div className="progress"><span style={{ width: `${Math.min(100, tg.protein ? nut.protein / tg.protein * 100 : 0)}%`, background: '#e76f51' }} /></div></div>
           <div className="macro"><div><span>Carboidrati</span><span>{fmt(nut.carbs)} / {fmt(tg.carbs)} g</span></div><div className="progress"><span style={{ width: `${Math.min(100, tg.carbs ? nut.carbs / tg.carbs * 100 : 0)}%`, background: '#2e6f4e' }} /></div></div>
           <div className="macro"><div><span>Grassi</span><span>{fmt(nut.fat)} / {fmt(tg.fat)} g</span></div><div className="progress"><span style={{ width: `${Math.min(100, tg.fat ? nut.fat / tg.fat * 100 : 0)}%`, background: '#d9a441' }} /></div></div>

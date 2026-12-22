@@ -1685,7 +1685,7 @@ export function WorkoutBuilder({ state, toast, refresh }: { state: Any; toast: (
   useEffect(() => { load(); }, []);
   async function estimateNow() {
     setBusy(true);
-    try { const d = await api('/api/workouts', { method: 'POST', body: JSON.stringify({ name: name || 'Bozza', type, steps, preview: true }) }); setEstimate(d.workout); toast(`Carico stimato ${d.workout.load} · ${d.workout.minutes}′`); }
+    try { const d = await api('/api/workouts', { method: 'POST', body: JSON.stringify({ name: name || 'Bozza', type, steps, preview: true }) }); setEstimate(d.workout); toast(d.workout.load == null ? `Carico non stimabile: mancano target · ${d.workout.minutes}′` : `Carico stimato ${d.workout.load} · ${d.workout.minutes}′`); }
     catch (e: any) { toast(e.message); } finally { setBusy(false); }
   }
   async function saveWorkout() {
@@ -1758,7 +1758,7 @@ export function WorkoutBuilder({ state, toast, refresh }: { state: Any; toast: (
     <div>
       <div className="grid two">
         <article className="card">
-          <div className="card-head"><span className="kicker">Builder seduta</span><span className="pill">{estimate ? `carico ${estimate.load} · ${estimate.minutes}′` : 'stima al salvataggio'}</span></div>
+          <div className="card-head"><span className="kicker">Builder seduta</span><span className="pill">{estimate ? `carico ${estimate.load ?? 'n/d'} · ${estimate.minutes}′` : 'stima al salvataggio'}</span></div>
           <div className="form">
             <div className="form-row"><label>Nome<input value={name} onChange={(e) => { setName(e.target.value); setEstimate(null); setPreview(null); }} placeholder="Es. Soglia 4 × 8" /></label><label>Sport<select value={type} onChange={(e) => { setType(e.target.value); setEstimate(null); setPreview(null); }}><option value="Ride">Bici</option><option value="Run">Corsa</option><option value="Swim">Nuoto</option><option value="WeightTraining">Forza</option></select></label></div>
             {steps.map((s, i) => (
@@ -1808,14 +1808,14 @@ export function WorkoutBuilder({ state, toast, refresh }: { state: Any; toast: (
               return <div className="link-row" key={w.id}>
                 <div>
                   <strong>{w.name}</strong>
-                  <span>{w.type} · {w.minutes}′ · carico {w.load} · IF {fmt(w.intensity, 2)}</span>
+                  <span>{w.type} · {w.minutes}′ · carico {w.load ?? 'n/d'} · IF {fmt(w.intensity, 2)}{w.requires?.length ? ` · richiede ${w.requires.join('/')}` : ''}</span>
                   <span className={`pill workout-origin ${fromMeasuredSession ? 'measured' : 'unknown'}`} title={fromMeasuredSession ? `Sessione ${provenance.date || w.sourceActivityId}` : 'Nessun riferimento a una sessione misurata salvato.'}>{originLabel}</span>
                 </div>
                 <div className="row"><button className="btn small" onClick={() => loadTemplate(w)}>Modifica</button><button className="btn small" onClick={() => duplicate(w)} disabled={busy}>Duplica</button><button className="btn small" onClick={() => push(w.id)}>Invia</button></div>
               </div>;
             }) : <p className="empty-mini" role="status">Nessuna seduta corrisponde ai filtri.</p>}
           </> : <p className="empty-mini">Nessuna seduta personale salvata.</p>}
-          {library.map((w: Any) => <div className="link-row" key={w.id}><div><strong>{w.name}</strong><span>{w.type} · {w.minutes}′ · carico {w.load} · IF {fmt(w.intensity, 2)}</span></div><button className="btn small" onClick={() => loadTemplate(w)}>Usa</button></div>)}
+          {library.map((w: Any) => <div className="link-row" key={w.id}><div><strong>{w.name}</strong><span>{w.type} · {w.minutes}′ · carico {w.load ?? 'n/d'} · IF {fmt(w.intensity, 2)}{w.requires?.length ? ` · richiede ${w.requires.join('/')}` : ''}</span></div><button className="btn small" onClick={() => loadTemplate(w)}>Usa</button></div>)}
         </article>
       </div>
     </div>
@@ -1988,7 +1988,7 @@ export function AnalysisPanel({ state, toast, refresh, focus, onFocusHandled }: 
         <article className="card">
           <div className="card-head"><span className="kicker">Potenza e soglia</span><span className="pill">stima da stream</span></div>
           {bests ? <div className="metrics"><div><strong>{fmt(bests.cp)} W</strong><span>Potenza critica</span></div><div><strong>{fmt(bests.wPrime / 1000, 1)} kJ</strong><span>W′</span></div><div><strong>{fmt(summary?.vo2max?.value, 1)}</strong><span>VO2max ml/kg/min</span></div></div> : <p className="empty-mini">Analizza almeno un’attività con potenza per stimare CP, W′ e VO2max.</p>}
-          {summary?.powerCurve?.length ? <table className="data"><thead><tr><th>Durata</th><th>Potenza</th><th>W/kg</th></tr></thead><tbody>{summary.powerCurve.map((p: Any) => <tr key={p.seconds}><td>{p.seconds >= 3600 ? `${p.seconds / 3600} h` : `${p.seconds / 60}′`}</td><td>{fmt(p.value)} W</td><td>{fmt(Number(p.value) / (Number(state?.profile?.weightKg) || 75), 2)}</td></tr>)}</tbody></table> : null}
+          {summary?.powerCurve?.length ? <table className="data"><thead><tr><th>Durata</th><th>Potenza</th><th>W/kg</th></tr></thead><tbody>{summary.powerCurve.map((p: Any) => <tr key={p.seconds}><td>{p.seconds >= 3600 ? `${p.seconds / 3600} h` : `${p.seconds / 60}′`}</td><td>{fmt(p.value)} W</td><td>{Number(state?.profile?.weightKg) > 0 ? fmt(Number(p.value) / Number(state.profile.weightKg), 2) : '—'}</td></tr>)}</tbody></table> : null}
           <p className="hint">Curva potenza: il valore migliore su tutte le sedute analizzate. CP e W′ dal modello bicomponente su 2-5′ e 10-20′. VO2max: da W/kg a 5′ (bici) o da passo (corsa), ±10%.</p>
         </article>
         <article className="card">
@@ -2208,6 +2208,7 @@ export function StrengthPanel({ state, toast, refresh }: { state: Any; toast: (s
 export function NutritionPlanPanel({ state, save, toast }: { state: Any; save: (s: Any) => Promise<void>; toast: (s: string) => void }) {
   const [plan, setPlan] = useState<Any>(null);
   const [insights, setInsights] = useState<string[]>([]);
+  const [planTargets, setPlanTargets] = useState<Any>(null);
   const [adherence, setAdherence] = useState<Any>(null);
   const [focus, setFocus] = useState<Any[]>([]);
   const [loadError, setLoadError] = useState('');
@@ -2218,13 +2219,13 @@ export function NutritionPlanPanel({ state, save, toast }: { state: Any; save: (
     setLoadError('');
     try {
       const [p, a, f] = await Promise.all([api('/api/nutrition/plan'), api('/api/nutrition/adherence'), api('/api/focus')]);
-      setPlan(p.plan); setInsights(p.insights || []); setAdherence(a.adherence); setFocus(f.plans || []);
+      setPlan(p.plan); setPlanTargets(p.targets || null); setInsights(p.insights || []); setAdherence(a.adherence); setFocus(f.plans || []);
     } catch (e: any) { const message = e.message || 'Piano nutrizionale non disponibile.'; setLoadError(message); toast(message); }
   }
   useEffect(() => { load(); }, []);
   async function computeRace(e: FormEvent) {
     e.preventDefault(); setBusy(true);
-    try { const d = await api('/api/nutrition/race', { method: 'POST', body: JSON.stringify(race) }); setStrategy(d.strategy); }
+    try { const d = await api('/api/nutrition/race', { method: 'POST', body: JSON.stringify(race) }); if (!d.strategy) { toast('Strategia non disponibile: inserisci il peso nel profilo in Corpo'); return; } setStrategy(d.strategy); }
     catch (err: any) { toast(err.message); } finally { setBusy(false); }
   }
   async function toggleStep(planId: string, stepId: string) {
@@ -2246,7 +2247,7 @@ export function NutritionPlanPanel({ state, save, toast }: { state: Any; save: (
             <p className="hint">P {fmt(plan.daily.protein)} g · C {fmt(plan.daily.carbs)} g · G {fmt(plan.daily.fat)} g · consumato {fmt(plan.consumed?.kcal)} kcal, restano {fmt(plan.remaining?.kcal)} kcal, {fmt(plan.remaining?.protein)} g proteine.</p>
             {plan.notes?.map((n: string) => <p className="hint" key={n}>• {n}</p>)}
             {plan.meals?.map((m: Any) => <div className="plan-meal" key={m.meal}><strong>{m.meal}{m.adjusted ? ' · ricalcolato' : ''}</strong><span>{fmt(m.kcal)} kcal · P {fmt(m.protein)} · C {fmt(m.carbs)} · G {fmt(m.fat)}</span>{m.items?.map((it: Any) => <span className="plan-item" key={it.id}>{it.name} {it.grams} g</span>)}</div>)}
-          </div> : <p className="empty-mini">Carico il piano…</p>}
+          </div> : planTargets && planTargets.available === false ? <p className="empty-mini">Piano non disponibile: completa il profilo atleta in Corpo ({(planTargets.missing || []).join(', ')}).</p> : <p className="empty-mini">Carico il piano…</p>}
           <p className="hint">Il piano ricalcola i pasti non ancora registrati sui macro rimasti. È una stima: gli alimenti si possono selezionare nel diario qui sotto.</p>
         </article>
         <article className="card">

@@ -52,19 +52,35 @@ export function resolveWeight(st, today = todayIso()) {
   if (latest) return { kg: clamp(latest.kg, 30, 250), source: latest.source, date: latest.date };
   const profileKg = finite(st?.profile?.weightKg);
   if (profileKg !== null && profileKg > 0) return { kg: clamp(profileKg, 30, 250), source: 'profilo', date: null };
-  return { kg: 75, source: 'default', date: null };
+  return { kg: null, source: 'assente', date: null };
 }
 
 /** BMR Mifflin-St Jeor: costante -161 femminile, +5 maschile; input limitati a range plausibili. */
 export function bmrMifflin(st, weightKg, now = new Date()) {
   const profile = st?.profile || {};
+  const sex = String(profile.sex || '').toUpperCase();
   const heightRaw = finite(profile.heightCm);
-  const height = clamp(heightRaw !== null && heightRaw > 0 ? heightRaw : 175, 120, 230);
   const birthYear = finite(profile.birthYear);
-  const age = clamp(new Date(now).getFullYear() - (birthYear !== null && birthYear > 0 ? birthYear : 1990), 10, 100);
-  const weight = clamp(finite(weightKg) ?? 75, 30, 250);
-  const constant = String(profile.sex || '').toUpperCase() === 'F' ? -161 : 5;
+  const weightRaw = finite(weightKg);
+  // Niente valori inventati: senza sesso, altezza, anno o peso il BMR è null.
+  if ((sex !== 'M' && sex !== 'F') || !(heightRaw > 0) || !(birthYear > 0) || !(weightRaw > 0)) return null;
+  const height = clamp(heightRaw, 120, 230);
+  const age = clamp(new Date(now).getFullYear() - birthYear, 10, 100);
+  const weight = clamp(weightRaw, 30, 250);
+  const constant = sex === 'F' ? -161 : 5;
   return Math.max(900, Math.round(10 * weight + 6.25 * height - 5 * age + constant));
+}
+
+/** Campi profilo mancanti per calcolare i target, con etichette italiane. */
+export function missingProfileFields(st, today = todayIso()) {
+  const profile = st?.profile || {};
+  const missing = [];
+  const sex = String(profile.sex || '').toUpperCase();
+  if (sex !== 'M' && sex !== 'F') missing.push('sesso');
+  if (!(finite(profile.birthYear) > 0)) missing.push('anno di nascita');
+  if (!(finite(profile.heightCm) > 0)) missing.push('altezza');
+  if (resolveWeight(st, today).kg === null) missing.push('peso');
+  return missing;
 }
 
 /**
@@ -133,6 +149,27 @@ export function adaptiveTdee(st, { today = todayIso(), bmr = null } = {}) {
 export function nutritionTargets(st, load, { today = todayIso(), now = new Date() } = {}) {
   const resolved = resolveWeight(st, today);
   const weight = resolved.kg;
+  const missing = missingProfileFields(st, today);
+  const proteinPerKgRaw0 = finite(st?.diet?.proteinPerKg);
+  const fatPerKgRaw0 = finite(st?.diet?.fatPerKg);
+  if (missing.length) {
+    return {
+      available: false,
+      missing,
+      weight,
+      weightSource: resolved.source,
+      bmr: null,
+      load: finite(load) ?? 0,
+      kcal: null,
+      protein: weight ? Math.round(weight * clamp(proteinPerKgRaw0 > 0 ? proteinPerKgRaw0 : 1.8, 0.8, 4)) : null,
+      fat: weight ? Math.round(weight * clamp(fatPerKgRaw0 > 0 ? fatPerKgRaw0 : 0.9, 0.4, 2)) : null,
+      carbs: null,
+      goal: st?.diet?.goal || 'performance',
+      tdee: null,
+      checkin: 0,
+      source: 'non disponibile: completa il profilo atleta in Corpo'
+    };
+  }
   const bmr = bmrMifflin(st, weight, now);
   const goal = st?.diet?.goal || 'performance';
   const adj = goal === 'cut' ? -400 : goal === 'gain' ? 250 : goal === 'performance' ? 100 : 0;
@@ -150,6 +187,8 @@ export function nutritionTargets(st, load, { today = todayIso(), now = new Date(
   const fat = Math.round(weight * fatPerKg);
   const carbs = Math.max(0, Math.round((kcal - protein * 4 - fat * 9) / 4));
   return {
+    available: true,
+    missing: [],
     weight,
     weightSource: resolved.source,
     bmr,

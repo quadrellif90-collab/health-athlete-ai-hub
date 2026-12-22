@@ -88,7 +88,7 @@ test('peso target: ultima misura/wellness, fallback dichiarato al profilo', () =
   };
   assert.deepEqual(resolveWeight(st, '2026-01-15'), { kg: 73.5, source: 'misura', date: '2026-01-12' });
   assert.equal(resolveWeight({ profile: { weightKg: 80 } }, '2026-01-15').source, 'profilo');
-  assert.equal(resolveWeight({}, '2026-01-15').source, 'default');
+  assert.deepEqual(resolveWeight({}, '2026-01-15'), { kg: null, source: 'assente', date: null });
 });
 
 test('target: proteine/grassi per kg limitati, niente valori negativi', () => {
@@ -186,4 +186,17 @@ test('sync Intervals: 200 non-array è errore risorsa, conteggi post-normalizzaz
     assert.equal(data.resources.activities.skipped, 1);
     assert.equal(data.wellness.length, 0);
   } finally { globalThis.fetch = originalFetch; }
+});
+
+test('profilo incompleto: target non disponibile, niente valori inventati', () => {
+  const tg = nutritionTargets({ profile: { sex: null, birthYear: null, heightCm: null, weightKg: null } }, 0, { today: '2026-01-15' });
+  assert.equal(tg.available, false);
+  assert.deepEqual(tg.missing, ['sesso', 'anno di nascita', 'altezza', 'peso']);
+  assert.equal(tg.kcal, null);
+  assert.equal(tg.bmr, null);
+  assert.equal(bmrMifflin({ profile: {} }, 75), null);
+  const partial = nutritionTargets({ profile: { sex: 'F', birthYear: null, heightCm: 165, weightKg: 60 } }, 0, { today: '2026-01-15' });
+  assert.equal(partial.available, false);
+  assert.deepEqual(partial.missing, ['anno di nascita']);
+  assert.ok(partial.protein > 0, 'proteine da peso noto restano calcolabili');
 });

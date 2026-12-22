@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { logEvent } from './observability.mjs';
 
 let key = null;
 let ephemeral = false;
@@ -44,7 +45,7 @@ function loadKey() {
   if (process.env.NODE_ENV === 'production') throw new Error('TOKEN_ENCRYPTION_KEY_OVERRIDE or TOKEN_ENCRYPTION_KEY is required in production.');
   key = crypto.randomBytes(32);
   ephemeral = true;
-  console.warn('[security] Chiave di cifratura non impostata: chiave effimera, i token si perdono al riavvio.');
+  logEvent('warn', 'chiave-cifratura-effimera', { message: 'Chiave non impostata: i token si perdono al riavvio.' });
   return key;
 }
 

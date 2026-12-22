@@ -22,7 +22,7 @@ export function normalizeStep(raw) {
   const durationMin = clamp(num(raw.durationMin) ?? 5, 0.5, 300);
   const kind = STEP_TYPES.includes(raw.kind) ? raw.kind : 'work';
   const target = raw.target && typeof raw.target === 'object' ? raw.target : {};
-  const targetKind = TARGET_KINDS.includes(target.kind) ? target.kind : 'power';
+  const targetKind = TARGET_KINDS.includes(target.kind) ? target.kind : null;
   const from = num(target.from);
   const to = num(target.to);
   return {
@@ -40,7 +40,7 @@ export function stepIntensity(step, profile = {}) {
   const t = step.target || {};
   const from = num(t.from);
   const to = num(t.to) ?? from;
-  if (from === null && to === null) return step.kind === 'work' ? 0.85 : 0.55;
+  if (from === null && to === null) return null; // niente intensità inventata
   const mid = ((from ?? to) + (to ?? from)) / 2;
   if (t.kind === 'power' || t.kind === 'hr') return clamp(mid / 100, 0.2, 1.6);
   if (t.kind === 'pace') {
@@ -55,16 +55,26 @@ export function stepIntensity(step, profile = {}) {
 /** Carico stimato (TSS-like) dalla struttura della seduta. */
 export function estimateLoad(steps, profile = {}) {
   let minutes = 0;
+  let knownMinutes = 0;
   let weighted = 0;
   for (const step of steps || []) {
     const reps = step.repeat || 1;
     const total = step.durationMin * reps;
     minutes += total;
-    const intensity = stepIntensity(step, profile) ?? 0.6;
+    const intensity = stepIntensity(step, profile);
+    if (intensity === null) continue;
+    knownMinutes += total;
     weighted += total * intensity * intensity;
   }
-  const load = minutes > 0 ? Math.round((weighted / 60) * 100) : 0;
-  return { minutes: Math.round(minutes), load, if: minutes > 0 ? r1(Math.sqrt(weighted / minutes)) : null };
+  const unknownMinutes = Math.round(minutes - knownMinutes);
+  const complete = minutes > 0 && unknownMinutes === 0;
+  return {
+    minutes: Math.round(minutes),
+    load: complete ? Math.round((weighted / 60) * 100) : null,
+    if: complete ? r1(Math.sqrt(weighted / minutes)) : null,
+    knownMinutes: Math.round(knownMinutes),
+    unknownMinutes
+  };
 }
 
 /** Testo nel formato workout di Intervals.icu, pronto per il push. */
@@ -91,13 +101,13 @@ function rangeText(step) {
   const unit = t.kind === 'power' ? '%' : t.kind === 'hr' ? '%' : t.kind === 'pace' ? 's' : '';
   if (t.kind === 'rpe') {
     if (from !== null && to !== null && from !== to) return `RPE ${from}-${to}`;
-    return from !== null ? `RPE ${from}` : 'RPE 6';
+    return from !== null ? `RPE ${from}` : '';
   }
   if (t.kind === 'pace') {
     if (from !== null && to !== null && from !== to) return `${formatPace(from)}-${formatPace(to)}/km`;
-    return from !== null ? `${formatPace(from)}/km` : 'soglia';
+    return from !== null ? `${formatPace(from)}/km` : '';
   }
-  if (from === null && to === null) return t.kind === 'power' ? '65-75%' : '70-80%';
+  if (from === null && to === null) return '';
   if (from !== null && to !== null && from !== to) return `${Math.round(from)}-${Math.round(to)}${unit}`;
   return `${Math.round(from ?? to)}${unit}`;
 }
@@ -190,7 +200,20 @@ export function workoutLibrary(profile = {}) {
       ]
     }
   ];
-  return templates.map((t) => buildWorkout(t, profile));
+  const requiresFor = (t) => [...new Set(t.steps.map((step) => step.target?.kind).filter((kind) => kind === 'power' || kind === 'hr' || kind === 'pace')
+    .map((kind) => kind === 'power' ? 'ftp' : kind === 'hr' ? 'lthr' : 'thresholdPace'))];
+  return templates.map((t) => {
+    const template = { ...t, steps: t.steps.map((step) => ({ ...step, target: { ...step.target } })) };
+    if (template.id === 'run-tempo') {
+      const threshold = num(profile.thresholdPaceSecPerKm);
+      const work = template.steps.find((step) => step.kind === 'work');
+      // Niente passo assoluto inventato: derivato dalla soglia o RPE dichiarato.
+      work.target = threshold > 0
+        ? { kind: 'pace', from: Math.round(threshold + 15), to: Math.round(threshold + 5) }
+        : { kind: 'rpe', from: 6, to: 7 };
+    }
+    return { ...buildWorkout(template, profile), source: 'libreria', requires: requiresFor(template) };
+  });
 }
 
 /** Evento nel formato accettato da Intervals.icu (POST /athlete/{id}/events). */
@@ -203,7 +226,7 @@ export function toIntervalsEvent(workout, date, options = {}) {
     name: workout.name,
     description: workout.description,
     moving_time: Math.round((workout.minutes || 0) * 60),
-    icu_training_load: Math.round(workout.load || 0),
+    ...(workout.load === null || workout.load === undefined ? {} : { icu_training_load: Math.round(workout.load) }),
     external_id: options.externalId || `hah-${workout.id || workout.name}-${date}`.replace(/\s+/g, '-').slice(0, 120)
   };
 }
@@ -401,7 +424,7 @@ export function checkWeek({ events, activities, wellness, weightKg, proteinPerKg
     if (avg < 7) findings.push({ rule: 'sleep', severity: 'medium', message: `Sonno medio ${r1(avg)} h: sotto 7 h, riduci la qualità o sposta la seduta dura.` });
   }
   const ppk = num(proteinPerKg);
-  if (ppk !== null && ppk < 1.6) findings.push({ rule: 'protein', severity: 'low', message: `Proteine ${ppk} g/kg: alza almeno a 1,6 g/kg (${Math.round((num(weightKg) || 75) * 1.6)} g al giorno).` });
+  if (ppk !== null && ppk < 1.6) findings.push({ rule: 'protein', severity: 'low', message: num(weightKg) > 0 ? `Proteine ${ppk} g/kg: alza almeno a 1,6 g/kg (${Math.round(num(weightKg) * 1.6)} g al giorno).` : `Proteine ${ppk} g/kg: alza almeno a 1,6 g/kg.` });
   return { findings, checked: evs.length, days, compiled: evs.length > 0 || acts.length > 0 };
 }
 

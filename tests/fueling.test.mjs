@@ -76,3 +76,9 @@ test('nutritionInsights segnala i buchi del diario', () => {
   assert.ok(out.some((x) => x.includes('servono 4 giorni')));
   assert.ok(out.some((x) => x.includes('Calo oltre')));
 });
+
+test('senza peso noto niente piano/strategia inventati', () => {
+  assert.equal(aroundTraining({ durationMin: 120, load: 90, weightKg: null }), null);
+  assert.equal(dailyPlan({ targets: { available: false, kcal: null }, weightKg: null }), null);
+  assert.equal(raceStrategy({ raceDate: '2026-06-14', distanceKm: 120, weightKg: null }), null);
+});

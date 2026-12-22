@@ -62,7 +62,7 @@ function normWellness(w) {
   };
 }
 function normActivity(a) {
-  if (!a || typeof a !== 'object') return null;
+  if (!a || typeof a !== 'object' || a.id === null || a.id === undefined || a.id === '') return null;
   const dt = String(a.start_date_local || a.start_date || '');
   const date = dt.slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
@@ -87,7 +87,7 @@ function normActivity(a) {
   };
 }
 function normEvent(e) {
-  if (!e || typeof e !== 'object') return null;
+  if (!e || typeof e !== 'object' || e.id === null || e.id === undefined || e.id === '') return null;
   const dt = String(e.start_date_local || e.start_date || '');
   const date = dt.slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
@@ -153,11 +153,7 @@ export async function syncIntervals(athleteId, apiKey, options = {}) {
     const err = new Error(errors.join('; ')); err.status = first?.status; throw err;
   }
   const [wellness, activities, events] = normalized;
-  return { fetchedAt: new Date().toISOString(), range, incremental: isIsoDate(options.oldest), wellness, activities, events, errors, resources };
-}
-
-export async function intervalsActivity(athleteId, apiKey, activityId) {
-  return intervalsGet(athleteId, apiKey, `/activity/${encodeURIComponent(String(activityId).replace(/^int-/, ''))}`);
+  return { source: 'intervals', fetchedAt: new Date().toISOString(), range, incremental: isIsoDate(options.oldest), wellness, activities, events, errors, resources };
 }
 
 export async function intervalsActivityStreams(athleteId, apiKey, activityId) {
@@ -199,7 +195,20 @@ export async function intervalsDeleteEvent(athleteId, apiKey, eventId) {
   return { ok: true };
 }
 
-const WELLNESS_FIELDS = ['sleepHours', 'sleepQuality', 'hrv', 'restingHr', 'weightKg', 'steps', 'stress', 'mood', 'fatigue', 'soreness', 'readiness', 'ctl', 'atl', 'notes'];
+const WELLNESS_FIELDS = ['sleepHours', 'sleepQuality', 'sleepScore', 'hrv', 'restingHr', 'weightKg', 'steps', 'stress', 'mood', 'fatigue', 'soreness', 'readiness', 'ctl', 'atl', 'notes'];
+
+/**
+ * Priorità di fonte dichiarata per i campi wellness (P1-04): Intervals.icu è
+ * la fonte primaria, i server MCP completano e non sovrascrivono; a parità di
+ * priorità vince chi ha scritto per primo (documentato, non implicito).
+ */
+export function sourcePriority(source) {
+  const value = String(source || '');
+  if (value === 'intervals') return 100;
+  if (value.startsWith('mcp')) return 50;
+  if (value === 'demo') return 10;
+  return 0;
+}
 
 /** Fonte di un singolo campo: le righe nuove la portano in fieldsSource, quelle vecchie in source. */
 function fieldSource(row, field) {
@@ -207,16 +216,20 @@ function fieldSource(row, field) {
   return owner || row?.source || null;
 }
 
+const isEmptyValue = (v) => v === null || v === undefined || v === '';
+
 /**
- * Unisce un giorno di benessere: un valore mancante non cancella quello noto e una sorgente
- * non sovrascrive i campi già forniti da un'altra (un server MCP completa, non rimpiazza).
+ * Unisce un giorno di benessere secondo la priorità dichiarata: stessa fonte
+ * aggiorna, priorità superiore sovrascrive, inferiore riempie solo i vuoti.
+ * Un null cancella solo se il payload è autoritativo (sync Intervals completo
+ * della risorsa) e il campo è di proprietà della fonte che lo azzera.
  */
-function mergeWellnessRow(existing, incoming) {
+function mergeWellnessRow(existing, incoming, { authoritative = false } = {}) {
   const incomingSource = incoming?.source || null;
   if (!existing) {
     const fieldsSource = {};
     WELLNESS_FIELDS.forEach((field) => {
-      if (incoming[field] !== null && incoming[field] !== undefined && incoming[field] !== '') fieldsSource[field] = incomingSource;
+      if (!isEmptyValue(incoming[field])) fieldsSource[field] = incomingSource;
     });
     return { ...incoming, fieldsSource };
   }
@@ -224,46 +237,164 @@ function mergeWellnessRow(existing, incoming) {
   const fieldsSource = { ...(existing.fieldsSource || {}) };
   WELLNESS_FIELDS.forEach((field) => {
     const value = incoming[field];
-    if (value === null || value === undefined || value === '') return;
     const owner = fieldSource(out, field);
-    const known = out[field] !== null && out[field] !== undefined && out[field] !== '';
-    if (known && owner && incomingSource && owner !== incomingSource) return;
+    if (isEmptyValue(value)) {
+      if (authoritative && owner === incomingSource && !isEmptyValue(out[field])) {
+        out[field] = null;
+        delete fieldsSource[field];
+      }
+      return;
+    }
+    const known = !isEmptyValue(out[field]);
+    if (known && owner && incomingSource && owner !== incomingSource
+      && sourcePriority(incomingSource) <= sourcePriority(owner)) return;
     out[field] = value;
     if (incomingSource) fieldsSource[field] = incomingSource;
   });
   out.fieldsSource = fieldsSource;
+  // La fonte della riga è quella che possiede più campi, non solo il creatore.
+  const owners = Object.values(fieldsSource).filter(Boolean);
+  if (owners.length) {
+    out.source = owners.sort((a, b) => sourcePriority(b) - sourcePriority(a))[0];
+  }
   return out;
 }
 
+const TOMBSTONE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+const TOMBSTONE_CAP = 1000;
+
+/** Registra una cancellazione locale/autoritativa per bloccare resurrezioni da payload stale. */
+export function addTombstone(intervals, { kind, key, date = null, plannedSteps = undefined, deletedAt = new Date().toISOString() }) {
+  const list = Array.isArray(intervals.tombstones) ? intervals.tombstones : [];
+  const entry = {
+    kind, key, date, deletedAt,
+    expiresAt: new Date(new Date(deletedAt).getTime() + TOMBSTONE_TTL_MS).toISOString(),
+    ...(plannedSteps !== undefined ? { plannedSteps } : {})
+  };
+  intervals.tombstones = [...list.filter((t) => !(t.kind === kind && t.key === key)), entry].slice(-TOMBSTONE_CAP);
+  return intervals.tombstones;
+}
+
+/**
+ * Merge sync con riconciliazione delle cancellazioni (P1-04).
+ * La riconciliazione (rimozione di righe assenti nella finestra scaricata)
+ * avviene solo per payload Intervals autoritativi: risorsa ok, zero righe
+ * scartate, range valido, fetchedAt non stale. In ogni altro caso (MCP,
+ * parziale, fixture senza metadati) il merge resta additivo come prima.
+ * Freno anti-svuotamento: oltre max(10, 50% delle righe in finestra) non si
+ * cancella nulla e si segnala blockedDeletions nei counts.
+ */
 export async function mergeIntervals(state, data) {
   const iv = state.intervals || { fetchedAt: null, wellness: [], activities: [], events: [] };
   const counts = {};
   const keyOf = (x, kind) => (kind === 'wellness'
     ? String(x.date)
     : `${x.source || 'x'}:${x.sourceId || x.id}`);
-  const mergeList = (existing, incoming, kind, dateKey, mergeRow) => {
+  const fetchedAt = data.fetchedAt || new Date().toISOString();
+  const lastReconciledAt = { ...(iv.lastReconciledAt || {}) };
+  const tombstones = (Array.isArray(iv.tombstones) ? iv.tombstones : [])
+    .filter((t) => t && t.expiresAt && t.expiresAt > fetchedAt);
+
+  const authoritativeFor = (kind) => {
+    if (data.source !== 'intervals') return false;
+    const resource = data.resources?.[kind];
+    const range = data.range?.[kind];
+    if (!resource?.ok || resource.skipped !== 0) return false;
+    if (!isIsoDate(range?.oldest) || !isIsoDate(range?.newest)) return false;
+    if (lastReconciledAt[kind] && fetchedAt < lastReconciledAt[kind]) return false;
+    return true;
+  };
+  const staleFor = (kind) => data.source === 'intervals'
+    && lastReconciledAt[kind] && fetchedAt < lastReconciledAt[kind];
+
+  const mergeKind = (kind, existing, incoming, sortFn) => {
+    const authoritative = authoritativeFor(kind);
+    const range = data.range?.[kind] || {};
+    const inWindow = (row) => authoritative && row.date >= range.oldest && row.date <= range.newest;
     const map = new Map((existing || []).map((x) => [keyOf(x, kind), x]));
     let added = 0;
     let updated = 0;
-    (incoming || []).forEach((x) => {
-      const k = keyOf(x, kind);
-      if (map.has(k)) updated += 1; else added += 1;
-      const previous = map.get(k);
-      map.set(k, mergeRow ? mergeRow(previous, x) : { ...(previous || {}), ...x });
-    });
-    counts[kind] = { fetched: (incoming || []).length, added, updated, total: map.size };
+    let removed = 0;
+    let blockedDeletions = 0;
+
+    if (!staleFor(kind)) {
+      (incoming || []).forEach((x) => {
+        const k = keyOf(x, kind);
+        const tombIndex = tombstones.findIndex((t) => t.kind === kind && t.key === k);
+        if (tombIndex >= 0) {
+          const tomb = tombstones[tombIndex];
+          if (fetchedAt <= tomb.deletedAt) return; // payload stale: niente resurrezione
+          tombstones.splice(tombIndex, 1); // ricreata a monte: tombstone chiuso
+          if (tomb.plannedSteps !== undefined && x.plannedSteps === undefined) x = { ...x, plannedSteps: tomb.plannedSteps };
+        }
+        if (map.has(k)) updated += 1; else added += 1;
+        const previous = map.get(k);
+        map.set(k, kind === 'wellness'
+          ? mergeWellnessRow(previous, x, { authoritative })
+          : { ...(previous || {}), ...x });
+      });
+    }
+
+    if (authoritative) {
+      const incomingKeys = new Set((incoming || []).map((x) => keyOf(x, kind)));
+      const candidates = [...map.entries()].filter(([k, row]) => {
+        if (incomingKeys.has(k) || !inWindow(row)) return false;
+        if (kind === 'wellness') {
+          return WELLNESS_FIELDS.some((f) => fieldSource(row, f) === 'intervals' && !isEmptyValue(row[f]));
+        }
+        return row.source === 'intervals';
+      });
+      const inWindowTotal = [...map.values()].filter((row) => inWindow(row)
+        && (kind === 'wellness' || row.source === 'intervals')).length;
+      if (candidates.length > Math.max(10, Math.ceil(inWindowTotal / 2))) {
+        blockedDeletions = candidates.length;
+      } else {
+        for (const [k, row] of candidates) {
+          if (kind === 'wellness') {
+            const out = { ...row };
+            const fieldsSource = { ...(row.fieldsSource || {}) };
+            WELLNESS_FIELDS.forEach((f) => {
+              if (fieldSource(row, f) === 'intervals') { out[f] = null; delete fieldsSource[f]; }
+            });
+            const remaining = WELLNESS_FIELDS.some((f) => !isEmptyValue(out[f]));
+            if (remaining) {
+              out.fieldsSource = fieldsSource;
+              const owners = Object.values(fieldsSource).filter(Boolean);
+              if (owners.length) out.source = owners.sort((a, b) => sourcePriority(b) - sourcePriority(a))[0];
+              map.set(k, out);
+            } else {
+              map.delete(k);
+            }
+          } else {
+            map.delete(k);
+            const holder = { tombstones };
+            addTombstone(holder, { kind, key: k, date: row.date || null, plannedSteps: row.plannedSteps, deletedAt: fetchedAt });
+            tombstones.length = 0;
+            tombstones.push(...holder.tombstones);
+          }
+          removed += 1;
+        }
+        lastReconciledAt[kind] = fetchedAt;
+      }
+    }
+
+    counts[kind] = { fetched: (incoming || []).length, added, updated, removed, blockedDeletions, total: map.size };
     const list = [...map.values()];
-    list.sort(dateKey);
+    list.sort(sortFn);
     return list;
   };
-  const wellnessList = mergeList(iv.wellness, data.wellness, 'wellness', (a, b) => String(a.date).localeCompare(String(b.date)), mergeWellnessRow);
-  const activityList = mergeList(iv.activities, data.activities, 'activities', (a, b) => (String(b.date) + String(b.time || '')).localeCompare(String(a.date) + String(a.time || '')));
-  const eventList = mergeList(iv.events, data.events, 'events', (a, b) => (String(a.date) + String(a.startTime || '')).localeCompare(String(b.date) + String(b.startTime || '')));
+
+  const wellnessList = mergeKind('wellness', iv.wellness, data.wellness, (a, b) => String(a.date).localeCompare(String(b.date)));
+  const activityList = mergeKind('activities', iv.activities, data.activities, (a, b) => (String(b.date) + String(b.time || '')).localeCompare(String(a.date) + String(a.time || '')));
+  const eventList = mergeKind('events', iv.events, data.events, (a, b) => (String(a.date) + String(a.startTime || '')).localeCompare(String(b.date) + String(b.startTime || '')));
   state.intervals = {
-    fetchedAt: data.fetchedAt,
+    ...iv,
+    fetchedAt: !iv.fetchedAt || fetchedAt > iv.fetchedAt ? fetchedAt : iv.fetchedAt,
     wellness: wellnessList,
     activities: activityList,
-    events: eventList
+    events: eventList,
+    tombstones: tombstones.slice(-TOMBSTONE_CAP),
+    lastReconciledAt
   };
   return { state, counts };
 }
