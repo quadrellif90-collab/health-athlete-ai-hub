@@ -965,7 +965,7 @@ function ConnectView({ me, state, setState, onRefresh, toast }: { me: Any; state
   async function disconnect() { if (!window.confirm('Scollegare Intervals.icu? I dati già sincronizzati restano nel tuo account.')) return; try { await api('/api/connections/intervals', { method: 'DELETE' }); toast('Intervals.icu scollegato'); await onRefresh(); } catch (err: any) { toast(err.message); } }
   async function copyText(t: string, label: string) { try { await navigator.clipboard.writeText(t); toast(label); } catch { toast('Copia non riuscita'); } }
   async function rotateMcpToken() {
-    if (!window.confirm('Ruotare il token MCP? Il token attuale smetterà subito di funzionare e dovrai incollare quello nuovo in FreeMilk.')) return;
+    if (!window.confirm('Ruotare il token MCP? Il token attuale smetterà subito di funzionare e dovrai incollare quello nuovo nel tuo client MCP.')) return;
     setRotatingMcpToken(true);
     try {
       const d = await api('/api/mcp-token/rotate', { method: 'POST' });
@@ -1010,7 +1010,7 @@ function ConnectView({ me, state, setState, onRefresh, toast }: { me: Any; state
           {me.mcp?.url ? <div>
             <div className="link-row"><div><strong>URL</strong><span>{me.mcp.url}</span></div><button className="btn small" onClick={() => copyText(me.mcp.url, 'URL MCP copiato')}>Copia</button></div>
             <div className="link-row"><div><strong>Token</strong><span>{showMcpToken ? mcpToken : '••••••••••••••••'}</span></div><div className="row"><button className="btn small" type="button" onClick={() => setShowMcpToken(!showMcpToken)} aria-label={showMcpToken ? 'Nascondi token MCP' : 'Mostra token MCP'}>{showMcpToken ? 'Nascondi' : 'Mostra'}</button><button className="btn small" type="button" onClick={() => copyText(mcpToken, 'Token MCP copiato')}>Copia</button><button className="btn small" type="button" onClick={rotateMcpToken} disabled={rotatingMcpToken}>{rotatingMcpToken ? 'Ruoto…' : 'Ruota token'}</button></div></div>
-            <p className="hint">In FreeMilk → Integrazioni → Aggiungi MCP Server: incolla l’URL e, come chiave, il token (header X-API-Key o Bearer). Accesso in sola lettura a oggi, settimana, attività, pasti e piano. Se il token finisce in mani sbagliate, ruotalo: quello vecchio smette subito di funzionare.</p>
+            <p className="hint">Nel tuo client MCP (es. Claude/ChatGPT) aggiungi un server MCP remoto: incolla l’URL e, come chiave, il token (header X-API-Key o Bearer). Accesso in sola lettura a oggi, settimana, attività, pasti e piano. Se il token finisce in mani sbagliate, ruotalo: quello vecchio smette subito di funzionare.</p>
           </div> : <p className="empty-mini">Accedi per ottenere URL e token MCP.</p>}
         </article>
       </div>

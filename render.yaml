@@ -1,0 +1,38 @@
+# Render Blueprint — Health Athlete AI Hub (fuori da FreeMilk)
+# I valori segreti vanno inseriti nella dashboard Render, mai in questo file.
+services:
+  - type: web
+    name: health-athlete-ai-hub
+    runtime: docker
+    plan: free
+    region: frankfurt
+    branch: health-athlete-ai-hub
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: TZ
+        value: Europe/Rome
+      - key: NHOST_SUBDOMAIN
+        sync: false
+      - key: NHOST_REGION
+        value: eu-central-1
+      - key: NHOST_GRAPHQL_ADMIN_SECRET
+        sync: false
+      - key: TOKEN_ENCRYPTION_KEY
+        sync: false
+      - key: TOKEN_ENCRYPTION_KEY_OVERRIDE
+        sync: false
+      - key: MCP_TOKEN_SECRET
+        sync: false
+      - key: APP_URL
+        sync: false
+      - key: CRON_SECRET
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: RECAP_FROM
+        sync: false
+      - key: SENTRY_DSN
+        sync: false

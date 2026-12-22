@@ -4,9 +4,9 @@ Documento per chi riprende il progetto da un computer (o da un altro agente). De
 
 - Repository: `quadrellif90-collab/health-athlete-ai-hub`
 - Branch di lavoro: `health-athlete-ai-hub`
-- Preview FreeMilk: <https://siviglino-cycling-xcwd--preview.freemilk.app>
+- Deploy: fuori da FreeMilk (preview de-pubblicato, verificato 2026-12-22); hosting Docker da scegliere (Render/Koyeb), vedi §5 Deploy.
 - Stack: Node 22 senza dipendenze + SPA React/Vite/TypeScript + Nhost (GraphQL/Auth) + Docker multi-stage. Tutto free, nessun abbonamento.
-- Lingua dell’interfaccia: italiano. La roadmap è custodita nell’app FreeMilk: **73 di 76 fatte**, 3 rimaste (elencate sotto).
+- Lingua dell’interfaccia: italiano. Roadmap: **73 di 76 fatte**, 3 rimaste (elencate sotto).
 
 ---
 
@@ -21,7 +21,7 @@ Moduli dell’app (tab in alto):
 3. **Nutrizione** — *Piano e gara* (piano pasti ricalcolato, fueling attorno alla seduta, strategia gara, aderenza, filtri dieta, focus), *Diario* (target, ricerca Open Food Facts/barcode con fallback alla libreria interna, pasti, acqua, TDEE adattivo, check-in kcal), *Ricette e pasti* (ricette con ingredienti e porzioni, macro per porzione, pasti salvati dal diario, aggiunta al diario lato server).
 4. **Corpo** — peso e misure, **profilo atleta** (sesso, anno di nascita, altezza, peso, FTP, FC max, LTHR, passo soglia), recupero con check-in giornaliero (fatica, indolenza, stress, umore), trend 7/28/42 giorni con fonte per cella, HRV baseline 28 giorni, sonno 7 giorni, trend peso EMA.
 5. **Coach** — modalità (solo, Coach AI, coach umano, squadra), inviti e consensi per scope, roster, provider AI BYOK, chat con thread e messaggi.
-6. **Integrazioni** — Intervals.icu (API key cifrata, sync incrementale, cronologia e retry), server MCP (Garmin/WHOOP/Auto di MissingMCP o altri, con OAuth 2.1 o token), fonti gratuite, MCP per il coach in FreeMilk (endpoint `/mcp` read-only), avvisi email opt-in, stato connessioni, esportazione dati JSON.
+6. **Integrazioni** — Intervals.icu (API key cifrata, sync incrementale, cronologia e retry), server MCP (Garmin/WHOOP/Auto di MissingMCP o altri, con OAuth 2.1 o token), fonti gratuite, MCP per il coach AI esterno (endpoint `/mcp` read-only), avvisi email opt-in, stato connessioni, esportazione dati JSON.
 7. **Squadra** — crea squadra, entra con codice, membri e ruoli.
 
 ### Scelte di prodotto già prese
@@ -86,7 +86,7 @@ Dockerfile                      verify (check+test) → web build → runtime
 3. **Intervals.icu**: `POST /api/connections/intervals` cifra l’API key, esegue il sync completo, salva la connessione. I sync successivi sono incrementali (partono da `lastSyncAt − 21 giorni`), idempotenti per ID e registrati in `sync_runs` con stato, intervallo, conteggi ed errori per risorsa. `POST /api/connections/sync-runs/retry` ritenta l’intervallo originale.
 4. **Server MCP**: in Integrazioni si aggiunge nome, URL https e token, oppure si usa **Accedi con OAuth**. OAuth fa discovery RFC 9728/8414, registrazione dinamica RFC 7591, PKCE S256; lo state è sigillato AES-GCM, legato all’utente e scade in 15 minuti. Il token (access + refresh + client) resta cifrato nella connessione; il sync rinnova il token e riprova una volta su 401. I giorni wellness vengono normalizzati e uniti senza sovrascrivere i campi già forniti da Intervals.icu (`fieldsSource` per campo). Le esecuzioni finiscono nella stessa cronologia e nello stesso retry.
 5. **Cron**: sync notturno 03–05, recap settimanale domenica sera, avvisi per sedute dure di domani e readiness bassa. Tutto rispetta l’opt-in esplicito; l’outbox simula e non chiama Resend finché `APP_URL` configurata non è HTTPS non-preview (mai derivata dall’header Host). `POST /api/cron` richiede solo header `x-cron-key`; GET e segreti in URL sono rifiutati. Le scritture di stato in contesto admin passano `user_id` esplicito (i preset Hasura del ruolo `user` non si applicano all’admin).
-6. **MCP in uscita (per il coach in FreeMilk)**: `POST /mcp` Streamable HTTP, JSON-RPC, read-only, token per utente versionato (`state.preferences.mcpTokenVersion`, default 1) con header `Authorization: Bearer` o `X-API-Key`; in Integrazioni è mascherato e ruotabile (`POST /api/mcp-token/rotate` invalida subito i precedenti; i vecchi token senza versione non valgono più). 8 strumenti (`get_today`, `get_week`, `get_activities`, `get_nutrition`, `get_plan`, `get_week_plan`, `get_analysis`, `get_strength`); ogni `tools/call` è registrato nell’audit log (best-effort).
+6. **MCP in uscita (per il coach AI esterno)**: `POST /mcp` Streamable HTTP, JSON-RPC, read-only, token per utente versionato (`state.preferences.mcpTokenVersion`, default 1) con header `Authorization: Bearer` o `X-API-Key`; in Integrazioni è mascherato e ruotabile (`POST /api/mcp-token/rotate` invalida subito i precedenti; i vecchi token senza versione non valgono più). 8 strumenti (`get_today`, `get_week`, `get_activities`, `get_nutrition`, `get_plan`, `get_week_plan`, `get_analysis`, `get_strength`); ogni `tools/call` è registrato nell’audit log (best-effort).
 
 ### MissingMCP (Garmin/WHOOP/Auto)
 
@@ -148,7 +148,7 @@ Chiusi dall'audit di sicurezza: S-01 SSRF (redirect vietati su tutte le fetch pr
 
 ## 4. Roadmap rimanente
 
-Stato in FreeMilk: **73/76 fatte**. Restano questi tre ticket (implementare solo se l’utente li chiede):
+Stato roadmap: **73/76 fatte**. Restano questi tre ticket (implementare solo se l’utente li chiede):
 
 ### 1. Ripartire il carico settimanale per sport
 
@@ -186,7 +186,7 @@ npm test
 cd web && npm run build && cd ..
 ```
 
-Sono gli stessi comandi del Docker `verify` e della CI GitHub. Non c’è ancora una suite E2E browser: se ne aggiungi una, usa Playwright sul PC (non nel preview FreeMilk, che è un browser privato in-app) e non richiedere credenziali reali.
+Sono gli stessi comandi del Docker `verify` e della CI GitHub. Non c’è ancora una suite E2E browser: se ne aggiungi una, usa Playwright sul PC e non richiedere credenziali reali.
 
 ### Sviluppo locale
 
@@ -205,7 +205,7 @@ Il Dockerfile fa: `verify` (check + test) → `web` (install + build) → runtim
 
 ### Deploy
 
-- FreeMilk/Render: usa il `Dockerfile`; imposta le variabili in `.env.example` come segreti del servizio. In produzione `TOKEN_ENCRYPTION_KEY_OVERRIDE` o `TOKEN_ENCRYPTION_KEY` è obbligatoria; `APP_URL` deve corrispondere all’origine HTTPS pubblica (la preview FreeMilk `…--preview.freemilk.app` funziona, ma per un host custom aggiorna `APP_URL`).
+- Hosting Docker (Render con `render.yaml`, oppure Koyeb): usa il `Dockerfile`, branch `health-athlete-ai-hub`, health check `/api/health`, porta da `PORT` iniettata dall'host. Imposta le variabili di `.env.example` come segreti del servizio: obbligatorie `NHOST_SUBDOMAIN` (o URL espliciti), `NHOST_GRAPHQL_ADMIN_SECRET`, `TOKEN_ENCRYPTION_KEY`/`_OVERRIDE` (stessa chiave già usata, altrimenti token cifrati illeggibili) e `APP_URL` = origine HTTPS pubblica. Prima del primo login aggiungi `<APP_URL>/auth/callback` agli URL di redirect consentiti in Nhost Auth. I segreti vanno copiati a mano dal key manager FreeMilk/Nhost nelle env dell'host, mai in chat/repo. Cron notturno/recap in-process: su host free con scale-to-zero serve un ping esterno (es. cron-job.org) su `POST /api/cron` con header `x-cron-key` (`CRON_SECRET` ≥32) nelle finestre 03–05 e domenica 18+ Europe/Rome (container con `TZ=Europe/Rome`).
 - GitHub Actions: `.github/workflows/checks.yml` esegue server check/test e build web a ogni push su `health-athlete-ai-hub`/`main` e su pull request.
 
 ### Cosa non committare

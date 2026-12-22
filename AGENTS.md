@@ -6,7 +6,7 @@ Prima di modificare codice leggi [docs/HANDOFF.md](docs/HANDOFF.md): contiene st
 
 ## Regole rapide
 
-- **Stack**: Node 22 senza dipendenze per il server (`server.mjs` + moduli puri in `server/`), SPA React + Vite + TypeScript in `web/` (build in `web/dist`), Nhost (GraphQL + Auth), Hasura metadata e migrazioni in `nhost/`, `Dockerfile` multi-stage per FreeMilk/Render.
+- **Stack**: Node 22 senza dipendenze per il server (`server.mjs` + moduli puri in `server/`), SPA React + Vite + TypeScript in `web/` (build in `web/dist`), Nhost (GraphQL + Auth), Hasura metadata e migrazioni in `nhost/`, `Dockerfile` multi-stage per hosting Docker (Render/Koyeb).
 - **Non committare segreti**: `.env`, `.env.*` (tranne `.env.example`), chiavi, token. Il browser non deve mai ricevere API key, token provider o segreti cifrati: passano solo dal server.
 - **Logica pura e testata**: i moduli `server/*.mjs` e `web/src/*.mjs` senza I/O hanno test in `tests/` con `node:test`. Aggiungi o aggiorna i test quando cambi quella logica.
 - **UI**: componenti in `web/src/App.tsx`, `web/src/views-extra.tsx`, `web/src/recipes.tsx`, `web/src/recovery.tsx`; stili in `web/src/styles.css`; testi in italiano, apostrofi tipografici `’` dove già usati.
@@ -43,7 +43,7 @@ La produzione richiede `TOKEN_ENCRYPTION_KEY_OVERRIDE` o `TOKEN_ENCRYPTION_KEY` 
 
 ## Cosa resta da fare
 
-La roadmap è custodita nell’app FreeMilk (73 di 76 fatte). Restano tre funzionalità, descritte in [docs/HANDOFF.md](docs/HANDOFF.md#4-roadmap-rimanente):
+Roadmap: 73 di 76 fatte (ex FreeMilk, ora in docs/HANDOFF.md). Restano tre funzionalità, descritte in [docs/HANDOFF.md](docs/HANDOFF.md#4-roadmap-rimanente):
 
 1. Ripartire il carico settimanale per sport.
 2. Impostare un obiettivo settimanale di sessioni.

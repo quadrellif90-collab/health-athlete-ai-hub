@@ -52,6 +52,6 @@ RUN node --check server.mjs \
   && node --check server/strength.mjs
 COPY --from=web /app/web/dist ./web/dist
 ENV NODE_ENV=production
-ENV PORT=8080
+ENV TZ=Europe/Rome
 EXPOSE 8080
 CMD ["node", "server.mjs"]
