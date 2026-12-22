@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ComponentType, type FormEvent, type KeyboardEvent } from 'react';
-import { api, loadConfig, demoLogin, exchangeNhostCallback, getToken, setToken, googleLoginUrl, type Config } from './api';
+import { api, loadConfig, demoLogin, exchangeNhostCallback, getToken, setToken, getStateVersion, setStateVersion, googleLoginUrl, type Config } from './api';
 // Viste pesanti caricate a richiesta: login e shell restano leggeri,
 // i chunk arrivano quando apri la sezione (cache immutabile sugli asset).
 const lazyView = (load: () => Promise<any>, name: string): ComponentType<any> => lazy(() => load().then((m) => ({ default: m[name] })));
@@ -426,7 +426,7 @@ function TrainingView({ state, save, toast, refresh }: { state: Any; save: (s: A
           {acts.length ? acts.map((a) => <div className="activity" key={a.id || `${a.date}-${a.name}`}><span className="sport">{sportOf(a).slice(0, 2).toUpperCase()}</span><div><strong>{a.name}</strong><p>{dateIt(a.date)} · {fmt(a.movingMin)} min · {fmt(a.distanceKm, 1)} km · {fmt(a.avgHr)} bpm · carico {fmt(a.load)}</p></div></div>) : <p className="empty-mini">Nessuna attività recente.</p>}
         </article>
       </div>}
-      {sub === 'revisione' && <WeekReviewPage toast={toast} defaultFrom={reviewFrom || undefined} compareFrom={reviewCompareFrom || undefined} currentPeriodStart={reviewCurrentFrom || todayStr()} onFromChange={setReviewFrom} onOpenAnalysis={openAnalysis} />}
+      {sub === 'revisione' && <WeekReviewPage state={state} save={save} toast={toast} defaultFrom={reviewFrom || undefined} compareFrom={reviewCompareFrom || undefined} currentPeriodStart={reviewCurrentFrom || todayStr()} onFromChange={setReviewFrom} onOpenAnalysis={openAnalysis} />}
       {sub === 'archivio' && <WeekArchivePanel
         toast={toast}
         onOpenPeriod={(from, currentFrom) => { setReviewFrom(from); setReviewCompareFrom(''); setReviewCurrentFrom(currentFrom); setSub('revisione'); window.scrollTo({ top: 0 }); }}
@@ -958,12 +958,15 @@ function McpSourcesCard({ toast, onRefresh }: { toast: (s: string) => void; onRe
   );
 }
 
-function ConnectView({ me, state, setState, onRefresh, toast }: { me: Any; state: Any; setState: (s: Any) => void; onRefresh: () => Promise<void>; toast: (s: string) => void }) {
+function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }: { me: Any; state: Any; setState: (s: Any) => void; onRefresh: () => Promise<void>; toast: (s: string) => void; onAccountDeleted: () => void }) {
   const [athleteId, setAthleteId] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [busy, setBusy] = useState(false);
   const [alertBusy, setAlertBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [deleteConfirmation, setDeleteConfirmation] = useState('');
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
   const [syncReload, setSyncReload] = useState(0);
   const [showMcpToken, setShowMcpToken] = useState(false);
   const [mcpTokenOverride, setMcpTokenOverride] = useState('');
@@ -1040,6 +1043,17 @@ function ConnectView({ me, state, setState, onRefresh, toast }: { me: Any; state
     } catch (err: any) { toast(err.message || 'Export non riuscito'); }
     finally { setExporting(false); }
   }
+  async function deleteAccount() {
+    if (deleteConfirmation !== 'ELIMINA IL MIO ACCOUNT') return;
+    if (!window.confirm('Cancellare definitivamente account e dati? L’operazione è irreversibile e non esiste un cestino da cui recuperarli.')) return;
+    setDeletingAccount(true); setDeleteError('');
+    try {
+      const d = await api('/api/account', { method: 'DELETE', body: JSON.stringify({ confirmation: deleteConfirmation }) });
+      toast(d.message || 'Account e dati cancellati');
+      onAccountDeleted();
+    } catch (err: any) { setDeleteError(err.message || 'Cancellazione non riuscita: nessun dato è stato cancellato.'); }
+    finally { setDeletingAccount(false); }
+  }
   return (
     <section>
       <div className="view-head"><p className="kicker">COLLEGAMENTI E DATI</p><h1>Integrazioni.</h1><p>Ogni utente collega i propri servizi. I token dei provider sono cifrati sul server e non vengono mai restituiti al browser; il tuo token MCP personale è mostrato solo a te, mascherato. Free.</p></div>
@@ -1086,6 +1100,17 @@ function ConnectView({ me, state, setState, onRefresh, toast }: { me: Any; state
         <div className="card-head"><span className="kicker">I tuoi dati</span><span className="pill">export</span></div>
         <p className="hint">Scarica in un file JSON tutto ciò che è salvato nel tuo account: profilo, piano, attività, analisi, diario, note ed etichette. I token delle integrazioni restano esclusi.</p>
         <div className="row"><button className="btn" type="button" onClick={exportData} disabled={exporting}>{exporting ? 'Preparo il file…' : 'Esporta i dati'}</button><span className="mini">JSON · {todayStr()}</span></div>
+        <div className="danger-zone">
+          <div className="card-head"><span className="kicker">Cancella account</span><span className="pill">irreversibile</span></div>
+          <p className="hint">Cancella definitivamente profilo, stato, attività, diario, note, chat, connessioni e token cifrati, link coach e squadre di cui sei proprietario. Non è possibile recuperarli: se ti serve una copia, esporta prima i dati. L’identità di accesso Google/Nhost non viene eliminata da questa app: se accedi di nuovo verrà creato un profilo vuoto.</p>
+          <form className="form" onSubmit={(e) => { e.preventDefault(); void deleteAccount(); }}>
+            <label>Per confermare scrivi esattamente ELIMINA IL MIO ACCOUNT
+              <input value={deleteConfirmation} onChange={(e) => setDeleteConfirmation(e.target.value)} placeholder="ELIMINA IL MIO ACCOUNT" autoComplete="off" autoCapitalize="characters" spellCheck={false} />
+            </label>
+            <div className="row"><button className="btn danger" type="submit" disabled={deletingAccount || deleteConfirmation !== 'ELIMINA IL MIO ACCOUNT'}>{deletingAccount ? 'Cancello…' : 'Cancella definitivamente account e dati'}</button></div>
+            {deleteError && <p className="hint" role="alert" style={{ color: 'var(--danger)' }}>{deleteError}</p>}
+          </form>
+        </div>
       </article>
     </section>
   );
@@ -1179,16 +1204,31 @@ export default function App() {
     try { window.location.href = await googleLoginUrl(config.authUrl); }
     catch (e: any) { setAuthError(e.message || 'Login Google non riuscito'); setBusy(false); }
   }
+  function resetSession() {
+    setToken(null); setStateVersion(null); setMe(null); setState({}); setThreads([]); setThreadId(null); setMessages([]); setCoachAthlete(null); setTab('today');
+  }
   async function logout() {
     try { await api('/api/auth/logout', { method: 'POST' }); }
     catch (e: any) { notify(e.message || 'Logout non riuscito'); return; }
-    setToken(null); setMe(null); setState({}); setThreads([]); setThreadId(null); setMessages([]); setCoachAthlete(null); setTab('today');
+    resetSession();
   }
   async function saveState(s: Any) {
     const previous = state;
     setState(s);
-    try { await api('/api/state', { method: 'PUT', body: JSON.stringify({ state: s }) }); }
-    catch (e: any) { setState(previous); notify(e.message || 'Salvataggio non riuscito'); throw e; }
+    try {
+      await api('/api/state', { method: 'PUT', body: JSON.stringify({ state: s, stateVersion: getStateVersion() }) });
+    } catch (e: any) {
+      if (e.status === 409) {
+        // CAS: un'altra tab/dispositivo ha salvato prima. Ricarica lo stato
+        // aggiornato invece di tenere in UI la copia vecchia.
+        try { await loadMe(); } catch { setState(previous); }
+        notify('Dati aggiornati in un’altra sessione: ho ricaricato la versione più recente, riprova la modifica.');
+      } else {
+        setState(previous);
+        notify(e.message || 'Salvataggio non riuscito');
+      }
+      throw e;
+    }
   }
   async function refresh() { try { await loadMe(); } catch (e: any) { notify(e.message); } }
 
@@ -1216,7 +1256,7 @@ export default function App() {
         {tab === 'nutrition' && <div role="tabpanel" id="panel-nutrition" aria-labelledby="tab-nutrition"><NutritionView state={state} save={saveState} toast={notify} refresh={refresh} /></div>}
         {tab === 'body' && <div role="tabpanel" id="panel-body" aria-labelledby="tab-body"><BodyView state={state} save={saveState} toast={notify} /></div>}
         {tab === 'coach' && <div role="tabpanel" id="panel-coach" aria-labelledby="tab-coach"><CoachView me={me} state={state} onRefresh={refresh} toast={notify} threads={threads} setThreads={setThreads} threadId={threadId} setThreadId={setThreadId} messages={messages} setMessages={setMessages} coachAthlete={coachAthlete} setCoachAthlete={setCoachAthlete} /></div>}
-        {tab === 'connect' && <div role="tabpanel" id="panel-connect" aria-labelledby="tab-connect"><ConnectView me={me} state={state} setState={setState} onRefresh={refresh} toast={notify} /></div>}
+        {tab === 'connect' && <div role="tabpanel" id="panel-connect" aria-labelledby="tab-connect"><ConnectView me={me} state={state} setState={setState} onRefresh={refresh} toast={notify} onAccountDeleted={resetSession} /></div>}
         {tab === 'team' && <div role="tabpanel" id="panel-team" aria-labelledby="tab-team"><TeamView me={me} onRefresh={refresh} toast={notify} /></div>}
         </Suspense>
       </main>

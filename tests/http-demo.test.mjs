@@ -68,7 +68,7 @@ test('HTTP demo: /api/health e /api/config dichiarano demo', async () => {
   assert.equal(health.status, 200);
   const healthBody = await health.json();
   assert.equal(healthBody.ok, true);
-  assert.equal(healthBody.version, '0.9.3');
+  assert.equal(healthBody.version, '1.0.0');
   assert.equal(healthBody.components.database, 'demo-in-memoria');
   assert.equal(typeof healthBody.uptimeSec, 'number');
   assert.ok(health.headers.get('x-request-id'));
@@ -101,18 +101,35 @@ test('HTTP demo: login demo, lettura e PUT stato valido/invalido', async () => {
 
   const get = await fetch(`${base}/api/state`, { headers: auth });
   assert.equal(get.status, 200);
-  const { state } = await get.json();
+  const { state, stateVersion } = await get.json();
   assert.equal(typeof state, 'object');
+  assert.equal(typeof stateVersion, 'number', 'GET dichiara la versione CAS');
 
   const put = await fetch(`${base}/api/state`, {
     method: 'PUT',
     headers: mutatingHeaders(auth),
-    body: JSON.stringify({ state })
+    body: JSON.stringify({ state, stateVersion })
   });
   assert.equal(put.status, 200);
   const putBody = await put.json();
   assert.equal(putBody.ok, true);
   assert.equal(typeof putBody.state, 'object');
+  assert.equal(putBody.stateVersion, stateVersion + 1, 'PUT CAS avanza la versione');
+
+  const stale = await fetch(`${base}/api/state`, {
+    method: 'PUT',
+    headers: mutatingHeaders(auth),
+    body: JSON.stringify({ state, stateVersion })
+  });
+  assert.equal(stale.status, 409, 'tab rimasta indietro: conflitto, niente sovrascrittura');
+  assert.equal((await stale.json()).error.code, 'state_conflict');
+
+  const legacy = await fetch(`${base}/api/state`, {
+    method: 'PUT',
+    headers: mutatingHeaders(auth),
+    body: JSON.stringify({ state })
+  });
+  assert.equal(legacy.status, 200, 'client senza versione: comportamento legacy');
 
   const invalid = await fetch(`${base}/api/state`, {
     method: 'PUT',
@@ -142,12 +159,53 @@ test('HTTP demo: percorsi critici autenticati (me, piano nutrizione, export)', a
   assert.equal(exportBody.ok, true);
   assert.ok(exportBody.export?.state, 'export contiene lo stato senza token');
   assert.ok(!JSON.stringify(exportBody).includes('encryptedSecret'));
+});
 
+test('HTTP demo: cancellazione account con conferma forte (401, frase errata, successo)', async () => {
+  const unauthenticated = await fetch(`${base}/api/account`, {
+    method: 'DELETE',
+    headers: mutatingHeaders(),
+    body: JSON.stringify({ confirmation: 'ELIMINA IL MIO ACCOUNT' })
+  });
+  assert.equal(unauthenticated.status, 401);
+
+  const coachAuth = { Authorization: 'Bearer demo:coach' };
+  const wrong = await fetch(`${base}/api/account`, {
+    method: 'DELETE',
+    headers: mutatingHeaders(coachAuth),
+    body: JSON.stringify({ confirmation: 'elimina il mio account' })
+  });
+  assert.equal(wrong.status, 400);
+  const wrongBody = await wrong.json();
+  assert.equal(wrongBody.error.code, 'account_confirmation');
+  const coachStillThere = await fetch(`${base}/api/me`, { headers: coachAuth });
+  assert.equal(coachStillThere.status, 200, 'frase errata: nessun dato cancellato');
+
+  // Proprietario demo: cancella anche la squadra di cui è owner.
+  const ownerAuth = { Authorization: 'Bearer demo:owner' };
+  const ownerBefore = await (await fetch(`${base}/api/me`, { headers: ownerAuth })).json();
+  assert.equal(ownerBefore.teams.length, 1);
   const deletion = await fetch(`${base}/api/account`, {
     method: 'DELETE',
-    headers: mutatingHeaders(auth)
+    headers: mutatingHeaders(ownerAuth),
+    body: JSON.stringify({ confirmation: 'ELIMINA IL MIO ACCOUNT' })
   });
-  assert.equal(deletion.status, 501, 'cancellazione account resta gate dichiarato P0-01');
+  assert.equal(deletion.status, 200);
+  const deletionBody = await deletion.json();
+  assert.equal(deletionBody.ok, true);
+  assert.equal(deletionBody.authIdentityDeleted, false, 'identità Auth: residuo dichiarato');
+  assert.equal(deletionBody.deleted.profiles, 1);
+  assert.equal(deletionBody.deleted.teams, 1);
+  assert.equal(deletionBody.deleted.user_state, 1);
+  assert.match(deletion.headers.get('set-cookie') || '', /hah_session=;.*Max-Age=0/, 'sessione corrente chiusa');
+
+  // Residuo dichiarato: il token demo (come un nuovo accesso Auth) ricrea un
+  // profilo vuoto, senza squadre, connessioni o dati precedenti.
+  const recreated = await (await fetch(`${base}/api/me`, { headers: ownerAuth })).json();
+  assert.deepEqual(recreated.teams, []);
+  assert.deepEqual(recreated.connections, []);
+  const recreatedState = await (await fetch(`${base}/api/state`, { headers: ownerAuth })).json();
+  assert.equal(recreatedState.state.profile.name, '');
 });
 
 test('HTTP demo: mutazione da origine diversa rifiutata 403', async () => {

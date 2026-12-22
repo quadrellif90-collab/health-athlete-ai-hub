@@ -2,6 +2,8 @@
 
 Plancia multiutente per atleta, coach e squadre: Google OAuth via Nhost, integrazioni personali con token cifrati sul server, coach AI locale o BYOK. **Tutto free**: nessun abbonamento, nessuna API a pagamento.
 
+Versione del codice: **1.0.0** (fonte unica `server/version.mjs`, allineata a package/lockfile root+web; health, MCP e Sentry la leggono da lì). Stato al 2026-12-22: 1.0.0 è **in locale sul branch `health-athlete-ai-hub`, non ancora pushata/deployata** — la produzione Render resta alla versione precedente finché Filippo non decide push/merge. Roadmap prodotto 76/76; restano solo step che richiedono Filippo o account reali (elenco preciso in `docs/HANDOFF.md` §8). Font di sistema (niente Google Fonts né richieste terze per la tipografia): la resa visiva reale va verificata da Filippo su iPhone.
+
 ## Cos'è
 
 - check-in del mattino: sonno, HRV, FC a riposo, forma, readiness, sessione di oggi, meteo per uscire
@@ -21,7 +23,7 @@ Plancia multiutente per atleta, coach e squadre: Google OAuth via Nhost, integra
 ## Architettura
 
 - **App**: Node 22 senza dipendenze (`server.mjs`) + SPA React/Vite in `web/` (build in `web/dist`, servita dal server). `Dockerfile` per hosting Docker (Render/Koyeb); `render.yaml` per Render Blueprint.
-- **Database e auth**: Nhost (free) — GraphQL + Auth (Google OAuth, PKCE). Schema versionato in `nhost/migrations/default/` e permessi Hasura in `nhost/metadata/`; le 25 tabelle applicative (4 migrazioni versionate) sono state riconciliate con le migrazioni e i metadata importati con esito consistente. Filtri e preset owner-only sono presenti nei metadata e nel codice, ma **la prova di isolamento con due account reali resta da fare** (vedi `docs/archive/pre-personal-data-security.plan.md`): finché non è eseguita e finché non si decide su PostgreSQL Public access in Nhost, non usare dati reali di terzi. L'endpoint GraphQL di Nhost è `https://<subdomain>.graphql.<region>.nhost.run/v1` (senza suffisso `/graphql`).
+- **Database e auth**: Nhost (free) — GraphQL + Auth (Google OAuth, PKCE). Schema versionato in `nhost/migrations/default/` e permessi Hasura in `nhost/metadata/`; le 25 tabelle applicative (4 migrazioni versionate applicate e riconciliate, più la migrazione CAS `user_state.version` pronta in repo da applicare con i metadata aggiornati) hanno metadata importati con esito consistente. Filtri e preset owner-only sono presenti nei metadata e nel codice, ma **la prova di isolamento con due account reali resta da fare** (vedi `docs/archive/pre-personal-data-security.plan.md`): finché non è eseguita e finché non si decide su PostgreSQL Public access in Nhost, non usare dati reali di terzi. L'endpoint GraphQL di Nhost è `https://<subdomain>.graphql.<region>.nhost.run/v1` (senza suffisso `/graphql`).
 - **Accesso ai dati**: le richieste personali usano il JWT Nhost dell'utente e i filtri `X-Hasura-User-Id`. Il server usa `NHOST_GRAPHQL_ADMIN_SECRET` solo lato server per flussi privilegiati (coach/team, job, MCP) e per leggere o scrivere credenziali provider cifrate con filtro esplicito sull'utente. Nessun accesso PostgreSQL diretto all'avvio o nelle API.
 - **Cifratura**: in produzione è richiesta una chiave `TOKEN_ENCRYPTION_KEY_OVERRIDE` o `TOKEN_ENCRYPTION_KEY` di 32 byte (64 caratteri esadecimali o Base64); se entrambe sono impostate, prevale l’override. I dati cifrati con la precedente derivazione dalla URL DB restano leggibili durante la transizione; le nuove cifrature usano la chiave dedicata configurata.
 - **Sessione**: dopo il login Google il server scambia il codice PKCE con Nhost, verifica l'utente e salva la sessione in un cookie `hah_session` cifrato AES-256-GCM, HttpOnly, SameSite=Lax, con scadenza assoluta di 30 giorni dal login verificata lato server (`iat`/`exp` nel payload; i cookie emessi prima di questa modifica richiedono un nuovo login). Il logout cancella il cookie; la revoca del refresh token Nhost non è ancora implementata (nessun endpoint di sign-out documentato nel repo).
@@ -58,7 +60,7 @@ Tutte sotto `/api`; sessione richiesta tranne `/api/health`, `/api/config` e `/a
 - `GET /api/health`, `GET /api/config`
 - `POST /api/auth/callback`, `POST /api/auth/logout`
 - `GET /api/me`, `PATCH /api/profile`
-- `GET|PUT /api/state` (PUT validato: tipi/cap controllati, campi server-owned `intervals`/`trainingAlerts` non sovrascrivibili dal client, risposta con lo stato salvato; mutazioni serializzate per utente sulla stessa istanza), `PUT /api/training-alerts/preferences` (consensi email per recap, workout duri e readiness)
+- `GET|PUT /api/state` (PUT validato: tipi/cap controllati, campi server-owned `intervals`/`trainingAlerts` non sovrascrivibili dal client, risposta con lo stato salvato; mutazioni serializzate per utente sulla stessa istanza; CAS P1-03: GET dichiara `stateVersion`, il PUT con `stateVersion` vecchia risponde 409 `state_conflict` invece di sovrascrivere — attivo su DB dopo migrazione+metadata Nhost, fallback legacy dichiarato finché non applicati), `PUT /api/training-alerts/preferences` (consensi email per recap, workout duri e readiness)
 - `GET /api/connections`, `POST /api/connections/intervals`, `POST /api/connections/intervals/sync` (incrementale; `{full:true}` per l'intero intervallo), `GET /api/connections/sync-runs`, `POST /api/connections/sync-runs/retry` (entrambi con alias `…/intervals/sync-runs`), `DELETE /api/connections/:provider`
 - `GET /api/connections/mcp`, `POST /api/connections/mcp/tools` (scopre gli strumenti senza salvare), `POST /api/connections/mcp` (collega URL e token, poi sincronizza), `POST /api/connections/mcp/sync`, `POST /api/connections/mcp/oauth/start` (restituisce l’URL di consenso), `GET /api/connections/mcp/oauth/callback`
 - `GET|POST /api/workouts` (`preview: true` per stimare il carico senza salvare in libreria), `DELETE /api/workouts/:id`
@@ -76,7 +78,7 @@ Tutte sotto `/api`; sessione richiesta tranne `/api/health`, `/api/config` e `/a
 - `GET|POST /api/chat/threads`, `GET|POST /api/chat/threads/:id/messages`
 - `GET /api/coach/links`, `POST /api/coach/invite`, `POST /api/coach/accept`, `GET /api/coach/roster`, `POST /api/coach/consent/:linkId`, `POST /api/coach/revoke/:linkId`, `GET /api/coach/athlete/:id`
 - `GET|POST /api/teams`, `POST /api/teams/join`
-- `GET /api/export`, `DELETE /api/account` (501: cancellazione account non ancora implementata, vedi Limiti noti)
+- `GET /api/export`, `DELETE /api/account` (cancellazione account/dati con conferma forte: corpo JSON `{"confirmation":"ELIMINA IL MIO ACCOUNT"}`; vedi Limiti noti per il residuo sull’identità Auth)
 - `POST /api/mcp-token/rotate` (ruota il token MCP personale, invalidando i precedenti)
 - `POST /api/cron` (header `x-cron-key`; `?weekly=1` per il recap; GET e segreti in URL rifiutati)
 - `POST /mcp` (token MCP)
@@ -92,9 +94,10 @@ Tutte sotto `/api`; sessione richiesta tranne `/api/health`, `/api/config` e `/a
 
 ## Limiti noti
 
-- **Cancellazione account/dati non implementata**: `DELETE /api/account` risponde 501 e non esiste ancora un percorso di erasure. È il gate privacy da chiudere, con verifica sul progetto Nhost reale, prima di invitare terzi.
+- **Cancellazione account/dati implementata in locale (P0-01), prova reale da fare**: `DELETE /api/account` con conferma forte cancella via GraphQL admin tutte le tabelle applicative dell’utente (incluse squadre di cui è proprietario e audit log) e chiude la sessione corrente; UI in Integrazioni → I tuoi dati. Residuo preciso: nel repository non è documentato un endpoint Nhost Auth per eliminare l’identità Google/Nhost né per revocare le altre sessioni, quindi un nuovo accesso ricrea un profilo vuoto. Prima di invitare terzi serve la prova su account usa-e-getta reale con Filippo e la decisione su come chiudere il residuo Auth.
 - **Isolamento cross-account non ancora provato con due account reali** e decisione su PostgreSQL Public access in Nhost ancora aperta (vedi piano di sicurezza in `docs/archive/`).
-- OAuth reale Garmin/WHOOP via MCP non ancora provato end-to-end con credenziali vere; test HTTP demo-mode in `tests/http-demo.test.mjs`; nessuna suite E2E browser.
+- OAuth reale Garmin/WHOOP via MCP non ancora provato end-to-end con credenziali vere (WHOOP: posti esauriti all'ultimo tentativo, riprovare). Test HTTP demo-mode in `tests/http-demo.test.mjs` e smoke estesi dei percorsi critici in `tests/http-demo-extended.test.mjs` (route di lettura, MCP con token e rotazione, errori body, checkin, logout; `/api/weather` esclusa perché chiama Open-Meteo); nessuna suite E2E browser.
+- Supply chain: workflow CI con action pinnate a SHA **preparato** in `docs/workflow-checks-pinned.md`, da applicare via web UI GitHub (l'integrazione non può modificare i workflow); immagine Docker ancora su tag `node:22-slim`, digest da risolvere dal registry e pinnare (procedura nello stesso documento, nessun digest inventato).
 - Le tabelle con dati personali applicano filtri per utente in Hasura; il ruolo `user` non può leggere i campi delle credenziali provider cifrate. Il server li legge e aggiorna con il segreto admin e filtro esplicito sull'utente; le letture coach cross-account avvengono solo dopo il controllo del link attivo e degli scope di consenso (`activities`, `wellness`, `nutrition`, `notes`, `chat`, `plans`). Il segreto admin non arriva al browser.
 
 ## Moduli (tab)
@@ -109,7 +112,7 @@ Tutte sotto `/api`; sessione richiesta tranne `/api/health`, `/api/config` e `/a
 
 ## Sviluppo
 
-`npm test` esegue i test dei moduli e i test HTTP demo-mode (`node:test`, nessuna dipendenza, nessuna rete esterna). `npm run check` verifica la sintassi di `server.mjs` e di tutti i `server/*.mjs` (glob, nessun elenco manuale). Dipendenze riproducibili da lockfile: `npm ci` in root e in `web/` (usato anche da CI e Dockerfile); la web app si costruisce con `npm run build` dentro `web/` (TypeScript + Vite). La CI esegue check/test server, audit dipendenze web (blocca su high/critical), build web e build dell'immagine Docker di produzione.
+`npm run lint` è il lint leggero senza dipendenze. `npm test` esegue i test dei moduli e i test HTTP demo-mode (`node:test`, nessuna dipendenza, nessuna rete esterna): 328/328 al 2026-12-22. `npm run coverage` usa la coverage integrata di Node (`--experimental-test-coverage`, nessuna dipendenza): al 2026-12-22 **80,76% righe / 74,46% branch / 80,75% funzioni** su tutti i file; `server.mjs` risulta sottostimato (35,19% righe) perché gli smoke demo lo eseguono in un processo figlio non strumentato. `npm run check` verifica la sintassi di `server.mjs` e di tutti i `server/*.mjs` (glob, nessun elenco manuale). Dipendenze riproducibili da lockfile: `npm ci` in root e in `web/` (usato anche da CI e Dockerfile); la web app si costruisce con `npm run build` dentro `web/` (TypeScript + Vite). La CI esegue check/test server, audit dipendenze web (blocca su high/critical), build web e build dell'immagine Docker di produzione.
 
 ## Documenti
 
@@ -117,3 +120,5 @@ Tutte sotto `/api`; sessione richiesta tranne `/api/health`, `/api/config` e `/a
 - [docs/HANDOFF.md](docs/HANDOFF.md) — passaggio di consegne: stato, roadmap, come portare avanti
 - [docs/archive/](docs/archive/README.md) — documenti storici archiviati (gap mercato, piani FreeMilk/sicurezza)
 - [docs/MCP-FREE-OPZIONI.md](docs/MCP-FREE-OPZIONI.md) — opzioni MCP/integrazioni gratuite
+- [docs/ROADMAP.md](docs/ROADMAP.md) — piano a wave e registro esecuzione
+- [docs/workflow-checks-pinned.md](docs/workflow-checks-pinned.md) — workflow CI pinnato a SHA da applicare via web UI + procedura digest Docker

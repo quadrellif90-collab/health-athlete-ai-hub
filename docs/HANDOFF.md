@@ -6,7 +6,8 @@ Documento per chi riprende il progetto da un computer (o da un altro agente). De
 - Branch di lavoro: `health-athlete-ai-hub`
 - Deploy: **online su Render Free** dal 2026-12-22: https://health-athlete-ai-hub.onrender.com (Docker, Francoforte, branch `health-athlete-ai-hub`, auto-deploy a ogni push, spin-down dopo 15 min di inattività). FreeMilk abbandonato (preview de-pubblicato). Nhost resta backend Auth+GraphQL. Vedi §5 Deploy.
 - Stack: Node 22 senza dipendenze + SPA React/Vite/TypeScript + Nhost (GraphQL/Auth) + Docker multi-stage. Tutto free, nessun abbonamento.
-- Lingua dell’interfaccia: italiano. Roadmap: **73 di 76 fatte**, 3 rimaste (elencate sotto).
+- Lingua dell’interfaccia: italiano. Roadmap: **76 di 76 fatte** (ultime tre in §4).
+- Versione codice: **1.0.0 in locale** sul branch `health-athlete-ai-hub` (2026-12-22, commit atomici, gate verdi a ogni step, **niente push/deploy in questo ciclo**): produzione Render resta alla versione precedente finché Filippo non decide push/merge su `main`. Tutto il fattibile senza di lui è fatto; restano solo gli step in §8.
 
 ---
 
@@ -21,7 +22,7 @@ Moduli dell’app (tab in alto):
 3. **Nutrizione** — *Piano e gara* (piano pasti ricalcolato, fueling attorno alla seduta, strategia gara, aderenza, filtri dieta, focus), *Diario* (target, ricerca Open Food Facts/barcode con fallback alla libreria interna, pasti, acqua, TDEE adattivo, check-in kcal), *Ricette e pasti* (ricette con ingredienti e porzioni, macro per porzione, pasti salvati dal diario, aggiunta al diario lato server).
 4. **Corpo** — peso e misure, **profilo atleta** (sesso, anno di nascita, altezza, peso, FTP, FC max, LTHR, passo soglia), recupero con check-in giornaliero (fatica, indolenza, stress, umore), trend 7/28/42 giorni con fonte per cella, HRV baseline 28 giorni, sonno 7 giorni, trend peso EMA.
 5. **Coach** — modalità (solo, Coach AI, coach umano, squadra), inviti e consensi per scope, roster, provider AI BYOK, chat con thread e messaggi.
-6. **Integrazioni** — Intervals.icu (API key cifrata, sync incrementale, cronologia e retry), server MCP (Garmin/WHOOP/Auto di MissingMCP o altri, con OAuth 2.1 o token), fonti gratuite, MCP per il coach AI esterno (endpoint `/mcp` read-only), avvisi email opt-in, stato connessioni, esportazione dati JSON.
+6. **Integrazioni** — Intervals.icu (API key cifrata, sync incrementale, cronologia e retry), server MCP (Garmin/WHOOP/Auto di MissingMCP o altri, con OAuth 2.1 o token), fonti gratuite, MCP per il coach AI esterno (endpoint `/mcp` read-only), avvisi email opt-in, stato connessioni, esportazione dati JSON e cancellazione account con conferma forte (zona pericolo in «I tuoi dati»).
 7. **Squadra** — crea squadra, entra con codice, membri e ruoli.
 
 ### Scelte di prodotto già prese
@@ -59,6 +60,7 @@ server/
   provider-http.mjs             lettura risposte provider con cap 5 MB
   user-lock.mjs                 lock per-utente rientrante (serializza mutazioni stato)
   state-schema.mjs              validazione PUT /api/state (tipi, cap, campi server-owned)
+  state-cas.mjs                 CAS stato: versione, fallback pre-migrazione, conflitto 409 (P1-03)
   nutrition-targets.mjs         BMR per sesso, peso recente, TDEE adattivo
   rate-limit.mjs                rate limiting in memoria + sanitizzazione log
   session.mjs                   scadenza assoluta sessione (iat/exp, 30 giorni)
@@ -67,16 +69,21 @@ server/
   week-archive.mjs              archivio settimane a pagine
   observability.mjs             log JSON sanitizzati, request-id, health componenti
   week-notes.mjs / week-tags.mjs note ed etichette settimanali
+  week-insights.mjs             carico per sport, obiettivo sessioni, recupero del periodo
+  account-deletion.mjs          conferma forte e perimetro tabelle cancellazione account (P0-01)
+  http-helpers.mjs              helper HTTP puri: header sicurezza/CSP, JSON, rate limit, cookie, token auth
+  version.mjs                   fonte unica APP_VERSION 1.0.0 (health, MCP, Sentry)
 web/src/
   App.tsx                       shell, viste Oggi/Allenamento/Nutrizione/Corpo/Coach/Integrazioni/Squadra
   views-extra.tsx               Settimana, Revisione, Archivio, Builder, Analisi, Forza, Gare/gear, Piano nutrizione, Meteo
+  views-format.mjs              formattazione pura estratta da views-extra (numeri, date, etichette, CSV)
   recipes.tsx                   Ricette e pasti
   recovery.tsx                  Check-in recupero
   styles.css                    design system (chalk/paper/ink/moss/volt, raggi 12–24px)
   api.ts                        fetch, config, login demo, PKCE Google, callback Nhost
   *.mjs                         logica pura testata (settimane, date, report CSV, ecc.)
 web/public/                     manifest PWA, service worker, icona SVG
-nhost/migrations/default/       4 migrazioni: schema app (22 tabelle), note analisi, note settimana, etichette settimana (25 tabelle totali)
+nhost/migrations/default/       5 migrazioni: schema app (22 tabelle), note analisi, note settimana, etichette settimana (25 tabelle totali), versione CAS `user_state.version` (additiva, da applicare su Nhost reale con i metadata)
 nhost/metadata/                 permessi Hasura owner-only
 tests/                          node:test su moduli puri + HTTP demo-mode (http-demo.test.mjs); nessun E2E browser
 .github/workflows/checks.yml    CI: check + test server, audit+build web, build Docker
@@ -86,7 +93,7 @@ Dockerfile                      verify (check+test) → web build → runtime
 ### Flusso dati
 
 1. **Login**: il browser apre Google via Nhost PKCE → `/auth/callback` → `POST /api/auth/callback` → cookie di sessione cifrato.
-2. **Stato**: `/api/state` restituisce l’intero stato personale dell’utente (profilo atleta, diario, piano, note, tag, analisi, misurazioni, ecc.) salvato in `user_state`. Le modifiche passano da `PUT /api/state` (il server non fa merge parziale: il client invia lo stato completo; in caso di errore il client ripristina lo stato precedente). Da v0.6.0 il PUT è validato (`server/state-schema.mjs`: rifiuta array/tipi corrotti, cap generosi sugli array, campi server-owned `intervals`/`trainingAlerts`/`preferences.mcpTokenVersion` preservati dal server, risposta con lo stato effettivamente salvato) e tutte le mutazioni autenticate, i sync e i job cron sono serializzati per utente da un lock in-process rientrante (`server/user-lock.mjs`, helper `mutateState`). **Limite residuo dichiarato**: niente CAS/versionamento su DB, quindi il lock non coordina istanze diverse né scritture dirette su `user_state`; su Render Free a istanza singola copre tab/dispositivi/sync concorrenti.
+2. **Stato**: `/api/state` restituisce l’intero stato personale dell’utente (profilo atleta, diario, piano, note, tag, analisi, misurazioni, ecc.) salvato in `user_state`. Le modifiche passano da `PUT /api/state` (il server non fa merge parziale: il client invia lo stato completo; in caso di errore il client ripristina lo stato precedente). Da v0.6.0 il PUT è validato (`server/state-schema.mjs`: rifiuta array/tipi corrotti, cap generosi sugli array, campi server-owned `intervals`/`trainingAlerts`/`preferences.mcpTokenVersion` preservati dal server, risposta con lo stato effettivamente salvato) e tutte le mutazioni autenticate, i sync e i job cron sono serializzati per utente da un lock in-process rientrante (`server/user-lock.mjs`, helper `mutateState`). **CAS (P1-03, codice locale)**: `user_state.version` monotona (migrazione additiva `1767571200000_user_state_version` + metadata `version` in select/insert/update) con scritture condizionate in `store.saveState` (atteso esplicito da `mutateState`/PUT client o versione registrata alla lettura nella richiesta; senza atteso bump `_inc`; riga assente = versione 0, insert a 1) e conflitto 409 `state_conflict` in italiano senza scrivere nulla; il client rimanda `stateVersion` nel PUT e su 409 ricarica lo stato aggiornato. **Fallback compatibile**: finché migrazione e metadata non sono applicati su Nhost reale, le query con `version` falliscono «field not found», lo store ripiega sul percorso legacy, lo dichiara nei log (`state-cas-non-attivo`) e lo ricorda fino al riavvio; dopo l'applicazione basta riavviare/redeployare. Scritture dirette su `user_state` fuori dall'app restano fuori dal CAS se non fanno avanzare `version`.
 3. **Intervals.icu**: `POST /api/connections/intervals` cifra l’API key, esegue il sync completo, salva la connessione. I sync successivi sono incrementali (partono da `lastSyncAt − 21 giorni`), idempotenti per ID e registrati in `sync_runs` con stato, intervallo, conteggi post-normalizzazione (con `skipped`) ed errori per risorsa. Da P1-04 il merge riconcilia le cancellazioni in finestra solo da payload autoritativi (risorsa ok, zero scartate, non stale) con freno anti-svuotamento e tombstone anti-resurrezione; priorità wellness dichiarata Intervals > MCP. Da v0.6.0 `lastSyncAt` avanza solo con sync completo (un parziale non crea buchi nella finestra successiva) e una risposta provider 200 con forma non-array è un errore della risorsa, non «ok, 0 importati». `POST /api/connections/sync-runs/retry` ritenta l’intervallo originale.
 4. **Server MCP**: in Integrazioni si aggiunge nome, URL https e token, oppure si usa **Accedi con OAuth**. OAuth fa discovery RFC 9728/8414, registrazione dinamica RFC 7591, PKCE S256; lo state è sigillato AES-GCM, legato all’utente e scade in 15 minuti. Il token (access + refresh + client) resta cifrato nella connessione; il sync rinnova il token e riprova una volta su 401. I giorni wellness vengono normalizzati e uniti senza sovrascrivere i campi già forniti da Intervals.icu (`fieldsSource` per campo). Le esecuzioni finiscono nella stessa cronologia e nello stesso retry.
 5. **Cron**: sync notturno 03–05, recap settimanale domenica sera, avvisi per sedute dure di domani e readiness bassa. Tutto rispetta l’opt-in esplicito; l’outbox simula e non chiama Resend finché `APP_URL` configurata non è HTTPS non-preview (mai derivata dall’header Host). `POST /api/cron` richiede solo header `x-cron-key`; GET e segreti in URL sono rifiutati. Le scritture di stato in contesto admin passano `user_id` esplicito (i preset Hasura del ruolo `user` non si applicano all’admin).
@@ -148,7 +155,7 @@ Questo passaggio ha chiuso i seguenti problemi. Non reintrodurli:
 
 Chiusi dall'audit di sicurezza: S-01 SSRF (redirect vietati su tutte le fetch provider/MCP/OAuth, hint `resource_metadata` e endpoint OAuth validati come https pubblici, niente header `X-API-Key` verso i server MCP: solo Bearer), S-10 cap 5 MB sulle risposte provider (`server/provider-http.mjs`), S-03 scadenza assoluta sessione 30 giorni, S-04 token MCP versionato/ruotabile/mascherato con audit `tools/call` e `MCP_TOKEN_SECRET` ≥32 caratteri, S-05 fail-closed (niente default Nhost di produzione, demo locale funzionante, avvio produzione rifiutato senza config Nhost/chiave; `APP_URL` mancante = warning), S-09 email reali solo da `APP_URL` configurata non-preview, S-06 rate limiting in memoria istanza singola (callback auth, inviti, sync, chat, client-error con log sanitizzati e dedupe Sentry, `/mcp`), S-08 `saveState` admin con `user_id` esplicito. Verifiche: check + test verdi, build web ok, demo locale provata via curl (config, login demo, rotazione token con vecchio token rifiutato, 429 client-error).
 
-**Gate ancora aperti prima di invitare terzi con dati reali:** S-02 cancellazione account/dati (non implementata: richiede verifica Nhost reale con Filippo), prova di isolamento con due account reali + decisione su PostgreSQL Public access, OAuth reale Garmin/WHOOP end-to-end. Attenzione al deploy: senza `NHOST_SUBDOMAIN` (o URL espliciti) + admin secret + chiave di cifratura nell'ambiente, la produzione non parte più; i vecchi cookie di sessione e i vecchi token MCP vengono invalidati.
+**Gate ancora aperti prima di invitare terzi con dati reali:** S-02 cancellazione account/dati implementata in locale (vedi §6.7: resta prova su account usa-e-getta reale e residuo identità Auth), prova di isolamento con due account reali + decisione su PostgreSQL Public access, OAuth reale Garmin/WHOOP end-to-end. Attenzione al deploy: senza `NHOST_SUBDOMAIN` (o URL espliciti) + admin secret + chiave di cifratura nell'ambiente, la produzione non parte più; i vecchi cookie di sessione e i vecchi token MCP vengono invalidati.
 
 ## 3-ter. Tranche 2 «affidabilità dati» (implementata in locale, 2026-12-22, v0.6.0)
 
@@ -184,21 +191,39 @@ Secondo tentativo reale Filippo: `get_stats` rispondeva ma 14 elementi non erano
 
 Filippo ha chiesto grafica nuova, moderna e usabile prima del cron esterno (P0-03 in pausa dietro questa priorità). Nuovo design system in `web/src/styles.css`: palette teal/volt su superfici chiare e **tema scuro automatico** da `prefers-color-scheme` (prima solo chiaro), token semantici con contrasti WCAG AA calcolati in entrambi i temi, hero readiness a gradiente scuro con KPI grandi, navigazione mobile fissa in basso a vetro (target >=44 px mantenuti), card radius 20 con ombre morbide, pulsanti primari teal, input con focus ring, barre/progress a gradiente, chat/tabelle/badge/stati vuoti/loading coerenti in tutte le viste incluse quelle lazy. Nessuna dipendenza nuova, nessun font nuovo (Anybody/Instrument Sans), nessun contratto API/testo/funzione cambiato. Da verificare visivamente su iPhone dopo il deploy.
 
-## 4. Roadmap rimanente
+## 3-undecies. P0-01 cancellazione account + P1-03 CAS stato (locale, 2026-12-22)
 
-Stato roadmap: **73/76 fatte**. Restano questi tre ticket (implementare solo se l’utente li chiede):
+Due gate chiusi lato codice, entrambi con step reale residuo per Filippo (niente push/deploy in questo giro, versione invariata 0.9.3):
 
-### 1. Ripartire il carico settimanale per sport
+- **P0-01**: vedi §6.7. Residuo: prova su account usa-e-getta reale + identità Auth/sessioni altre non revocabili da endpoint documentato nel repo.
+- **P1-03 CAS**: migrazione additiva reversibile `nhost/migrations/default/1767571200000_user_state_version` (`version bigint not null default 1`, check >= 1; down rimuove colonna e vincolo) e metadata `user_state` con `version` in select/insert/update. Codice già attivo con fallback: lettura con versione, scrittura condizionata (update `where version = atteso`, insert a 1 da riga assente, bump `_inc` senza atteso), conflitto 409 italiano, client che rimanda `stateVersion` e ricarica su 409. Test mock GraphQL (successo/conflitto/race insert/bump/fallback colonna assente) + HTTP demo (PUT stale 409, PUT senza versione legacy). **Step Filippo per attivarlo in produzione**: applicare migrazione e metadata sul progetto Nhost reale (in quest'ordine o insieme; finché manca uno dei due il fallback legacy resta attivo e dichiarato nei log), poi redeploy/riavvio Render e verifica: log senza `state-cas-non-attivo`, due tab con salvataggi incrociati = la seconda riceve l'avviso di ricarica. Rollback: down della migrazione (il codice ripiega da solo) o revert del commit.
 
-Estendi la revisione settimanale esistente con un riepilogo compatto pianificato/svolto raggruppato per sport, usando solo i valori già presenti nelle righe pianificate del periodo, negli actual abbinati e nelle attività non pianificate. Raggruppa le etichette sport mancanti in “Altro”; lascia i carichi non disponibili come non disponibili e dai a ogni valore mostrato un’etichetta accessibile. Nessuna nuova schermata.
+## 3-duodecies. Ciclo finale 1.0.0 (locale, 2026-12-22)
 
-### 2. Impostare un obiettivo settimanale di sessioni
+Tutto il fattibile senza Filippo, commit atomici con gate lint/check/test/build a ogni step, niente push:
 
-Permetti a ogni atleta di impostare e salvare nel proprio account un numero target di sessioni completate a settimana. Mostra i progressi completate/target nella revisione settimanale e nell’archivio, derivati dai riepiloghi di sessione esistenti; se non c’è un obiettivo, lascia l’interfaccia attuale invariata. Non modificare workout pianificati né compliance.
+- **Font (P2-03)**: via Google Fonts, system font stack Pulse (`--font-display` pesante per titoli/numeri con cifre tabulari, `--font-text` nativo), CSP senza domini font esterni, test anti-regressione. **Verifica visiva reale: Filippo su iPhone** (titoli, numeri hero, nav).
+- **Pin supply chain (P2-06)**: workflow CI con `actions/checkout`/`setup-node` v4.4.0 pinnate a SHA corroborati da più fonti + step lint, pronto in `docs/workflow-checks-pinned.md` da incollare via web UI GitHub (integrazione 403 sui workflow). Digest `node:22-slim` **non verificato**: la richiesta di rete al registry è scaduta senza approvazione e non è stata riprovata; nessun digest inventato, procedura di risoluzione/pin documentata nello stesso file.
+- **Split monoliti (P2-01)**: `server/http-helpers.mjs` (server.mjs 2005→1941 righe), `web/src/views-format.mjs` (views-extra 2512→2429), `server/version.mjs`; solo estrazioni pure/coese con test dedicati, nessuna route o UI cambiata. Resto dei monoliti (route `handleAuthed`, componenti views-extra) a fette future.
+- **Smoke/coverage (P1-09)**: `tests/http-demo-extended.test.mjs` (23 route di lettura autenticate senza segreti, 401/404, MCP initialize/tools-list + rotazione token con revoca, errori body 400/415, client-error senza Sentry, checkin, logout; weather esclusa: rete esterna) e `npm run coverage` con strumenti Node integrati: 328/328 test, 80,76% righe / 74,46% branch / 80,75% funzioni.
+- **Pulizia**: scansione dead code verificata — nessuna funzione/costante morta; 26 export usati solo internamente de-esportati, 1 import inutilizzato rimosso. README/ROADMAP/HANDOFF allineati allo stato reale.
+- **Versione 1.0.0**: fonte unica `server/version.mjs`; package/lockfile root+web, health, MCP serverInfo/clientInfo e Sentry allineati, con test di allineamento.
 
-### 3. Confrontare recupero e carico settimanale
+## 4. Roadmap completata (76/76)
 
-Nella comparazione tra due periodi già esistente, mostra la durata del sonno e l’HRV registrati per entrambi i periodi accanto ai carichi. Etichetta ogni misura con la sua fonte, mantieni i valori non disponibili come non disponibili e non stimare i dati mancanti.
+Stato roadmap: **76/76 fatte**. Le ultime tre, implementate in locale il 2026-12-22 su richiesta esplicita di Filippo (logica pura in `server/week-insights.mjs`, test in `tests/week-insights.test.mjs`):
+
+### 1. Carico settimanale per sport ✅
+
+In Allenamento → Revisione, card «Carico settimanale per sport»: pianificato/svolto e sessioni per sport dalle righe piano/fatto e dalle attività senza piano (`sportLoad` in `/api/plan/week` e MCP `get_week_plan`). Etichetta mancante = «Altro»; se anche un solo carico del gruppo manca, il totale è «non disponibile (carico mancante)», mai stimato; ogni riga ha etichetta accessibile completa.
+
+### 2. Obiettivo settimanale di sessioni ✅
+
+`preferences.weeklySessionGoal` (intero 1–21 o null, validato in `state-schema.mjs`, normalizzato in `store.mjs`): si imposta/salva/rimuove dalla card in Revisione (salvataggio stato account, rollback su errore). Progresso reale completate/target con barra accessibile in Revisione e «Obiettivo N/M» nelle righe Archivio (`sessionGoal` in `/api/plan/week` e per settimana in `/api/plan/weeks`); senza obiettivo nessun progresso viene mostrato. Piano e compliance invariati.
+
+### 3. Confronto recupero vs carico settimanale ✅
+
+Nel confronto tra due periodi in Revisione, accanto ai carichi: sonno medio (h) e HRV media (ms) di ciascun periodo con giorni registrati e fonte per misura (`recovery` in `/api/plan/week`, da `fieldsSource`/`source` wellness), più variazione sonno/HRV in «Variazioni». Medie sui soli giorni con misura; valori assenti = «non disponibile», nessuna stima.
 
 ---
 
@@ -219,12 +244,14 @@ Node 22 è richiesto (`package.json` engines). Il server non ha dipendenze npm; 
 ### Verifica
 
 ```bash
+npm run lint
 npm run check
 npm test
+npm run coverage   # coverage integrata Node, nessuna dipendenza
 cd web && npm ci && npm run build && cd ..
 ```
 
-Sono gli stessi comandi del Docker `verify` e della CI GitHub (che aggiunge audit dipendenze web bloccante su high/critical e build dell'immagine Docker). I test HTTP demo-mode avviano il server vero su porta effimera senza rete esterna. Non c’è ancora una suite E2E browser: se ne aggiungi una, usa Playwright sul PC e non richiedere credenziali reali.
+Sono gli stessi comandi del Docker `verify` e della CI GitHub (che aggiunge audit dipendenze web bloccante su high/critical e build dell'immagine Docker; il workflow con action pinnate a SHA e step lint è preparato in `docs/workflow-checks-pinned.md`, da applicare via web UI). I test HTTP demo-mode avviano il server vero su porta effimera senza rete esterna: 328/328 al 2026-12-22, coverage Node integrata 80,76% righe / 74,46% branch / 80,75% funzioni (`server.mjs` sottostimato: processo demo figlio non strumentato). Non c’è una suite E2E browser: gli smoke HTTP estesi coprono il contratto API dei percorsi critici; una suite browser vera resta opzionale su decisione di Filippo.
 
 ### Sviluppo locale
 
@@ -260,10 +287,10 @@ Il Dockerfile fa: `verify` (`npm ci` da lockfile + check glob di tutti i moduli 
 4. **MissingMCP è un servizio di terzi**: `missingmcp.com` è gestito da una persona sola. Se cade, Garmin/WHOOP/Auto si fermano; l’app non ne dipende per il resto. Per non dipendere da lui, self-hosta `VelkyVenik/missingmcp` e cambia l’URL in Integrazioni. I termini Garmin sul login via gateway sono un rischio da tenere presente.
 5. **Tool MCP per sorgenti OAuth**: alla fine del login il server salva il primo strumento benessere dedicato (`selectWellnessTools`, v0.9.3); al sync la selezione multi-strumento avviene comunque sulla lista completa, quindi uno strumento salvato sbagliato (es. `get_stats`) non blocca più il benessere. Non c’è ancora un selettore manuale dopo il collegamento OAuth. Migliorabile con un `PATCH /api/connections/mcp/:provider/tool`.
 6. **Forza da Garmin**: non è importata via MCP; il log è manuale. Se serve, estendere `server/mcp-sources.mjs` per normalizzare le serie dello strumento `get_strength`/equivalente e salvarle in `state.strength`.
-7. **Eliminazione account (gate aperto)**: `DELETE /api/account` risponde 501 con spiegazione (“Nhost non espone un endpoint documentato per eliminare l’identità Auth”) e non esiste un percorso di erasure. Da implementare e verificare sul progetto Nhost reale con Filippo prima di invitare terzi; lo schema è predisposto con cascade da `profiles`.
+7. **Eliminazione account (P0-01, codice locale fatto; prova reale = step Filippo)**: `DELETE /api/account` autenticata richiede conferma forte (corpo JSON con frase esatta «ELIMINA IL MIO ACCOUNT», rate limit 5/10 min, stessa origine); cancella via GraphQL admin, in una sola mutation, tutte le 25 tabelle applicative note dai metadata (stato, connessioni/token cifrati, chat, link coach/consensi, membership e squadre di cui è proprietario — `teams.owner_id` non ha cascade — audit log, profilo per ultimo) e chiude la sessione corrente (cookie azzerato). UI in Integrazioni → I tuoi dati con avviso di irreversibilità. Test: frase errata rifiutata senza cancellare, non autenticato 401, demo completa con squadra owner, mutation admin mockata con delete su ogni tabella, perimetro allineato ai metadata. **Residuo preciso**: nel repository non è documentato alcun endpoint Nhost Auth per eliminare l’identità Google/Nhost né per revocare le altre sessioni (cookie stateless, scadenza 30 giorni): la risposta dichiara `authIdentityDeleted: false` e un nuovo accesso ricrea un profilo vuoto. Prima di invitare terzi: prova su account usa-e-getta reale con Filippo (creare, popolare, cancellare, verificare righe DB e nuovo accesso vuoto) e decisione su come chiudere il residuo Auth (es. cancellazione manuale da console Nhost o endpoint verificato sul progetto reale; non indovinarlo nel codice).
 8. **Notifiche push**: gli avvisi sono email opt-in via Resend; nel preview sono simulati. Non ci sono notifiche push del browser.
 9. **Nhost**: le migrazioni e i metadata sono nel repo; prima di usare dati reali su un progetto Nhost nuovo verifica di averli applicati e che le tabelle siano esposte in GraphQL con i filtri owner-only. I segreti admin restano solo lato server.
-10. **Test**: logica pura e route HTTP critiche in demo-mode coperte; manca una suite browser/E2E. Aggiungila sul PC se vuoi bloccare le regressioni UI.
+10. **Test**: logica pura, route HTTP critiche e smoke demo estesi coperti (328 test, coverage 80,76% righe); manca una suite browser/E2E vera, opzionale su decisione di Filippo.
 11. **Wellness Project / AI + Vitals**: compaiono tra i provider liberi nella configurazione, ma non hanno una scheda di collegamento dedicata; oggi la fonte reale è Intervals.icu più le sorgenti MCP.
 
 ---
@@ -277,3 +304,18 @@ Il Dockerfile fa: `verify` (`npm ci` da lockfile + check glob di tutti i moduli 
 - Nhost: `nhost/migrations/default/` e `nhost/metadata/databases/default/tables.yaml`.
 - CI: `.github/workflows/checks.yml`.
 - Piano di prodotto e privacy: `docs/archive/freemilk-first-product-plan.md`, `docs/archive/pre-personal-data-security.plan.md`.
+
+---
+
+## 8. Step precisi che restano a Filippo (2026-12-22)
+
+In ordine pratico; nessuno richiede segreti in chat (i valori li copia/inserisce lui nelle interfacce):
+
+1. **Cron esterno + secret GitHub**: copiare `CRON_SECRET` da Render in un secret GitHub Actions (o nel servizio di ping gratuito scelto) e creare il workflow schedulato via web UI (o il job esterno) che chiama `POST /api/cron` con header `x-cron-key` nelle finestre 03–05 e domenica 18+ Europe/Rome; verificare l'esecuzione nei log Render. Senza, con lo spin-down Render sync notturno/recap/alert non girano a servizio spento.
+2. **Prova cancellazione reale**: account usa-e-getta reale (creare, popolare, cancellare da Integrazioni, verificare righe DB assenti e nuovo accesso con profilo vuoto) + decisione sul residuo identità Nhost Auth/sessioni altre (console Nhost o endpoint verificato sul progetto reale).
+3. **Prova isolamento reale**: due account veri, A non legge/scrive dati di B via GraphQL diretto; decisione e impostazione PostgreSQL Public access in Nhost documentate qui. Gate prima di invitare terzi, insieme al punto 2.
+4. **Migrazione CAS + metadata Nhost**: applicare migrazione `user_state.version` e metadata aggiornati sul progetto reale, redeploy Render, verifica log senza `state-cas-non-attivo` e due tab con salvataggi incrociati (seconda = avviso ricarica 409).
+5. **WHOOP**: riprovare collegamento/sync reale (all'ultimo tentativo i posti erano esauriti).
+6. **Controllo visivo + Garmin**: verifica su iPhone del design con font di sistema Pulse (titoli/numeri/nav, tema scuro) e riprova sync Garmin MCP per rivelare i nomi reali degli strumenti benessere nei log diagnostici.
+7. **Merge su `main`**: decisione sua (push del branch, eventuale PR/merge, deploy Render 1.0.0 e verifica live `/api/health` = 1.0.0 + `/api/config`). Finché non decide, produzione resta alla versione precedente.
+8. **Workflow pin via web UI + digest Docker**: incollare il contenuto di `docs/workflow-checks-pinned.md` in `.github/workflows/checks.yml` dall'editor GitHub (riverificando gli SHA dalle release ufficiali), CI verde; risolvere il digest `node:22-slim` dal registry con la procedura documentata e pinnarlo nei tre stage del Dockerfile.

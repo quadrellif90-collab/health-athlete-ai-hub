@@ -387,7 +387,7 @@
   select_permissions:
     - role: user
       permission:
-        columns: [user_id, data, updated_at]
+        columns: [user_id, data, updated_at, version]
         filter:
           user_id:
             _eq: X-Hasura-User-Id
@@ -399,11 +399,11 @@
             _eq: X-Hasura-User-Id
         set:
           user_id: X-Hasura-User-Id
-        columns: [data]
+        columns: [data, version]
   update_permissions:
     - role: user
       permission:
-        columns: [data]
+        columns: [data, version, updated_at]
         filter:
           user_id:
             _eq: X-Hasura-User-Id

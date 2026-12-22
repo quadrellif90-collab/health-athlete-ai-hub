@@ -12,92 +12,9 @@ import { WEEK_TAGS, weekTag, weekTagLabel } from './week-tags.mjs';
 import { filterWeekArchive, retainVisibleArchiveSelections } from './week-archive-search.mjs';
 import { alignedWeekStart, weekAlignment } from './week-alignment.mjs';
 import { filterWeekSessions, weekSportOptions } from './week-session-filters.mjs';
+import { pad, todayStr, fmt, dateIt, fullDateIt, archivePeriodLabel, clock, categoryLabel, sportTypeLabel, workoutTargetText, comparisonMeasure, comparisonPace, comparisonOptional, csvCell, comparisonCsv } from './views-format.mjs';
 
 type Any = Record<string, any>;
-const pad = (n: number) => String(n).padStart(2, '0');
-const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
-const fmt = (v: any, digits = 0) => v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? '—' : new Intl.NumberFormat('it-IT', { maximumFractionDigits: digits }).format(Number(v));
-const dateIt = (s: string) => { try { return new Intl.DateTimeFormat('it-IT', { weekday: 'short', day: 'numeric', month: 'short' }).format(new Date(`${s}T12:00:00`)); } catch { return s; } };
-const fullDateIt = (s: string) => { try { return new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(`${s}T12:00:00`)); } catch { return s || '—'; } };
-function archivePeriodLabel(from: string, to: string) {
-  try {
-    const dayMonth = (value: string) => new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short' }).format(new Date(`${value}T12:00:00`));
-    const sameYear = from.slice(0, 4) === to.slice(0, 4);
-    return `${dayMonth(from)}${sameYear ? '' : ` ${from.slice(0, 4)}`} – ${dayMonth(to)} ${to.slice(0, 4)}`;
-  } catch { return `${from || '—'} – ${to || '—'}`; }
-}
-const clock = (sec: any) => { const s = Math.round(Number(sec) || 0); const h = Math.floor(s / 3600); const m = Math.floor((s % 3600) / 60); const r = s % 60; return h > 0 ? `${h}:${pad(m)}:${pad(r)}` : `${m}:${pad(r)}`; };
-const categoryLabel = (value: any) => ({ WORKOUT: 'Allenamento', RACE_A: 'Gara A', RACE_B: 'Gara B', RACE_C: 'Gara C', SICK: 'Malattia', INJURED: 'Infortunio', HOLIDAY: 'Ferie', NOTE: 'Nota' } as Record<string, string>)[String(value || '').toUpperCase()] || String(value || 'Allenamento');
-const sportTypeLabel = (value: any) => ({ Ride: 'Bici', Run: 'Corsa', Swim: 'Nuoto', WeightTraining: 'Forza' } as Record<string, string>)[String(value || '')] || String(value || '');
-function workoutTargetText(target: Any) {
-  if (!target?.kind) return 'Nessun target';
-  const from = target.from;
-  const to = target.to;
-  const range = from != null && to != null && Number(from) !== Number(to) ? `${from}–${to}` : from ?? to ?? '—';
-  if (target.kind === 'power') return `${range}% FTP`;
-  if (target.kind === 'hr') return `${range}% LTHR`;
-  if (target.kind === 'pace') return `${from != null ? clock(from) : '—'}${to != null && Number(to) !== Number(from) ? `–${clock(to)}` : ''}/km`;
-  if (target.kind === 'rpe') return `RPE ${range}`;
-  return 'Nessun target';
-}
-function comparisonMeasure(label: string, value: any, unit: string, delta: any, digits = 0) {
-  if (value == null) return `${label}: —`;
-  const difference = delta == null ? '' : ` (Δ ${Number(delta) > 0 ? '+' : ''}${fmt(delta, digits)} ${unit} vs target)`;
-  return `${label}: ${fmt(value, digits)} ${unit}${difference}`;
-}
-function comparisonPace(value: any, delta: any) {
-  if (value == null) return 'Passo: —';
-  const difference = delta == null ? '' : ` (Δ ${Number(delta) > 0 ? '+' : ''}${fmt(delta)} s/km vs target)`;
-  return `Passo: ${clock(value)}/km${difference}`;
-}
-function comparisonOptional(label: string, value: any, unit: string, digits = 0) {
-  return value == null ? `${label}: non disponibile` : `${label}: ${fmt(value, digits)} ${unit}`;
-}
-const csvCell = (value: any) => {
-  const text = value === null || value === undefined ? '' : String(value);
-  return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-};
-/** CSV del confronto a intervalli: solo valori già calcolati e mostrati nel dettaglio. */
-function comparisonCsv(session: Any, options: { includeIntervals?: boolean } = {}) {
-  const comparison = session?.stepComparison;
-  const intervals: Any[] = comparison?.intervals || [];
-  const units = comparison?.units || {};
-  const lines: string[] = [
-    `# Attività: ${session?.date || ''} · ${session?.name || ''}`,
-    `# Workout: ${comparison?.workoutName || ''}`,
-    `# Piano: ${comparison?.source?.planned || 'workout pianificato'} · Misure: ${comparison?.source?.actual || 'stream Intervals'}`,
-    `# Deriva aerobica (%): ${comparison?.decoupling?.pct ?? ''}`
-  ];
-  if (options.includeIntervals === false) {
-    const summary = comparison?.workSummary || null;
-    lines.push(['riepilogo', 'valore'].join(','));
-    if (summary) {
-      lines.push(['tempo_lavoro_sec', summary.workTimeSec ?? ''].map(csvCell).join(','));
-      lines.push(['intervalli_con_registrazione', summary.workCount ?? ''].map(csvCell).join(','));
-      lines.push(['potenza_media_W', summary.avgPower ?? ''].map(csvCell).join(','));
-      lines.push(['fc_media_bpm', summary.avgHr ?? ''].map(csvCell).join(','));
-      lines.push(['passo_medio_s_km', summary.avgPaceSecPerKm ?? ''].map(csvCell).join(','));
-      lines.push(['deriva_pct', summary.decoupling?.pct ?? ''].map(csvCell).join(','));
-    } else {
-      lines.push(['riepilogo seduta', 'non disponibile'].map(csvCell).join(','));
-    }
-  } else {
-    lines.push(['indice', 'tipo', 'etichetta', 'durata_sec', 'copertura_pct', 'stato', 'target', 'potenza_W', 'passo_s_km', 'fc_bpm', 'cadenza', 'velocita_km_h', 'delta_potenza_W', 'delta_passo_s_km', 'delta_fc_bpm'].join(','));
-    for (const step of intervals) {
-      const actual = step.actual || {};
-      const diff = step.differences || {};
-      lines.push([
-        step.index, step.kind, step.label, step.durationSec, step.coveragePct, step.status,
-        workoutTargetText(step.target),
-        actual.avgPower ?? '', actual.avgPaceSecPerKm ?? '', actual.avgHr ?? '',
-        actual.avgCadence ?? '', actual.avgSpeedKmh ?? '',
-        diff.powerW ?? '', diff.paceSecPerKm ?? '', diff.hrBpm ?? ''
-      ].map(csvCell).join(','));
-    }
-  }
-  lines.push(`# Unità cadenza: ${units.cadence || 'rpm'} · velocità: ${units.speed || 'km/h'}`);
-  return lines.join('\n');
-}
 function downloadCsv(filename: string, text: string) {
   const blob = new Blob([text], { type: 'text/csv;charset=utf-8' });
   const href = URL.createObjectURL(blob);
@@ -1138,8 +1055,102 @@ export function WeekPlanPanel({ state, toast, refresh, defaultFrom, currentPerio
 
 /* ---------------- Allenamento: pagina di revisione della settimana ---------------- */
 
+
+/** Etichetta leggibile della fonte di una misura di recupero. */
+function recoverySourceLabel(source: any) {
+  const value = String(source || '');
+  if (value === 'intervals') return 'Intervals.icu';
+  if (value === 'demo') return 'Demo';
+  if (value.startsWith('mcp:')) return `server MCP (${value.slice(4)})`;
+  return value || 'fonte non dichiarata';
+}
+
+/** Testo di una misura di recupero del periodo, con fonte e giorni registrati. */
+function recoveryMeasureText(measure: Any, unit: string) {
+  if (!measure || measure.average == null) return 'non disponibile';
+  const sources = (Array.isArray(measure.sources) ? measure.sources : []).map(recoverySourceLabel).join(', ');
+  const days = Number(measure.days) || 0;
+  return `${fmt(measure.average, 1)} ${unit} · ${days} ${days === 1 ? 'giorno' : 'giorni'}${sources ? ` · ${sources}` : ''}`;
+}
+
+/** Carico settimanale pianificato/svolto per sport (roadmap 74/76). */
+function WeekSportLoad({ week, loading }: { week: Any; loading: boolean }) {
+  const groups: Any[] = Array.isArray(week?.sportLoad) ? week.sportLoad : [];
+  const loadText = (value: any, missing: any) => value == null
+    ? (Number(missing) > 0 ? 'non disponibile (carico mancante)' : 'non disponibile')
+    : fmt(value);
+  return (
+    <article className="card">
+      <div className="card-head"><span className="kicker">Carico settimanale per sport</span><span className="mini">Pianificato vs svolto</span></div>
+      {loading && !week ? <p className="empty-mini" role="status">Carico il riepilogo per sport…</p>
+        : !groups.length ? <p className="empty-mini">Nessuna sessione pianificata o svolta nel periodo: carico per sport non disponibile.</p>
+          : <ul className="week-sport-load">
+            {groups.map((group: Any) => (
+              <li key={group.sport} aria-label={`${group.sport}: carico pianificato ${loadText(group.plannedLoad, group.plannedMissing)}, carico svolto ${loadText(group.actualLoad, group.actualMissing)}, ${fmt(group.plannedSessions)} sessioni pianificate, ${fmt(group.completedSessions)} completate`}>
+                <span className="week-sport-load-name" aria-hidden="true">{group.sport}</span>
+                <span className="week-sport-load-values" aria-hidden="true">
+                  <span>Pian. <strong>{loadText(group.plannedLoad, group.plannedMissing)}</strong></span>
+                  <span>Svolto <strong>{loadText(group.actualLoad, group.actualMissing)}</strong></span>
+                  <span>Sessioni {fmt(group.completedSessions)}/{fmt(group.plannedSessions)}</span>
+                </span>
+              </li>
+            ))}
+          </ul>}
+      <p className="hint">Solo carichi già registrati in piano e attività (incluse quelle senza piano); uno sport senza etichetta è in «Altro» e un carico mancante rende il totale non disponibile, mai stimato.</p>
+    </article>
+  );
+}
+
+/** Obiettivo settimanale di sessioni: impostabile dall'atleta, progresso reale (roadmap 75/76). */
+function WeekSessionGoal({ state, save, toast, completedSessions }: { state: Any; save: (s: Any) => Promise<void>; toast: (s: string) => void; completedSessions: any }) {
+  const goal = Number.isInteger(state?.preferences?.weeklySessionGoal) ? state.preferences.weeklySessionGoal : null;
+  const [draft, setDraft] = useState(goal ? String(goal) : '');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setDraft(goal ? String(goal) : ''); }, [goal]);
+  const completed = completedSessions == null || !Number.isFinite(Number(completedSessions)) ? null : Number(completedSessions);
+  const percent = goal && completed !== null ? Math.round((completed / goal) * 100) : null;
+
+  async function persist(nextGoal: number | null) {
+    setBusy(true);
+    try {
+      await save({ ...state, preferences: { ...(state?.preferences || {}), weeklySessionGoal: nextGoal } });
+      toast(nextGoal ? `Obiettivo settimanale: ${nextGoal} sessioni` : 'Obiettivo settimanale rimosso');
+    } catch { /* save mostra già l'errore e ripristina lo stato */ } finally { setBusy(false); }
+  }
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    const nextGoal = Number(draft);
+    if (!Number.isInteger(nextGoal) || nextGoal < 1 || nextGoal > 21) {
+      toast('Obiettivo non valido: inserisci un numero intero da 1 a 21.');
+      return;
+    }
+    void persist(nextGoal);
+  }
+
+  return (
+    <article className="card">
+      <div className="card-head"><span className="kicker">Obiettivo settimanale di sessioni</span>{goal ? <span className="pill">{completed === null ? 'progresso non disponibile' : `${completed}/${goal} completate`}</span> : <span className="mini">Non impostato</span>}</div>
+      {goal ? <>
+        <div className="progress week-goal-progress" role="progressbar" aria-label={completed === null ? 'Progresso verso l’obiettivo settimanale non disponibile' : `Progresso verso l’obiettivo settimanale: ${completed} di ${goal} sessioni completate`} aria-valuemin={0} aria-valuemax={goal} aria-valuenow={completed === null ? undefined : Math.min(completed, goal)}>
+          <span style={{ width: `${percent === null ? 0 : Math.min(100, percent)}%` }} />
+        </div>
+        <p className="hint">{completed === null
+          ? 'Sessioni completate del periodo non disponibili.'
+          : completed >= goal
+            ? `Obiettivo raggiunto nel periodo (${percent}%).`
+            : `Mancano ${goal - completed} ${goal - completed === 1 ? 'sessione' : 'sessioni'} all’obiettivo del periodo (${percent}%).`} Le completate includono le attività senza piano; piano e compliance non cambiano.</p>
+      </> : <p className="hint">Imposta quante sessioni vuoi completare a settimana: vedrai il progresso reale qui e nell’archivio. Senza obiettivo nessun progresso viene mostrato.</p>}
+      <form className="week-goal-form" onSubmit={submit}>
+        <label>Sessioni a settimana<input type="number" inputMode="numeric" min={1} max={21} step={1} value={draft} placeholder="Es. 5" aria-label="Obiettivo settimanale di sessioni completate" onChange={(event) => setDraft(event.target.value)} /></label>
+        <button className="btn primary small" type="submit" disabled={busy || !draft.trim() || Number(draft) === goal}>{busy ? 'Salvo…' : 'Salva obiettivo'}</button>
+        {goal ? <button className="btn small" type="button" disabled={busy} onClick={() => void persist(null)}>Rimuovi</button> : null}
+      </form>
+    </article>
+  );
+}
+
 /** Revisione di sette giorni su una pagina propria: intestazione fissa, sintesi, grafici, sedute e nota. */
-export function WeekReviewPage({ toast, defaultFrom, compareFrom, currentPeriodStart, onFromChange, onOpenAnalysis }: { toast: (s: string) => void; defaultFrom?: string; compareFrom?: string; currentPeriodStart?: string; onFromChange?: (from: string) => void; onOpenAnalysis?: (activityId: string) => void }) {
+export function WeekReviewPage({ state, save, toast, defaultFrom, compareFrom, currentPeriodStart, onFromChange, onOpenAnalysis }: { state: Any; save: (s: Any) => Promise<void>; toast: (s: string) => void; defaultFrom?: string; compareFrom?: string; currentPeriodStart?: string; onFromChange?: (from: string) => void; onOpenAnalysis?: (activityId: string) => void }) {
   const [week, setWeek] = useState<Any>(null);
   const [compareWeek, setCompareWeek] = useState<Any>(null);
   const [compareLoading, setCompareLoading] = useState(false);
@@ -1265,6 +1276,10 @@ export function WeekReviewPage({ toast, defaultFrom, compareFrom, currentPeriodS
         </div>
       </div>
 
+      <WeekSessionGoal state={state} save={save} toast={toast} completedSessions={summarizeWeek(week).completedSessions} />
+
+      <WeekSportLoad week={week} loading={loading} />
+
       {compareFrom ? <article className="card">
         <div className="card-head">
           <span className="kicker">Confronto tra periodi selezionati</span>
@@ -1288,6 +1303,8 @@ export function WeekReviewPage({ toast, defaultFrom, compareFrom, currentPeriodS
                   <div><dt>Carico pianificato</dt><dd>{fmt(summary.plannedLoad)}</dd></div>
                   <div><dt>Carico svolto</dt><dd>{fmt(summary.actualLoad)}</dd></div>
                   <div><dt>Compliance carico</dt><dd>{summary.compliance == null ? '—' : `${fmt(summary.compliance * 100)}%`}</dd></div>
+                  <div><dt>Sonno medio</dt><dd>{recoveryMeasureText(data.recovery?.sleepHours, 'h')}</dd></div>
+                  <div><dt>HRV media</dt><dd>{recoveryMeasureText(data.recovery?.hrv, 'ms')}</dd></div>
                 </dl>
                 <div className="week-comparison-note">
                   <h4>Nota salvata</h4>
@@ -1352,7 +1369,17 @@ export function WeekReviewPage({ toast, defaultFrom, compareFrom, currentPeriodS
                 </>}</dd>
               </div>;
             })}
+            {([['sleepHours', 'Sonno medio', 'h'], ['hrv', 'HRV media', 'ms']] as const).map(([field, label, unit]) => {
+              const selected = week?.recovery?.[field]?.average;
+              const compared = compareWeek?.recovery?.[field]?.average;
+              const delta = selected == null || compared == null ? null : Number(selected) - Number(compared);
+              return <div key={field}>
+                <dt>{label}</dt>
+                <dd>{delta === null ? '—' : `${delta > 0 ? '+' : ''}${fmt(delta, 1)} ${unit}`}</dd>
+              </div>;
+            })}
           </dl>
+          <p className="hint">Recupero accanto al carico: sonno e HRV sono medie dei soli giorni registrati in ciascun periodo, con la fonte indicata sopra; i giorni mancanti non sono stimati.</p>
         </section> : null}
       </article> : null}
 
@@ -1594,7 +1621,8 @@ export function WeekArchivePanel({ onOpenPeriod, onComparePeriods, toast }: { on
             const actual = fmt(summary.actualLoad);
             const plannedSessions = fmt(summary.plannedSessions);
             const completedSessions = fmt(summary.completedSessions);
-            const accessibleLabel = `${period}. Sessioni pianificate ${plannedSessions}, sessioni completate ${completedSessions}, carico pianificato ${planned}, carico svolto ${actual}, compliance ${compliance}${tag ? `, ${tag}` : ''}, ${hasNote ? 'nota salvata' : 'nessuna nota salvata'}${isCurrent ? ', settimana corrente' : ''}.`;
+            const goalProgress = week.sessionGoal && week.sessionGoal.completed != null ? `${week.sessionGoal.completed}/${week.sessionGoal.goal}` : null;
+            const accessibleLabel = `${period}. Sessioni pianificate ${plannedSessions}, sessioni completate ${completedSessions}, carico pianificato ${planned}, carico svolto ${actual}, compliance ${compliance}${goalProgress ? `, obiettivo sessioni ${goalProgress}` : ''}${tag ? `, ${tag}` : ''}, ${hasNote ? 'nota salvata' : 'nessuna nota salvata'}${isCurrent ? ', settimana corrente' : ''}.`;
             const noteExpanded = expandedNotes.includes(from);
             const notePreviewId = `week-archive-note-${String(from).replace(/[^a-zA-Z0-9_-]/g, '-')}`;
             return <li key={week.from}>
@@ -1619,7 +1647,7 @@ export function WeekArchivePanel({ onOpenPeriod, onComparePeriods, toast }: { on
                     <span className="week-archive-compliance">{compliance}</span>
                   </span>
                   <span className="week-archive-details" aria-hidden="true">
-                    <span className="week-archive-loads"><span>Pian. {planned}</span><span>Svolto {actual}</span><span className="week-archive-session-counts">Sessioni {plannedSessions} pian. · {completedSessions} comp.</span></span>
+                    <span className="week-archive-loads"><span>Pian. {planned}</span><span>Svolto {actual}</span><span className="week-archive-session-counts">Sessioni {plannedSessions} pian. · {completedSessions} comp.{goalProgress ? ` · Obiettivo ${goalProgress}` : ''}</span></span>
                     <span className="week-archive-badges">
                       {tag ? <span className={`week-archive-tag ${week.tag}`}>{tag}</span> : null}
                     </span>

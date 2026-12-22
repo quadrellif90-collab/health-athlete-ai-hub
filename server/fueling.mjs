@@ -59,7 +59,7 @@ export const FOODS = [
 ];
 
 
-export const MEAL_SHARES = [
+const MEAL_SHARES = [
   { meal: 'colazione', share: 0.25, carb: ['oats', 'bread', 'honey'], protein: ['yogurt', 'egg', 'whey'], fat: ['almonds', 'peanut'], fruit: 'banana', veg: null },
   { meal: 'spuntino', share: 0.1, carb: ['bread', 'banana'], protein: ['yogurt', 'whey'], fat: ['almonds'], fruit: 'apple', veg: null },
   { meal: 'pranzo', share: 0.3, carb: ['pasta', 'rice', 'potato'], protein: ['chicken', 'tuna', 'lentils', 'beef'], fat: ['oliveoil'], fruit: null, veg: 'veg' },

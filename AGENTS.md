@@ -9,7 +9,7 @@ Prima di modificare codice leggi [docs/HANDOFF.md](docs/HANDOFF.md): contiene st
 - **Stack**: Node 22 senza dipendenze per il server (`server.mjs` + moduli puri in `server/`), SPA React + Vite + TypeScript in `web/` (build in `web/dist`), Nhost (GraphQL + Auth), Hasura metadata e migrazioni in `nhost/`, `Dockerfile` multi-stage; produzione su Render Free (https://health-athlete-ai-hub.onrender.com, branch `health-athlete-ai-hub`).
 - **Non committare segreti**: `.env`, `.env.*` (tranne `.env.example`), chiavi, token. Il browser non deve mai ricevere API key, token provider o segreti cifrati: passano solo dal server.
 - **Logica pura e testata**: i moduli `server/*.mjs` e `web/src/*.mjs` senza I/O hanno test in `tests/` con `node:test`. Aggiungi o aggiorna i test quando cambi quella logica.
-- **UI**: componenti in `web/src/App.tsx`, `web/src/views-extra.tsx`, `web/src/recipes.tsx`, `web/src/recovery.tsx`; stili in `web/src/styles.css`; testi in italiano, apostrofi tipografici `’` dove già usati.
+- **UI**: componenti in `web/src/App.tsx`, `web/src/views-extra.tsx`, `web/src/recipes.tsx`, `web/src/recovery.tsx`; formattazione pura in `web/src/views-format.mjs`; stili in `web/src/styles.css` (font di sistema Pulse, niente font esterni); testi in italiano, apostrofi tipografici `’` dove già usati. Versione applicativa a fonte unica in `server/version.mjs` (1.0.0 locale, non ancora pushata/deployata al 2026-12-22).
 - **Nhost**: schema versionato in `nhost/migrations/default/`, permessi in `nhost/metadata/`. Le richieste personali usano il JWT dell’utente e i filtri `X-Hasura-User-Id`; il segreto admin resta solo lato server.
 - **Dati e privacy**: ogni utente vede e modifica solo i propri dati. Il coach vede un atleta solo con link attivo e consenso esplicito per scope. Esportazioni e note non devono contenere token.
 - **API**: tutte sotto `/api`, JSON, sessione via cookie `hah_session` (AES-256-GCM, HttpOnly, SameSite=Lax, Secure in produzione). Le mutazioni richiedono `Content-Type: application/json` e stessa origine.
@@ -22,6 +22,7 @@ npm ci
 npm run lint       # lint leggero senza dipendenze (scripts/lint.mjs)
 npm run check      # node --check su tutti i moduli del server
 npm test           # node --test tests/*.test.mjs
+npm run coverage   # coverage integrata Node, nessuna dipendenza
 cd web && npm ci && npm run build   # tsc -b + vite build
 ```
 
@@ -44,13 +45,7 @@ La produzione richiede `TOKEN_ENCRYPTION_KEY_OVERRIDE` o `TOKEN_ENCRYPTION_KEY` 
 
 ## Cosa resta da fare
 
-Roadmap: 73 di 76 fatte (ex FreeMilk, ora in docs/HANDOFF.md). Restano tre funzionalità, descritte in [docs/HANDOFF.md](docs/HANDOFF.md#4-roadmap-rimanente):
-
-1. Ripartire il carico settimanale per sport.
-2. Impostare un obiettivo settimanale di sessioni.
-3. Confrontare recupero e carico settimanale.
-
-Non avviarle senza richiesta esplicita dell’utente. Piano a wave P0–P3 (master prompt 2026-12-22): [docs/ROADMAP.md](docs/ROADMAP.md). Il passaggio di consegne contiene anche i limiti noti e i prossimi passi suggeriti (OAuth reale Garmin/WHOOP, self-hosting MissingMCP, eliminazione account, ecc.).
+Roadmap: **76 di 76 fatte**; ciclo finale 1.0.0 locale completato (font sistema, split puri, smoke estesi/coverage, pulizia, workflow pinnato preparato). Restano solo step Filippo/account reali: elenco preciso in [docs/HANDOFF.md](docs/HANDOFF.md) §8. Piano a wave P0–P3: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Allineamento servizi (regola di Filippo, 2026-12-22)
 
@@ -58,7 +53,7 @@ A ogni modifica allinea sempre ogni servizio collegato — repository/GitHub, ho
 
 ## Verifica prima di consegnare
 
-- `npm run check && npm test`
+- `npm run lint && npm run check && npm test`
 - `cd web && npm ci && npm run build` (lockfile versionati: niente `npm install` senza aggiornare il lockfile)
 - Se tocchi `server.mjs` o Nhost: verifica anche il flusso con un account vero o due account usa-e-getta, senza usare dati reali.
 - Se tocchi UI: controlla almeno una volta a 390–430 px di larghezza, con tastiera e safe area iOS.

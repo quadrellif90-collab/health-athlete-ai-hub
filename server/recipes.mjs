@@ -32,7 +32,7 @@ function nutrient(v) {
 }
 
 /** Normalizza un ingrediente (valori per 100 g, come la ricerca alimenti). */
-export function normalizeIngredient(input) {
+function normalizeIngredient(input) {
   if (!input || typeof input !== 'object') return null;
   const name = cleanText(input.name, 100);
   if (!name) return null;
@@ -48,7 +48,7 @@ export function normalizeIngredient(input) {
 }
 
 /** Normalizza un ingrediente già scalato su una porzione (per i pasti salvati). */
-export function normalizePortionItem(input) {
+function normalizePortionItem(input) {
   if (!input || typeof input !== 'object') return null;
   const name = cleanText(input.name, 100);
   if (!name) return null;

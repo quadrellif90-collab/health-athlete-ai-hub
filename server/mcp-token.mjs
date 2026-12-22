@@ -8,7 +8,7 @@
 
 import crypto from 'node:crypto';
 
-export const MCP_TOKEN_SECRET_MIN_LENGTH = 32;
+const MCP_TOKEN_SECRET_MIN_LENGTH = 32;
 
 export function normalizeMcpTokenVersion(value) {
   const version = Math.round(Number(value));

@@ -10,8 +10,8 @@ const r1 = (v) => (v === null || v === undefined || !Number.isFinite(Number(v)) 
 const r2 = (v) => (v === null || v === undefined || !Number.isFinite(Number(v)) ? null : Math.round(Number(v) * 100) / 100);
 const r0 = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Math.round(Number(v)));
 
-export const DURATIONS = [5, 15, 30, 60, 120, 300, 600, 1200, 1800, 3600];
-export const DISTANCES = [1000, 3000, 5000, 10000, 21097];
+const DURATIONS = [5, 15, 30, 60, 120, 300, 600, 1200, 1800, 3600];
+const DISTANCES = [1000, 3000, 5000, 10000, 21097];
 
 /** Intervals restituisce [{type,data}] oppure {watts:[...]}; normalizza in una mappa. */
 export function normalizeStreams(raw) {
@@ -32,7 +32,7 @@ export function normalizeStreams(raw) {
 }
 
 /** Passo di campionamento mediano (secondi) dello stream tempo. */
-export function sampleStep(time) {
+function sampleStep(time) {
   if (!Array.isArray(time) || time.length < 3) return 1;
   const diffs = [];
   for (let i = 1; i < Math.min(time.length, 400); i++) {
@@ -149,7 +149,7 @@ export function decoupling(effort, hr) {
 }
 
 /** Efficienza: potenza media per battito (W/bpm) o velocità per battito. */
-export function efficiencyFactor(effort, hr) {
+function efficiencyFactor(effort, hr) {
   const e = num(effort);
   const h = num(hr);
   if (!e || !h || h <= 0) return null;
@@ -644,7 +644,7 @@ export function beatsPersonalRecord(metric, record, value) {
 }
 
 /** Stato di un best effort rispetto ai record salvati: marcato, battuto o assente. */
-export function personalRecordState(records, metric, key, value, activityId) {
+function personalRecordState(records, metric, key, value, activityId) {
   const record = (Array.isArray(records) ? records : [])
     .find((item) => item && item.metric === metric && num(item.key) === num(key));
   if (!record) return { hasRecord: false, isRecord: false, beaten: false };

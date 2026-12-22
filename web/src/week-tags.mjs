@@ -1,5 +1,5 @@
 export const WEEK_TAGS = ['race', 'recovery'];
-export const WEEK_TAG_LABELS = { race: 'Gara', recovery: 'Scarico' };
+const WEEK_TAG_LABELS = { race: 'Gara', recovery: 'Scarico' };
 
 /** Etichetta settimanale: solo i valori previsti, altrimenti nessuna etichetta. */
 export function weekTag(value) {

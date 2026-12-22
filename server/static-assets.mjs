@@ -4,7 +4,7 @@
  */
 
 const COMPRESSIBLE = new Set(['.html', '.css', '.js', '.mjs', '.json', '.svg', '.webmanifest', '.txt']);
-export const GZIP_MIN_BYTES = 1024;
+const GZIP_MIN_BYTES = 1024;
 
 /** True se il client accetta gzip (rispetta q=0). */
 export function acceptsGzip(header) {

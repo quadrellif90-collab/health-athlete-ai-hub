@@ -20,6 +20,17 @@ export function setToken(token: string | null) {
   demoToken = token;
 }
 
+// Versione CAS dello stato (P1-03): aggiornata da ogni risposta che la
+// dichiara (GET/PUT /api/state, sync, preferenze) e rimandata nel PUT, così
+// una tab rimasta indietro riceve 409 invece di sovrascrivere le altre.
+let stateVersion: number | null = null;
+export function getStateVersion(): number | null {
+  return stateVersion;
+}
+export function setStateVersion(version: number | null) {
+  stateVersion = typeof version === 'number' && Number.isInteger(version) && version >= 0 ? version : null;
+}
+
 
 // Timeout di rete: 30s di default, 120s per sync e chat AI che possono
 // legittimamente durare di più (provider lenti, primo risveglio dell'host).
@@ -27,7 +38,7 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 const LONG_TIMEOUT_MS = 120_000;
 const LONG_PATH = /(\/sync|\/connections\/|\/chat\/)/;
 
-export function timeoutForPath(path: string): number {
+function timeoutForPath(path: string): number {
   return LONG_PATH.test(path) ? LONG_TIMEOUT_MS : DEFAULT_TIMEOUT_MS;
 }
 
@@ -60,6 +71,7 @@ export async function api<T = any>(path: string, options: RequestInit = {}): Pro
     throw new Error('Connessione non disponibile: controlla la rete e riprova.');
   }
   const data = await res.json().catch(() => null);
+  if (data && typeof data.stateVersion === 'number') setStateVersion(data.stateVersion);
   if (!res.ok || (data && data.ok === false)) {
     const msg = data?.error?.message || `Errore ${res.status}`;
     const err = new Error(msg) as Error & { status?: number; code?: string };

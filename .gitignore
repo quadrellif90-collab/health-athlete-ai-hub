@@ -11,3 +11,4 @@ coverage/
 *.key
 npm-debug.log*
 .DS_Store
+*.tsbuildinfo

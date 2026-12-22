@@ -14,7 +14,7 @@ function validDatabaseUrl(value) {
   } catch { return false; }
 }
 
-export function databaseUrl() {
+function databaseUrl() {
   const candidates = [process.env.NHOST_DB_URL, process.env.DATABASE_URL];
   let fallback = '';
   for (const raw of candidates) {

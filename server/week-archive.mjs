@@ -1,5 +1,6 @@
 import { weekPlanVsActual } from './planning.mjs';
 import { normalizeWeekTag } from './week-tags.mjs';
+import { sessionGoalProgress } from './week-insights.mjs';
 
 const ARCHIVE_WEEKS = 12;
 export const MAX_ARCHIVE_PAGE = 1000;
@@ -30,15 +31,17 @@ export function weekArchivePeriodStarts(currentFrom = new Date().toISOString().s
   return Array.from({ length: ARCHIVE_WEEKS }, (_, index) => addDays(currentFrom, (index - ARCHIVE_WEEKS + 1 - pageOffset) * 7));
 }
 
-export function buildWeekArchive({ currentFrom = new Date().toISOString().slice(0, 10), page = 0, events = [], activities = [], analyses = [], notes = {}, tags = {} } = {}) {
+export function buildWeekArchive({ currentFrom = new Date().toISOString().slice(0, 10), page = 0, events = [], activities = [], analyses = [], notes = {}, tags = {}, weeklySessionGoal = null } = {}) {
   return weekArchivePeriodStarts(currentFrom, page).map((from) => {
     const to = addDays(from, 6);
     const note = typeof notes?.[from] === 'string' ? notes[from].trim() : '';
+    const comparison = weekPlanVsActual(events, activities, analyses, from, to);
     return {
       from,
       to,
       current: from === currentFrom,
-      comparison: weekPlanVsActual(events, activities, analyses, from, to),
+      comparison,
+      sessionGoal: sessionGoalProgress(comparison, weeklySessionGoal),
       tag: normalizeWeekTag(tags?.[from]) || '',
       note
     };

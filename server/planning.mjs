@@ -12,8 +12,8 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const iso = (d = new Date()) => d.toISOString().slice(0, 10);
 const addDays = (s, n) => { const [y, m, d] = s.split('-').map(Number); const dt = new Date(Date.UTC(y, m - 1, d)); dt.setUTCDate(dt.getUTCDate() + n); return dt.toISOString().slice(0, 10); };
 
-export const STEP_TYPES = ['warmup', 'work', 'recovery', 'cooldown', 'rest'];
-export const TARGET_KINDS = ['power', 'hr', 'pace', 'rpe'];
+const STEP_TYPES = ['warmup', 'work', 'recovery', 'cooldown', 'rest'];
+const TARGET_KINDS = ['power', 'hr', 'pace', 'rpe'];
 const STEP_LABELS = { warmup: 'Riscaldamento', work: 'Lavoro', recovery: 'Recupero', cooldown: 'Defaticamento', rest: 'Pausa' };
 
 /** Normalizza un passo del builder in forma compatta e verificabile. */
@@ -36,7 +36,7 @@ export function normalizeStep(raw) {
 }
 
 /** Intensità relativa (IF) di un passo: i target power/HR sono già percentuali di FTP/LTHR. */
-export function stepIntensity(step, profile = {}) {
+function stepIntensity(step, profile = {}) {
   const t = step.target || {};
   const from = num(t.from);
   const to = num(t.to) ?? from;
@@ -78,7 +78,7 @@ export function estimateLoad(steps, profile = {}) {
 }
 
 /** Testo nel formato workout di Intervals.icu, pronto per il push. */
-export function workoutDescription(workout) {
+function workoutDescription(workout) {
   const lines = [];
   let lastKind = null;
   for (const step of workout.steps || []) {

@@ -7,9 +7,10 @@
 import { readResponseText } from './provider-http.mjs';
 import { isoDayInTimezone, DEFAULT_TIMEZONE } from './timezone.mjs';
 import { logEvent } from './observability.mjs';
+import { APP_VERSION } from './version.mjs';
 
 const PROTOCOL_VERSION = '2025-03-26';
-const CLIENT_INFO = { name: 'health-athlete-ai-hub', version: '0.9.3' };
+const CLIENT_INFO = { name: 'health-athlete-ai-hub', version: APP_VERSION };
 const DEFAULT_DAYS = 14;
 const MAX_ROWS = 120;
 
@@ -230,7 +231,7 @@ export async function mcpCallTool(url, token, name, args = {}, options = {}) {
 const SINGLE_DATE_KEYS = ['date', 'day', 'calendar_date', 'calendardate', 'local_date', 'localdate'];
 
 /** Chiave data singola dichiarata dallo schema (es. get_stats Garmin richiede `date`), o null. */
-export function singleDateKey(tool) {
+function singleDateKey(tool) {
   const props = tool?.inputSchema?.properties;
   if (!props || typeof props !== 'object') return null;
   return Object.keys(props).find((key) => SINGLE_DATE_KEYS.includes(key.toLowerCase())) || null;
@@ -311,7 +312,7 @@ function lowerMap(obj, depth = 0, out = new Map()) {
 }
 
 /** Sole chiavi (mai valori) di un elemento provider, per diagnostica sanitizzata. */
-export function shapeKeysOf(raw, prefix = '', depth = 0, out = []) {
+function shapeKeysOf(raw, prefix = '', depth = 0, out = []) {
   if (!raw || typeof raw !== 'object' || out.length >= 80) return out;
   if (Array.isArray(raw)) {
     if (raw.length) shapeKeysOf(raw[0], `${prefix}[]`, depth + 1, out);

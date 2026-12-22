@@ -65,6 +65,11 @@ export async function graphQLRequest(query, variables = {}, options = {}) {
   if (!response.ok || !payload || payload.errors?.length) {
     const error = new Error('Richiesta Nhost GraphQL non riuscita.');
     error.status = response.status === 401 || response.status === 403 ? 503 : 502;
+    // Solo per uso interno (es. riconoscere la colonna CAS non ancora
+    // applicata): i messaggi GraphQL non vanno mai restituiti al client.
+    error.graphqlMessages = Array.isArray(payload?.errors)
+      ? payload.errors.map((entry) => String(entry?.message || '')).filter(Boolean).slice(0, 5)
+      : [];
     throw error;
   }
   return payload.data || {};

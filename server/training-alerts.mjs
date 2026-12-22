@@ -6,8 +6,8 @@ export const DEFAULT_TRAINING_ALERT_PREFERENCES = Object.freeze({
   lowReadiness: false
 });
 
-export const HARD_WORKOUT_LOAD_THRESHOLD = 60;
-export const LOW_READINESS_THRESHOLD = 55;
+const HARD_WORKOUT_LOAD_THRESHOLD = 60;
+const LOW_READINESS_THRESHOLD = 55;
 const MAX_WELLNESS_AGE_DAYS = 1;
 const STALE_SENDING_MS = 30 * 60 * 1000;
 
@@ -98,7 +98,7 @@ export function assessReadiness(state, now = new Date(), timezone = null) {
   return { score: Math.max(0, Math.min(100, Math.round(score))), source: 'stima', date };
 }
 
-export function hardWorkoutsForDate(state, date, threshold = HARD_WORKOUT_LOAD_THRESHOLD) {
+function hardWorkoutsForDate(state, date, threshold = HARD_WORKOUT_LOAD_THRESHOLD) {
   const events = Array.isArray(state?.intervals?.events) ? state.intervals.events : [];
   return events
     .filter((event) => {

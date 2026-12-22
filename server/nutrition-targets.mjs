@@ -72,7 +72,7 @@ export function bmrMifflin(st, weightKg, now = new Date()) {
 }
 
 /** Campi profilo mancanti per calcolare i target, con etichette italiane. */
-export function missingProfileFields(st, today = todayIso()) {
+function missingProfileFields(st, today = todayIso()) {
   const profile = st?.profile || {};
   const missing = [];
   const sex = String(profile.sex || '').toUpperCase();

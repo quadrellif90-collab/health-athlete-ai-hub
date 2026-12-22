@@ -20,7 +20,7 @@ const addDays = (s, n) => {
 };
 const todayIso = () => new Date().toISOString().slice(0, 10);
 
-export const SCALE = { min: 1, max: 5 };
+const SCALE = { min: 1, max: 5 };
 export const SUBJECTIVE = [
   { key: 'fatigue', label: 'Fatica', options: ['Fresco', 'Leggero', 'Medio', 'Molto', 'Distrutto'] },
   { key: 'soreness', label: 'Indolenzimento', options: ['Nessuno', 'Leggero', 'Medio', 'Forte', 'Molto forte'] },

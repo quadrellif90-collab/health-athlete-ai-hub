@@ -1,9 +1,12 @@
 import crypto from 'node:crypto';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { inviteCode } from './security.mjs';
 import { graphQLRequest, graphqlEndpoint, isGraphQLAdminContext } from './nhost-graphql.mjs';
 import { demoEnabled } from './runtime-config.mjs';
 import { DEFAULT_TRAINING_ALERT_PREFERENCES, normalizeTrainingAlertPreferences } from './training-alerts.mjs';
+import { normalizeWeeklySessionGoal } from './week-insights.mjs';
 import { logEvent } from './observability.mjs';
+import { normalizeStateVersion, isMissingStateVersionColumn, isUniqueConstraintError, stateConflictError } from './state-cas.mjs';
 
 const DEMO = {
   athlete: '00000000-0000-4000-8000-000000000001',
@@ -13,6 +16,23 @@ const DEMO = {
 
 let isGraphQL = false;
 let mem = null;
+// CAS stato (P1-03): null = non ancora provato, true = colonna version
+// presente, false = migrazione/metadata non ancora applicati su Nhost
+// (fallback legacy fino al riavvio). Vedi server/state-cas.mjs.
+let stateVersionSupport = null;
+// Versione letta per utente nella richiesta corrente: saveState la usa come
+// atteso CAS senza dover cambiare ogni chiamante getState->saveState.
+const stateVersionContext = new AsyncLocalStorage();
+export function withStateVersionContext(callback) {
+  return stateVersionContext.run(new Map(), callback);
+}
+function recordStateVersion(userId, version) {
+  stateVersionContext.getStore()?.set(String(userId), version);
+}
+function recordedStateVersion(userId) {
+  const store = stateVersionContext.getStore();
+  return store?.has(String(userId)) ? store.get(String(userId)) : undefined;
+}
 const iso = (d = new Date()) => d.toISOString();
 const day = (offset = 0) => {
   const d = new Date();
@@ -29,13 +49,13 @@ const rows = (data, key) => Array.isArray(data?.[key]) ? data[key] : [];
 
 export function isGraphQLMode() { return isGraphQL; }
 
-export function defaultState() {
+function defaultState() {
   return {
     profile: { name: '', sex: null, birthYear: null, heightCm: null, weightKg: null, hrMax: null, ftp: null, lthr: null, thresholdPaceSecPerKm: null, lt1Watts: null, timezone: null },
     diet: { goal: 'performance', proteinPerKg: 1.8, fatPerKg: 0.9, waterTargetMl: 2500, phase: 'normal', dietStyle: 'onnivoro', caffeinePerDayMg: 0, weeklyWeighIns: 4 },
     rules: '', nutrition: {}, body: { measurements: [] }, foods: [], recipes: [], savedMeals: [], checkins: [],
     intervals: { fetchedAt: null, wellness: [], activities: [], events: [] },
-    preferences: { units: 'metric', weekStart: 'monday', trainingAlerts: { ...DEFAULT_TRAINING_ALERT_PREFERENCES } }, workouts: [], analyses: [], gear: [], strength: [],
+    preferences: { units: 'metric', weekStart: 'monday', weeklySessionGoal: null, trainingAlerts: { ...DEFAULT_TRAINING_ALERT_PREFERENCES } }, workouts: [], analyses: [], gear: [], strength: [],
     races: [], focuses: [], weather: null, availability: {}, coach: { customRules: [], proposals: [] },
     trainingAlerts: { weeklyRecap: null, deliveries: [] }, records: []
   };
@@ -80,11 +100,12 @@ function demoState() {
 }
 
 function seedMemory() {
-  mem = { profiles: new Map(), states: new Map(), connections: new Map(), links: new Map(), consents: new Map(), teams: new Map(), members: [], ai: new Map(), threads: new Map(), analysisNotes: new Map(), weekNotes: new Map(), weekTags: new Map(), messages: [], audit: [] };
+  mem = { profiles: new Map(), states: new Map(), stateVersions: new Map(), connections: new Map(), links: new Map(), consents: new Map(), teams: new Map(), members: [], ai: new Map(), threads: new Map(), analysisNotes: new Map(), weekNotes: new Map(), weekTags: new Map(), messages: [], audit: [] };
   mem.profiles.set(DEMO.athlete, { id: DEMO.athlete, email: 'atleta@demo.local', displayName: 'Siviglino', mode: 'coach', locale: 'it' });
   mem.profiles.set(DEMO.coach, { id: DEMO.coach, email: 'coach@demo.local', displayName: 'Coach Elena', mode: 'coach', locale: 'it' });
   mem.profiles.set(DEMO.owner, { id: DEMO.owner, email: 'owner@demo.local', displayName: 'Riso Cycling Lab', mode: 'team', locale: 'it' });
   mem.states.set(DEMO.athlete, demoState()); mem.states.set(DEMO.coach, defaultState()); mem.states.set(DEMO.owner, defaultState());
+  for (const uid of Object.values(DEMO)) mem.stateVersions.set(uid, 1);
   const linkId = 'link-demo-1';
   mem.links.set(linkId, { id: linkId, coachId: DEMO.coach, athleteId: DEMO.athlete, status: 'active', inviteCode: null, createdAt: iso(), acceptedAt: iso(), revokedAt: null });
   mem.consents.set(linkId, { linkId, scopes: [] });
@@ -96,6 +117,7 @@ function seedMemory() {
 }
 
 export async function initStore() {
+  stateVersionSupport = null;
   if (graphqlEndpoint()) {
     isGraphQL = true;
     mem = null;
@@ -135,7 +157,7 @@ export async function upsertProfile(user) {
   if (!isGraphQL) {
     const m = requireMem(); const old = m.profiles.get(userId);
     const p = old ? { ...old, email: email || old.email, displayName: name || old.displayName } : { id: userId, email, displayName: name, mode: 'solo', locale: 'it' };
-    m.profiles.set(userId, p); if (!m.states.has(userId)) m.states.set(userId, defaultState()); return p;
+    m.profiles.set(userId, p); if (!m.states.has(userId)) { m.states.set(userId, defaultState()); m.stateVersions.set(userId, 1); } return p;
   }
   requireGraphQL();
   const data = await graphQLRequest(`mutation($object: profiles_insert_input!) { insert_profiles_one(object: $object, on_conflict: {constraint: profiles_pkey, update_columns: [email, display_name]}) { id email display_name mode locale } }`, { object: { email, display_name: name } });
@@ -150,6 +172,7 @@ export function withDefaults(data) {
   out.body = { ...base.body, ...(data.body || {}) }; out.intervals = { ...base.intervals, ...(data.intervals || {}) };
   out.preferences = { ...base.preferences, ...(data.preferences || {}) };
   out.preferences.trainingAlerts = normalizeTrainingAlertPreferences(data.preferences?.trainingAlerts);
+  out.preferences.weeklySessionGoal = normalizeWeeklySessionGoal(data.preferences?.weeklySessionGoal);
   out.coach = { ...base.coach, ...(data.coach || {}) };
   const storedAlerts = data.trainingAlerts && typeof data.trainingAlerts === 'object' ? data.trainingAlerts : {};
   const recap = storedAlerts.weeklyRecap;
@@ -170,19 +193,140 @@ export function withDefaults(data) {
   return out;
 }
 
-export async function getState(userId) {
-  if (!isGraphQL) return withDefaults(requireMem().states.get(userId));
+/**
+ * Stato + versione CAS. `version` è un intero >= 1, 0 se la riga non esiste
+ * ancora, null nel percorso legacy (migrazione/metadata CAS non ancora
+ * applicati su Nhost: comportamento attuale, nessun controllo).
+ */
+export async function getStateWithVersion(userId) {
+  if (!isGraphQL) {
+    const m = requireMem();
+    const version = m.states.has(userId) ? (normalizeStateVersion(m.stateVersions.get(userId)) ?? 1) : 0;
+    recordStateVersion(userId, version);
+    return { state: withDefaults(m.states.get(userId)), version };
+  }
+  if (stateVersionSupport !== false) {
+    try {
+      const data = await graphQLRequest('query($userId: uuid!) { user_state(where: {user_id: {_eq: $userId}}, limit: 1) { data version } }', { userId });
+      stateVersionSupport = true;
+      const row = rows(data, 'user_state')[0];
+      const version = row ? (normalizeStateVersion(row.version) ?? 1) : 0;
+      recordStateVersion(userId, version);
+      return { state: withDefaults(row?.data), version };
+    } catch (err) {
+      if (!isMissingStateVersionColumn(err)) throw err;
+      stateVersionSupport = false;
+      logEvent('warn', 'state-cas-non-attivo', { message: 'Colonna user_state.version assente o non esposta dai metadata: fallback legacy finché migrazione e metadata non sono applicati su Nhost e il server riavviato.' });
+    }
+  }
   const data = await graphQLRequest('query($userId: uuid!) { user_state(where: {user_id: {_eq: $userId}}, limit: 1) { data } }', { userId });
-  return withDefaults(rows(data, 'user_state')[0]?.data);
+  recordStateVersion(userId, null);
+  return { state: withDefaults(rows(data, 'user_state')[0]?.data), version: null };
 }
-export async function saveState(userId, data) {
-  const next = withDefaults(data);
-  if (!isGraphQL) { requireMem().states.set(userId, next); return; }
+
+export async function getState(userId) {
+  return (await getStateWithVersion(userId)).state;
+}
+
+async function saveStateLegacy(userId, next) {
   // In contesto admin i preset Hasura del ruolo user non riempiono user_id (PK senza
-  // default): va passato esplicito. Nel contesto utente resta il preset, senza allargare
-  // le colonne scrivibili dal ruolo user.
+  // default): va passato esplicito. Nel contesto utente resta il preset.
   const object = isGraphQLAdminContext() ? { user_id: userId, data: next } : { data: next };
   await graphQLRequest(`mutation($object: user_state_insert_input!) { insert_user_state_one(object: $object, on_conflict: {constraint: user_state_pkey, update_columns: [data]}) { user_id } }`, { object });
+  recordStateVersion(userId, null);
+  return null;
+}
+
+/**
+ * Salva lo stato con CAS se la versione è disponibile.
+ * - `options.expectedVersion` esplicito (mutateState, PUT con versione
+ *   client) o versione registrata dall'ultima lettura nella richiesta:
+ *   scrittura condizionata, conflitto = errore 409 senza scrivere nulla.
+ * - Nessun atteso noto: update con `_inc version` (o insert a 1), così anche
+ *   le scritture senza lettura precedente fanno avanzare la versione e le
+ *   altre sessioni CAS rilevano il cambiamento.
+ * - Colonna/metadata assenti: fallback legacy (upsert attuale), dichiarato
+ *   nei log; si attiva da solo dopo applicazione su Nhost + riavvio.
+ * Ritorna la nuova versione, o null nel percorso legacy.
+ */
+export async function saveState(userId, data, options = {}) {
+  const next = withDefaults(data);
+  const expected = options.expectedVersion !== undefined
+    ? normalizeStateVersion(options.expectedVersion)
+    : recordedStateVersion(userId);
+  if (!isGraphQL) {
+    const m = requireMem();
+    const current = m.states.has(userId) ? (normalizeStateVersion(m.stateVersions.get(userId)) ?? 1) : 0;
+    if (typeof expected === 'number' && expected !== current) throw stateConflictError();
+    const version = current + 1;
+    m.states.set(userId, next);
+    m.stateVersions.set(userId, version);
+    recordStateVersion(userId, version);
+    return version;
+  }
+  if (expected === null || stateVersionSupport === false) return saveStateLegacy(userId, next);
+  try {
+    if (typeof expected === 'number' && expected > 0) {
+      const result = await graphQLRequest(
+        'mutation($userId: uuid!, $expected: bigint!, $set: user_state_set_input!) { update_user_state(where: {user_id: {_eq: $userId}, version: {_eq: $expected}}, _set: $set) { affected_rows } }',
+        { userId, expected, set: { data: next, version: expected + 1, updated_at: iso() } }
+      );
+      if (Number(result.update_user_state?.affected_rows || 0) === 0) throw stateConflictError();
+      stateVersionSupport = true;
+      recordStateVersion(userId, expected + 1);
+      return expected + 1;
+    }
+    if (expected === 0) {
+      const object = isGraphQLAdminContext() ? { user_id: userId, data: next, version: 1 } : { data: next, version: 1 };
+      try {
+        await graphQLRequest('mutation($object: user_state_insert_input!) { insert_user_state_one(object: $object) { user_id version } }', { object });
+      } catch (err) {
+        if (isUniqueConstraintError(err)) throw stateConflictError();
+        throw err;
+      }
+      stateVersionSupport = true;
+      recordStateVersion(userId, 1);
+      return 1;
+    }
+    // Nessun atteso: bump atomico, insert se la riga non esiste ancora.
+    const bumped = await graphQLRequest(
+      'mutation($userId: uuid!, $set: user_state_set_input!) { update_user_state(where: {user_id: {_eq: $userId}}, _set: $set, _inc: {version: 1}) { affected_rows returning { version } } }',
+      { userId, set: { data: next, updated_at: iso() } }
+    );
+    if (Number(bumped.update_user_state?.affected_rows || 0) > 0) {
+      stateVersionSupport = true;
+      const version = normalizeStateVersion(rows(bumped.update_user_state, 'returning')[0]?.version);
+      recordStateVersion(userId, version);
+      return version;
+    }
+    const object = isGraphQLAdminContext() ? { user_id: userId, data: next, version: 1 } : { data: next, version: 1 };
+    try {
+      await graphQLRequest('mutation($object: user_state_insert_input!) { insert_user_state_one(object: $object) { user_id version } }', { object });
+      stateVersionSupport = true;
+      recordStateVersion(userId, 1);
+      return 1;
+    } catch (err) {
+      if (!isUniqueConstraintError(err)) throw err;
+      // Riga creata in concorrenza tra update e insert: riprova il bump una volta.
+      const retry = await graphQLRequest(
+        'mutation($userId: uuid!, $set: user_state_set_input!) { update_user_state(where: {user_id: {_eq: $userId}}, _set: $set, _inc: {version: 1}) { affected_rows returning { version } } }',
+        { userId, set: { data: next, updated_at: iso() } }
+      );
+      if (Number(retry.update_user_state?.affected_rows || 0) === 0) throw stateConflictError();
+      stateVersionSupport = true;
+      const version = normalizeStateVersion(rows(retry.update_user_state, 'returning')[0]?.version);
+      recordStateVersion(userId, version);
+      return version;
+    }
+  } catch (err) {
+    if (err?.code === 'state_conflict') throw err;
+    if (isMissingStateVersionColumn(err)) {
+      stateVersionSupport = false;
+      logEvent('warn', 'state-cas-non-attivo', { message: 'Colonna user_state.version assente o non esposta dai metadata: fallback legacy finché migrazione e metadata non sono applicati su Nhost e il server riavviato.' });
+      return saveStateLegacy(userId, next);
+    }
+    throw err;
+  }
 }
 
 export async function listAnalysisNotes(userId, activityIds = null) {
@@ -592,6 +736,109 @@ export async function exportUser(userId) {
   const weekTags = await listWeekTags(userId);
   return { exportedAt: iso(), user: me.user, profile: me.profile, state, analysisNotes, weekNotes, weekTags, connections: me.connections, links: me.links, teams: me.teams, aiProviders: me.aiProviders };
 }
+/**
+ * Cancellazione completa dei dati applicativi dell'utente (P0-01).
+ * GraphQL: una sola mutation admin con delete esplicite su tutte le tabelle
+ * note dai metadata (vedi server/account-deletion.mjs), in ordine compatibile
+ * con le FK: consensi e messaggi prima dei link/thread, pasti prima dei cibi,
+ * membership prima delle squadre di cui è proprietario (teams.owner_id non ha
+ * cascade), profilo per ultimo. Hasura esegue le mutation di una richiesta in
+ * transazione: se una fallisce, nessuna cancellazione resta applicata.
+ * L'identità Nhost Auth non viene toccata: nessun endpoint documentato nel
+ * repository (residuo dichiarato in HANDOFF/ROADMAP).
+ * Ritorna { mode, deleted } con le righe cancellate per tabella.
+ */
+export async function deleteAccountData(userId) {
+  if (!isGraphQL) {
+    const m = requireMem();
+    const deleted = {};
+    const count = (table, n) => { deleted[table] = n; };
+    const ownLinks = [...m.links.values()].filter((l) => l.coachId === userId || l.athleteId === userId);
+    count('consents', ownLinks.filter((l) => m.consents.delete(l.id)).length);
+    for (const link of ownLinks) m.links.delete(link.id);
+    count('coach_athlete_links', ownLinks.length);
+    const ownThreads = [...m.threads.values()].filter((t) => t.userId === userId);
+    const threadIds = new Set(ownThreads.map((t) => t.id));
+    const messagesBefore = m.messages.length;
+    m.messages = m.messages.filter((x) => x.userId !== userId && !threadIds.has(x.threadId));
+    count('chat_messages', messagesBefore - m.messages.length);
+    for (const thread of ownThreads) m.threads.delete(thread.id);
+    count('chat_threads', ownThreads.length);
+    const ownAi = [...m.ai.values()].filter((p) => p.userId === userId);
+    for (const provider of ownAi) m.ai.delete(provider.id);
+    count('ai_providers', ownAi.length);
+    const ownConnections = [...m.connections.values()].filter((c) => c.userId === userId);
+    for (const connection of ownConnections) m.connections.delete(`${userId}:${connection.provider}`);
+    count('integration_connections', ownConnections.length);
+    const ownTeams = [...m.teams.values()].filter((t) => t.ownerId === userId);
+    const ownTeamIds = new Set(ownTeams.map((t) => t.id));
+    const membersBefore = m.members.length;
+    m.members = m.members.filter((x) => x.userId !== userId && !ownTeamIds.has(x.teamId));
+    count('team_members', membersBefore - m.members.length);
+    for (const team of ownTeams) m.teams.delete(team.id);
+    count('teams', ownTeams.length);
+    for (const [table, map] of [['analysis_notes', m.analysisNotes], ['week_notes', m.weekNotes], ['week_tags', m.weekTags]]) {
+      const own = [...map.values()].filter((entry) => entry.userId === userId);
+      for (const entry of own) map.delete(`${userId}\u0000${entry.activityId ?? entry.periodStart}`);
+      count(table, own.length);
+    }
+    const auditBefore = m.audit.length;
+    m.audit = m.audit.filter((x) => x.userId !== userId && x.actorId !== userId);
+    count('audit_log', auditBefore - m.audit.length);
+    count('user_state', m.states.delete(userId) ? 1 : 0);
+    m.stateVersions.delete(userId);
+    recordStateVersion(userId, 0);
+    count('profiles', m.profiles.delete(userId) ? 1 : 0);
+    return { mode: 'demo', deleted };
+  }
+  requireGraphQL();
+  // Consensi e riferimenti ai cibi non sono filtrabili per user_id: servono
+  // prima gli id dei link dell'utente e dei suoi cibi.
+  const refs = await graphQLRequest(
+    'query($userId: uuid!) { coach_athlete_links(where: {_or: [{coach_id: {_eq: $userId}}, {athlete_id: {_eq: $userId}}]}) { id } foods(where: {user_id: {_eq: $userId}}) { id } teams(where: {owner_id: {_eq: $userId}}) { id } }',
+    { userId },
+    { admin: true }
+  );
+  const linkIds = rows(refs, 'coach_athlete_links').map((x) => x.id);
+  const foodIds = rows(refs, 'foods').map((x) => x.id);
+  const teamIds = rows(refs, 'teams').map((x) => x.id);
+  const byUser = (table) => `${table}: delete_${table}(where: {user_id: {_eq: $userId}}) { affected_rows }`;
+  const mutation = `mutation($userId: uuid!, $linkIds: [uuid!]!, $foodIds: [uuid!]!, $teamIds: [uuid!]!) {
+    consents: delete_consents(where: {link_id: {_in: $linkIds}}) { affected_rows }
+    ${byUser('chat_messages')}
+    ${byUser('chat_threads')}
+    ${byUser('meals')}
+    meals_food_refs: update_meals(where: {food_id: {_in: $foodIds}}, _set: {food_id: null}) { affected_rows }
+    ${byUser('foods')}
+    ${byUser('ai_providers')}
+    ${byUser('integration_connections')}
+    ${byUser('sync_runs')}
+    ${byUser('activities')}
+    ${byUser('wellness')}
+    ${byUser('events')}
+    ${byUser('body_measurements')}
+    ${byUser('notes')}
+    ${byUser('analysis_notes')}
+    ${byUser('week_notes')}
+    ${byUser('week_tags')}
+    ${byUser('athlete_profiles')}
+    ${byUser('coach_profiles')}
+    ${byUser('coaching_rules')}
+    ${byUser('user_state')}
+    team_members: delete_team_members(where: {_or: [{user_id: {_eq: $userId}}, {team_id: {_in: $teamIds}}]}) { affected_rows }
+    teams: delete_teams(where: {owner_id: {_eq: $userId}}) { affected_rows }
+    coach_athlete_links: delete_coach_athlete_links(where: {_or: [{coach_id: {_eq: $userId}}, {athlete_id: {_eq: $userId}}]}) { affected_rows }
+    audit_log: delete_audit_log(where: {_or: [{user_id: {_eq: $userId}}, {actor_id: {_eq: $userId}}]}) { affected_rows }
+    profiles: delete_profiles(where: {id: {_eq: $userId}}) { affected_rows }
+  }`;
+  const data = await graphQLRequest(mutation, { userId, linkIds, foodIds, teamIds }, { admin: true });
+  const deleted = {};
+  for (const [table, result] of Object.entries(data || {})) {
+    if (table !== 'meals_food_refs') deleted[table] = Number(result?.affected_rows) || 0;
+  }
+  return { mode: 'graphql', deleted };
+}
+
 export async function demoLogin(role) {
   const r = ['athlete', 'coach', 'owner'].includes(role) ? role : 'athlete'; const uid = DEMO[r];
   await upsertProfile({ id: uid, email: `${r}@demo.local`, displayName: r === 'athlete' ? 'Siviglino' : r === 'coach' ? 'Coach Elena' : 'Riso Cycling Lab' });

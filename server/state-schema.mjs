@@ -9,6 +9,8 @@
  * - Le chiavi sconosciute (legacy) vengono preservate per non perdere dati.
  */
 
+import { normalizeWeeklySessionGoal } from './week-insights.mjs';
+
 const isPlainObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 
 const OBJECT_FIELDS = ['profile', 'diet', 'nutrition', 'body', 'preferences', 'availability', 'coach'];
@@ -108,6 +110,12 @@ export function validateClientState(input, current) {
     if (out.coach.customRules !== undefined && !Array.isArray(out.coach.customRules)) {
       return fail('Stato non valido: coach.customRules deve essere un elenco.');
     }
+  }
+
+  if (out.preferences?.weeklySessionGoal !== undefined
+    && out.preferences.weeklySessionGoal !== null
+    && normalizeWeeklySessionGoal(out.preferences.weeklySessionGoal) === null) {
+    return fail('Stato non valido: preferences.weeklySessionGoal deve essere un intero da 1 a 21 o null.');
   }
 
   // Campi server-owned: il client li rimanda perché salva l'intero stato,

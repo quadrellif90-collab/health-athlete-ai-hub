@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildMealPlan, aroundTraining, dailyPlan, raceStrategy, adherence, focusProgress, FOCUS_PLANS, FOODS, nutritionInsights } from '../server/fueling.mjs';
+import { aroundTraining, dailyPlan, raceStrategy, adherence, focusProgress, FOCUS_PLANS, FOODS, nutritionInsights } from '../server/fueling.mjs';
 
 test('la libreria alimenti ha i macro coerenti con le calorie', () => {
   for (const f of FOODS) {

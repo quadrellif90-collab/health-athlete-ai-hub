@@ -112,29 +112,31 @@ test('team join does not disclose the reusable invite code', async () => {
 });
 
 
-test('saveState passa user_id esplicito solo in contesto admin (cron), preset nel contesto utente', async () => {
+test('saveState senza atteso: bump CAS con _inc, admin e utente scoped', async () => {
   process.env.NHOST_GRAPHQL_URL = 'https://example.test/v1/graphql';
   process.env.NHOST_GRAPHQL_ADMIN_SECRET = 'test-only-secret';
   const requests = [];
   globalThis.fetch = async (_url, options) => {
     requests.push({ headers: options.headers, body: JSON.parse(options.body) });
-    return { ok: true, status: 200, json: async () => ({ data: { insert_user_state_one: { user_id: 'athlete-1' } } }) };
+    return { ok: true, status: 200, json: async () => ({ data: { update_user_state: { affected_rows: 1, returning: [{ version: 5 }] } } }) };
   };
   try {
     await initStore();
-    await withGraphQLAdmin(() => saveState('athlete-1', { profile: { name: 'A' } }));
+    assert.equal(await withGraphQLAdmin(() => saveState('athlete-1', { profile: { name: 'A' } })), 5);
     await withGraphQLContext(async () => {
       setGraphQLAccessToken('athlete-jwt');
-      await saveState('athlete-1', { profile: { name: 'A' } });
+      assert.equal(await saveState('athlete-1', { profile: { name: 'A' } }), 5);
     });
     assert.equal(requests.length, 2);
     assert.equal(requests[0].headers['x-hasura-admin-secret'], 'test-only-secret');
-    assert.equal(requests[0].body.variables.object.user_id, 'athlete-1', 'admin: user_id esplicito, niente preset');
-    assert.ok(requests[0].body.variables.object.data);
     assert.equal(requests[1].headers.Authorization, 'Bearer athlete-jwt');
     assert.equal(requests[1].headers['x-hasura-admin-secret'], undefined);
-    assert.equal(requests[1].body.variables.object.user_id, undefined, 'utente: user_id dal preset Hasura');
-    assert.ok(requests[1].body.variables.object.data);
+    for (const request of requests) {
+      assert.match(request.body.query, /update_user_state\(where: \{user_id: \{_eq: \$userId\}\}/);
+      assert.match(request.body.query, /_inc: \{version: 1\}/);
+      assert.equal(request.body.variables.userId, 'athlete-1');
+      assert.ok(request.body.variables.set.data);
+    }
   } finally {
     globalThis.fetch = originalFetch;
     for (const [name, value] of Object.entries(saved)) value === undefined ? delete process.env[name] : process.env[name] = value;
