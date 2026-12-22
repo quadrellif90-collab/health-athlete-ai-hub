@@ -18,10 +18,10 @@ Prima di modificare codice leggi [docs/HANDOFF.md](docs/HANDOFF.md): contiene st
 ## Comandi
 
 ```bash
-npm install
+npm ci
 npm run check      # node --check su tutti i moduli del server
 npm test           # node --test tests/*.test.mjs
-cd web && npm install && npm run build   # tsc -b + vite build
+cd web && npm ci && npm run build   # tsc -b + vite build
 ```
 
 Demo locale senza Nhost (solo sviluppo, dati in memoria):
@@ -58,7 +58,7 @@ A ogni modifica allinea sempre ogni servizio collegato — repository/GitHub, ho
 ## Verifica prima di consegnare
 
 - `npm run check && npm test`
-- `cd web && npm run build`
+- `cd web && npm ci && npm run build` (lockfile versionati: niente `npm install` senza aggiornare il lockfile)
 - Se tocchi `server.mjs` o Nhost: verifica anche il flusso con un account vero o due account usa-e-getta, senza usare dati reali.
 - Se tocchi UI: controlla almeno una volta a 390–430 px di larghezza, con tastiera e safe area iOS.
 - Non lasciare la produzione rotta: dopo ogni push sul branch `health-athlete-ai-hub` Render redeploya da solo; verifica `/api/health` e `/api/config` su https://health-athlete-ai-hub.onrender.com.

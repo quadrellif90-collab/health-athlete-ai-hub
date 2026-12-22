@@ -94,7 +94,7 @@ Tutte sotto `/api`; sessione richiesta tranne `/api/health`, `/api/config` e `/a
 
 - **Cancellazione account/dati non implementata**: `DELETE /api/account` risponde 501 e non esiste ancora un percorso di erasure. È il gate privacy da chiudere, con verifica sul progetto Nhost reale, prima di invitare terzi.
 - **Isolamento cross-account non ancora provato con due account reali** e decisione su PostgreSQL Public access in Nhost ancora aperta (vedi piano di sicurezza in `docs/plans/`).
-- OAuth reale Garmin/WHOOP via MCP non ancora provato end-to-end con credenziali vere; nessuna suite di test HTTP/E2E.
+- OAuth reale Garmin/WHOOP via MCP non ancora provato end-to-end con credenziali vere; test HTTP demo-mode in `tests/http-demo.test.mjs`; nessuna suite E2E browser.
 - Le tabelle con dati personali applicano filtri per utente in Hasura; il ruolo `user` non può leggere i campi delle credenziali provider cifrate. Il server li legge e aggiorna con il segreto admin e filtro esplicito sull'utente; le letture coach cross-account avvengono solo dopo il controllo del link attivo e degli scope di consenso (`activities`, `wellness`, `nutrition`, `notes`, `chat`, `plans`). Il segreto admin non arriva al browser.
 
 ## Moduli (tab)
@@ -109,7 +109,7 @@ Tutte sotto `/api`; sessione richiesta tranne `/api/health`, `/api/config` e `/a
 
 ## Sviluppo
 
-`npm test` esegue i test dei moduli (`node:test`, nessuna dipendenza). `npm run check` verifica la sintassi di tutti i moduli del server. La web app si costruisce con `npm run build` dentro `web/` (TypeScript + Vite).
+`npm test` esegue i test dei moduli e i test HTTP demo-mode (`node:test`, nessuna dipendenza, nessuna rete esterna). `npm run check` verifica la sintassi di `server.mjs` e di tutti i `server/*.mjs` (glob, nessun elenco manuale). Dipendenze riproducibili da lockfile: `npm ci` in root e in `web/` (usato anche da CI e Dockerfile); la web app si costruisce con `npm run build` dentro `web/` (TypeScript + Vite). La CI esegue check/test server, audit dipendenze web (blocca su high/critical), build web e build dell'immagine Docker di produzione.
 
 ## Documenti
 

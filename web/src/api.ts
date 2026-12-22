@@ -20,6 +20,33 @@ export function setToken(token: string | null) {
   demoToken = token;
 }
 
+
+// Timeout di rete: 30s di default, 120s per sync e chat AI che possono
+// legittimamente durare di più (provider lenti, primo risveglio dell'host).
+const DEFAULT_TIMEOUT_MS = 30_000;
+const LONG_TIMEOUT_MS = 120_000;
+const LONG_PATH = /(\/sync|\/connections\/|\/chat\/)/;
+
+export function timeoutForPath(path: string): number {
+  return LONG_PATH.test(path) ? LONG_TIMEOUT_MS : DEFAULT_TIMEOUT_MS;
+}
+
+async function fetchWithTimeout(path: string, options: RequestInit = {}): Promise<Response> {
+  if (options.signal) return fetch(path, options);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutForPath(path));
+  try {
+    return await fetch(path, { ...options, signal: controller.signal });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error('La richiesta sta impiegando troppo tempo: controlla la connessione e riprova.');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function api<T = any>(path: string, options: RequestInit = {}): Promise<T> {
   const token = getToken();
   const headers: Record<string, string> = { ...(options.headers as Record<string, string> || {}) };
@@ -27,8 +54,9 @@ export async function api<T = any>(path: string, options: RequestInit = {}): Pro
   if (token) headers.Authorization = `Bearer ${token}`;
   let res: Response;
   try {
-    res = await fetch(path, { credentials: 'same-origin', ...options, headers });
-  } catch {
+    res = await fetchWithTimeout(path, { credentials: 'same-origin', ...options, headers });
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('troppo tempo')) throw err;
     throw new Error('Connessione non disponibile: controlla la rete e riprova.');
   }
   const data = await res.json().catch(() => null);
@@ -45,8 +73,9 @@ export async function api<T = any>(path: string, options: RequestInit = {}): Pro
 export async function loadConfig(): Promise<Config> {
   let res: Response;
   try {
-    res = await fetch('/api/config');
-  } catch {
+    res = await fetchWithTimeout('/api/config');
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('troppo tempo')) throw err;
     throw new Error('Connessione non disponibile: controlla la rete e riprova.');
   }
   if (!res.ok) throw new Error('Configurazione non disponibile');
@@ -54,7 +83,7 @@ export async function loadConfig(): Promise<Config> {
 }
 
 export async function demoLogin(role: 'athlete' | 'coach' | 'owner') {
-  const res = await fetch('/api/demo-login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role }) });
+  const res = await fetchWithTimeout('/api/demo-login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role }) });
   const data = await res.json().catch(() => null);
   if (!res.ok || !data?.ok) throw new Error(data?.error?.message || 'Login demo non riuscito');
   setToken(data.accessToken);
@@ -100,7 +129,7 @@ export async function exchangeNhostCallback(): Promise<boolean> {
   }
   let res: Response;
   try {
-    res = await fetch('/api/auth/callback', {
+    res = await fetchWithTimeout('/api/auth/callback', {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },

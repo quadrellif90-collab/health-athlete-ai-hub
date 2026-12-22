@@ -21,8 +21,29 @@ if ('serviceWorker' in navigator && window.location.protocol === 'https:') {
   window.addEventListener('load', () => { navigator.serviceWorker.register('/sw.js').catch(() => {}); });
 }
 
+
+// Rete di sicurezza UI: un errore di rendering mostra un messaggio italiano
+// con ricarica invece di una pagina bianca; l'errore viene anche segnalato.
+class ErrorBoundary extends React.Component<{ children: React.ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  componentDidCatch(error: Error) { report(error.message || 'Errore di rendering', 'ErrorBoundary', error.stack); }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <main style={{ maxWidth: 480, margin: '12vh auto', padding: '0 20px', textAlign: 'center' }}>
+        <h1>Qualcosa è andato storto</h1>
+        <p>L’interfaccia ha incontrato un errore imprevisto. I tuoi dati salvati non sono stati toccati: ricarica la pagina per riprovare.</p>
+        <button className="btn primary" type="button" onClick={() => window.location.reload()}>Ricarica la pagina</button>
+      </main>
+    );
+  }
+}
+
 ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
   <React.StrictMode>
-    <App />
+    <ErrorBoundary>
+      <App />
+    </ErrorBoundary>
   </React.StrictMode>
 );

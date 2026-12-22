@@ -1,0 +1,149 @@
+import test, { before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import net from 'node:net';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+// Rete di sicurezza HTTP: avvia il server vero in DEMO_MODE su porta effimera
+// e verifica le route critiche via HTTP reale, senza rete esterna.
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+let child;
+let base;
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.once('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const { port } = srv.address();
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+before(async () => {
+  const port = await freePort();
+  base = `http://127.0.0.1:${port}`;
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (key.startsWith('NHOST_') || key.startsWith('TOKEN_ENCRYPTION') || key === 'APP_URL' || key === 'SENTRY_DSN' || key === 'RESEND_API_KEY') delete env[key];
+  }
+  Object.assign(env, {
+    NODE_ENV: 'development',
+    DEMO_MODE: 'true',
+    PORT: String(port),
+    CRON_SECRET: 'segreto-cron-di-test-lungo-almeno-32-caratteri'
+  });
+  child = spawn(process.execPath, ['server.mjs'], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let stderr = '';
+  child.stderr.on('data', (chunk) => { stderr += chunk; });
+  const deadline = Date.now() + 15000;
+  for (;;) {
+    if (child.exitCode !== null) throw new Error(`Server demo uscito subito (${child.exitCode}): ${stderr.slice(0, 500)}`);
+    try {
+      const res = await fetch(`${base}/api/health`);
+      if (res.ok) break;
+    } catch { /* non ancora in ascolto */ }
+    if (Date.now() > deadline) throw new Error(`Server demo non raggiungibile entro 15s: ${stderr.slice(0, 500)}`);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+});
+
+after(async () => {
+  if (!child || child.exitCode !== null) return;
+  child.kill('SIGTERM');
+  await Promise.race([
+    new Promise((resolve) => child.once('exit', resolve)),
+    new Promise((resolve) => setTimeout(resolve, 3000)).then(() => child.kill('SIGKILL'))
+  ]);
+});
+
+function mutatingHeaders(extra = {}) {
+  return { 'Content-Type': 'application/json', Origin: base, ...extra };
+}
+
+test('HTTP demo: /api/health e /api/config dichiarano demo', async () => {
+  const health = await fetch(`${base}/api/health`);
+  assert.equal(health.status, 200);
+  const healthBody = await health.json();
+  assert.equal(healthBody.ok, true);
+  assert.equal(healthBody.version, '0.7.0');
+
+  const config = await fetch(`${base}/api/config`);
+  assert.equal(config.status, 200);
+  const configBody = await config.json();
+  assert.equal(configBody.demo, true);
+  assert.equal(configBody.backendReady, true);
+});
+
+test('HTTP demo: /api/state senza sessione risponde 401', async () => {
+  const res = await fetch(`${base}/api/state`);
+  assert.equal(res.status, 401);
+  const body = await res.json();
+  assert.equal(body.ok, false);
+});
+
+test('HTTP demo: login demo, lettura e PUT stato valido/invalido', async () => {
+  const login = await fetch(`${base}/api/demo-login`, {
+    method: 'POST',
+    headers: mutatingHeaders(),
+    body: JSON.stringify({ role: 'athlete' })
+  });
+  assert.equal(login.status, 200);
+  const loginBody = await login.json();
+  assert.equal(loginBody.ok, true);
+  assert.ok(loginBody.accessToken);
+  const auth = { Authorization: `Bearer ${loginBody.accessToken}` };
+
+  const get = await fetch(`${base}/api/state`, { headers: auth });
+  assert.equal(get.status, 200);
+  const { state } = await get.json();
+  assert.equal(typeof state, 'object');
+
+  const put = await fetch(`${base}/api/state`, {
+    method: 'PUT',
+    headers: mutatingHeaders(auth),
+    body: JSON.stringify({ state })
+  });
+  assert.equal(put.status, 200);
+  const putBody = await put.json();
+  assert.equal(putBody.ok, true);
+  assert.equal(typeof putBody.state, 'object');
+
+  const invalid = await fetch(`${base}/api/state`, {
+    method: 'PUT',
+    headers: mutatingHeaders(auth),
+    body: JSON.stringify({ state: [] })
+  });
+  assert.equal(invalid.status, 400);
+});
+
+test('HTTP demo: mutazione da origine diversa rifiutata 403', async () => {
+  const res = await fetch(`${base}/api/demo-login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: 'https://esempio-non-valido.invalid' },
+    body: JSON.stringify({ role: 'athlete' })
+  });
+  assert.equal(res.status, 403);
+});
+
+test('HTTP demo: POST /api/cron senza chiave risponde 403', async () => {
+  const res = await fetch(`${base}/api/cron`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}'
+  });
+  assert.equal(res.status, 403);
+});
+
+test('HTTP demo: POST /mcp senza token risponde 401', async () => {
+  const res = await fetch(`${base}/mcp`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
+  });
+  assert.equal(res.status, 401);
+  const body = await res.json();
+  assert.equal(body.error.code, -32001);
+});

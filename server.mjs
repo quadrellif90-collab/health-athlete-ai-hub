@@ -682,7 +682,7 @@ async function mcpHandle(res, msg, uid) {
   if (method.startsWith('notifications/')) { res.writeHead(202); res.end(); return; }
   const reply = (result) => sendJson(res, 200, { jsonrpc: '2.0', id, result });
   if (method === 'initialize') {
-    return reply({ protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'health-athlete-ai-hub', version: '0.6.0' } });
+    return reply({ protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'health-athlete-ai-hub', version: '0.7.0' } });
   }
   if (method === 'ping') return reply({});
   if (method === 'tools/list') return reply({ tools: MCP_TOOLS });
@@ -711,7 +711,7 @@ async function forwardSentry(dsn, payload) {
     const eventId = crypto.randomBytes(16).toString('hex');
     const res = await fetch(`https://${u.host}/api/${projectId}/store/`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Sentry-Auth': `Sentry sentry_version=7, sentry_key=${key}, sentry_client=health-athlete-ai-hub/0.6.0` },
+      headers: { 'Content-Type': 'application/json', 'X-Sentry-Auth': `Sentry sentry_version=7, sentry_key=${key}, sentry_client=health-athlete-ai-hub/0.7.0` },
       body: JSON.stringify({ event_id: eventId, timestamp: new Date().toISOString(), platform: 'javascript', level: 'error', logger: 'client', message: payload.message, tags: { app: payload.app }, extra: { where: payload.where, stack: payload.stack } }),
       redirect: 'error', signal: AbortSignal.timeout(8000)
     });
@@ -728,7 +728,7 @@ async function handleRequest(req, res) {
     return sendError(res, 403, 'origin', 'Richiesta non consentita.');
   }
 
-  if (p === '/api/health') return sendJson(res, 200, { ok: true, app: 'Health Athlete AI Hub', graphql: isGraphQLMode(), version: '0.6.0' });
+  if (p === '/api/health') return sendJson(res, 200, { ok: true, app: 'Health Athlete AI Hub', graphql: isGraphQLMode(), version: '0.7.0' });
 
   if (p === '/api/client-error' && method === 'POST') {
     if (!enforceRateLimit(req, res, RATE_LIMITERS.clientError)) return;

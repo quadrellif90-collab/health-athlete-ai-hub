@@ -1,13 +1,13 @@
 {
   "name": "health-athlete-ai-hub",
   "private": true,
-  "version": "0.6.0",
+  "version": "0.7.0",
   "type": "module",
-  "description": "Health Athlete AI Hub \u2014 multi-user athlete, coach and team control center",
+  "description": "Health Athlete AI Hub — multi-user athlete, coach and team control center",
   "scripts": {
     "start": "node server.mjs",
     "test": "node --test tests/*.test.mjs",
-    "check": "node --check server.mjs && node --check server/http-security.mjs && node --check server/nhost-graphql.mjs && node --check server/analysis.mjs && node --check server/analysis-notes.mjs && node --check server/week-notes.mjs && node --check server/week-tags.mjs && node --check server/fueling.mjs && node --check server/planning.mjs && node --check server/strength.mjs && node --check server/store.mjs && node --check server/llm.mjs && node --check server/providers.mjs && node --check server/mcp-sources.mjs && node --check server/mcp-oauth.mjs && node --check server/security.mjs && node --check server/cron-security.mjs && node --check server/recipes.mjs && node --check server/recovery.mjs && node --check server/training-alerts.mjs && node --check server/provider-http.mjs && node --check server/rate-limit.mjs && node --check server/session.mjs && node --check server/mcp-token.mjs && node --check server/runtime-config.mjs && node --check server/user-lock.mjs && node --check server/state-schema.mjs && node --check server/nutrition-targets.mjs"
+    "check": "node -e \"const fs=require('fs'),{execFileSync}=require('child_process');const files=['server.mjs',...fs.readdirSync('server').filter(f=>f.endsWith('.mjs')).sort().map(f=>'server/'+f)];for(const f of files){execFileSync(process.execPath,['--check',f],{stdio:'inherit'});}console.log('check ok:',files.length,'moduli');\""
   },
   "engines": {
     "node": ">=22"

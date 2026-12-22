@@ -77,8 +77,8 @@ web/src/
 web/public/                     manifest PWA, service worker, icona SVG
 nhost/migrations/default/       4 migrazioni: schema app (22 tabelle), note analisi, note settimana, etichette settimana (25 tabelle totali)
 nhost/metadata/                 permessi Hasura owner-only
-tests/                          node:test su moduli puri; nessun test HTTP/E2E
-.github/workflows/checks.yml    CI: check + test server, build web
+tests/                          node:test su moduli puri + HTTP demo-mode (http-demo.test.mjs); nessun E2E browser
+.github/workflows/checks.yml    CI: check + test server, audit+build web, build Docker
 Dockerfile                      verify (check+test) → web build → runtime
 ```
 
@@ -153,6 +153,10 @@ Chiusi dall'audit di sicurezza: S-01 SSRF (redirect vietati su tutte le fetch pr
 
 Chiusi dall'audit backend: C2 mitigazione (lock per-utente rientrante su mutazioni autenticate/sync/cron + guard in-flight su `runNightly`; **limite residuo: niente CAS su DB, non coordina multi-istanza**), A1 (schema `PUT /api/state`, campi server-owned non sovrascrivibili, risposta normalizzata), A3 (BMR Mifflin per sesso F −161/M +5, clamp età/peso/altezza/proteinPerKg/fatPerKg, peso da ultima misura/wellness con fonte dichiarata), A4 (TDEE adattivo: span ≥7 giorni, stessa finestra intake/pesi, dedupe per data, niente futuro, clamp 1,0–2,5×BMR; client allineato), A10+A19 (`lastSyncAt` solo su sync completo, 200 non-array = errore risorsa, conteggi post-normalizzazione con `skipped`), A12 parte sicura (readiness misurata 0–100 accettata, senza input = non disponibile/null invece di 72, ctl/atl mancanti = null invece di 44 in alert, contesto coach e UI Oggi). Restano fuori: CAS/versionamento stato, merge con cancellazioni/priorità fonte (A11), timezone atleta (A17), target workout inventati (A14), profilo default inventato per nuovi utenti.
 
+## 3-quater. Tranche 3 «rete di sicurezza» (implementata in locale, 2026-12-22, v0.7.0)
+
+Chiusi dall'audit docs/test/deploy: F3 riproducibilità (lockfile root e `web/package-lock.json` versionati, `npm ci` in CI/Docker, cache npm da lockfile), F6 check esaustivo (`npm run check` itera `server.mjs` + `server/*.mjs` via glob, incluso `week-archive.mjs`; Dockerfile senza elenchi manuali, `COPY web/src/*.mjs`, `.dockerignore`), F9 CI (job build Docker di produzione, audit dipendenze web bloccante su high/critical, permessi minimi, concurrency, timeout), F2 parte HTTP (test demo-mode su porta effimera: health/config demo, 401 senza sessione, login demo, PUT stato valido/invalido, origine diversa 403, cron senza chiave 403, MCP senza token 401). Frontend: ErrorBoundary italiana con ricarica e segnalazione, timeout fetch API 30s (120s per sync/chat) con messaggio italiano. Residui dichiarati: niente E2E browser, immagine Docker non pinnata a digest, audit locale non eseguibile in questo ambiente (endpoint registry bloccato da policy: l'esito vero lo dà la CI), build Docker non verificata localmente se Docker assente.
+
 ## 4. Roadmap rimanente
 
 Stato roadmap: **73/76 fatte**. Restano questi tre ticket (implementare solo se l’utente li chiede):
@@ -179,8 +183,8 @@ Nella comparazione tra due periodi già esistente, mostra la durata del sonno e 
 git clone https://github.com/quadrellif90-collab/health-athlete-ai-hub.git
 cd health-athlete-ai-hub
 git switch health-athlete-ai-hub
-npm install
-cd web && npm install && cd ..
+npm ci
+cd web && npm ci && cd ..
 ```
 
 Node 22 è richiesto (`package.json` engines). Il server non ha dipendenze npm; il pacchetto web ha React/Vite/TypeScript.
@@ -190,10 +194,10 @@ Node 22 è richiesto (`package.json` engines). Il server non ha dipendenze npm; 
 ```bash
 npm run check
 npm test
-cd web && npm run build && cd ..
+cd web && npm ci && npm run build && cd ..
 ```
 
-Sono gli stessi comandi del Docker `verify` e della CI GitHub. Non c’è ancora una suite E2E browser: se ne aggiungi una, usa Playwright sul PC e non richiedere credenziali reali.
+Sono gli stessi comandi del Docker `verify` e della CI GitHub (che aggiunge audit dipendenze web bloccante su high/critical e build dell'immagine Docker). I test HTTP demo-mode avviano il server vero su porta effimera senza rete esterna. Non c’è ancora una suite E2E browser: se ne aggiungi una, usa Playwright sul PC e non richiedere credenziali reali.
 
 ### Sviluppo locale
 
@@ -208,12 +212,12 @@ docker build -t health-athlete-ai-hub .
 docker run --rm -p 8080:8080 --env-file .env health-athlete-ai-hub
 ```
 
-Il Dockerfile fa: `verify` (check + test) → `web` (install + build) → runtime Node 22 slim con `server/`, `nhost/` e `web/dist`. La porta è `8080`; il server ascolta su `0.0.0.0`.
+Il Dockerfile fa: `verify` (`npm ci` da lockfile + check glob di tutti i moduli + test) → `web` indipendente (`npm ci` da `web/package-lock.json` + build) → runtime Node 22 slim con `server/`, `nhost/` e `web/dist`, check sintassi su tutti i moduli. `.dockerignore` esclude `.env*`, `node_modules`, `web/dist`. La porta è `8080` (o `PORT` dell'host); il server ascolta su `0.0.0.0`.
 
 ### Deploy
 
 - Produzione Render Free (servizio `health-athlete-ai-hub`, Docker da `Dockerfile`, branch `health-athlete-ai-hub`, health check `/api/health`, porta da `PORT` iniettata dall'host, `TZ=Europe/Rome`): env impostate sul servizio — `NHOST_SUBDOMAIN`, `NHOST_REGION=eu-central-1`, `NHOST_GRAPHQL_ADMIN_SECRET` (segreto admin Nhost ruotato il 2026-12-22 perché FreeMilk era offline e i segreti Nhost sono write-only), `TOKEN_ENCRYPTION_KEY`/`CRON_SECRET`/`MCP_TOKEN_SECRET` generati da Render (valori mai in chat/repo), `APP_URL=https://health-athlete-ai-hub.onrender.com`. Nhost Auth: Client URL = dominio Render, redirect consentito `https://health-athlete-ai-hub.onrender.com/auth/callback` (vecchi URL FreeMilk ancora in elenco, innocui). Nuova chiave di cifratura = token provider cifrati vecchi illeggibili: ricollegare Intervals/MCP e reinserire chiavi AI. Cron notturno/recap in-process: con spin-down serve ping esterno (es. cron-job.org) su `POST /api/cron` con header `x-cron-key` nelle finestre 03–05 e domenica 18+ Europe/Rome. Regola di allineamento (Filippo, 2026-12-22): a ogni modifica allineare sempre repo, host, database/auth, env, URL/redirect e documenti, e verificare che tutto sia ok (`/api/health`, `/api/config`) prima di consegnare.
-- GitHub Actions: `.github/workflows/checks.yml` esegue server check/test e build web a ogni push su `health-athlete-ai-hub`/`main` e su pull request.
+- GitHub Actions: `.github/workflows/checks.yml` esegue server check/test, audit dipendenze web (blocca su high/critical) + build web e build Docker a ogni push su `health-athlete-ai-hub`/`main` e su pull request; permessi `contents: read`, cache npm da lockfile.
 
 ### Cosa non committare
 
@@ -232,7 +236,7 @@ Il Dockerfile fa: `verify` (check + test) → `web` (install + build) → runtim
 7. **Eliminazione account (gate aperto)**: `DELETE /api/account` risponde 501 con spiegazione (“Nhost non espone un endpoint documentato per eliminare l’identità Auth”) e non esiste un percorso di erasure. Da implementare e verificare sul progetto Nhost reale con Filippo prima di invitare terzi; lo schema è predisposto con cascade da `profiles`.
 8. **Notifiche push**: gli avvisi sono email opt-in via Resend; nel preview sono simulati. Non ci sono notifiche push del browser.
 9. **Nhost**: le migrazioni e i metadata sono nel repo; prima di usare dati reali su un progetto Nhost nuovo verifica di averli applicati e che le tabelle siano esposte in GraphQL con i filtri owner-only. I segreti admin restano solo lato server.
-10. **Test**: la logica pura è coperta; manca una suite browser/E2E e test HTTP delle route. Aggiungili sul PC se vuoi bloccare le regressioni UI.
+10. **Test**: logica pura e route HTTP critiche in demo-mode coperte; manca una suite browser/E2E. Aggiungila sul PC se vuoi bloccare le regressioni UI.
 11. **Wellness Project / AI + Vitals**: compaiono tra i provider liberi nella configurazione, ma non hanno una scheda di collegamento dedicata; oggi la fonte reale è Intervals.icu più le sorgenti MCP.
 
 ---
