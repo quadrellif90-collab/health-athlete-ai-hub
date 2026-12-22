@@ -40,21 +40,34 @@ function events(state: Any): Any[] {
 }
 function checks(state: Any) {
   const w = latest(state);
+  const numOrNull = (v: Any): number | null => (v === null || v === undefined || String(v) === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+  const sleep = numOrNull(w.sleepHours);
+  const hrv = numOrNull(w.hrv);
+  const rhr = numOrNull(w.restingHr);
+  const ctl = numOrNull(w.ctl);
+  const atl = numOrNull(w.atl);
+  const form = ctl !== null && atl !== null ? Math.round((ctl - atl) * 10) / 10 : null;
+  const measured = numOrNull(w.readiness);
+  if (measured !== null && measured >= 0 && measured <= 100) {
+    return { score: Math.round(measured), sleep, hrv, rhr, ctl, atl, form, source: 'Intervals' };
+  }
+  const hasSleep = sleep !== null && sleep > 0;
+  const hasHrv = hrv !== null && hrv > 0;
+  const hasRhr = rhr !== null && rhr > 0;
+  if (!hasSleep && !hasHrv && !hasRhr && form === null) {
+    return { score: null, sleep, hrv, rhr, ctl, atl, form, source: 'non disponibile' };
+  }
   let score = 72;
-  const sleep = Number(w.sleepHours);
-  if (Number.isFinite(sleep) && sleep > 0) score += sleep >= 7.5 ? 10 : sleep >= 6.5 ? 4 : sleep < 6 ? -18 : -6;
-  const hrv = Number(w.hrv);
-  if (Number.isFinite(hrv) && hrv > 0) score += hrv >= 65 ? 6 : hrv < 55 ? -10 : 0;
-  const rhr = Number(w.restingHr);
-  if (Number.isFinite(rhr) && rhr > 55) score -= 8;
-  const ctl = Number(w.ctl) || 44;
-  const atl = Number(w.atl) || 44;
-  const form = ctl - atl;
-  if (form < -15) score -= 8;
-  else if (form > 8) score += 6;
-  const readiness = w.readiness != null && w.readiness >= 20 && w.readiness <= 100 ? Math.round(Number(w.readiness)) : Math.max(15, Math.min(98, Math.round(score)));
-  return { score: readiness, sleep, hrv, rhr, ctl, atl, form, source: w.readiness != null && w.readiness >= 20 && w.readiness <= 100 ? 'Intervals' : 'stima' };
+  if (hasSleep) score += sleep >= 7.5 ? 10 : sleep >= 6.5 ? 4 : sleep < 6 ? -18 : -6;
+  if (hasHrv) score += hrv >= 65 ? 6 : hrv < 55 ? -10 : 0;
+  if (hasRhr && rhr > 55) score -= 8;
+  if (form !== null) {
+    if (form < -15) score -= 8;
+    else if (form > 8) score += 6;
+  }
+  return { score: Math.max(0, Math.min(100, Math.round(score))), sleep, hrv, rhr, ctl, atl, form, source: 'stima' };
 }
+
 function weightOf(state: Any) {
   const rows: Any[] = [];
   wellness(state).forEach((w) => { if (w.weightKg != null) rows.push({ date: w.date, kg: Number(w.weightKg) }); });
@@ -75,8 +88,8 @@ function todayMeals(state: Any) {
 function targets(state: Any) {
   const profile = state?.profile || {};
   const wt = weightOf(state);
-  const weight = wt?.kg ?? (Number(profile.weightKg) || 75);
-  const height = Number(profile.heightCm) || 175;
+  const weight = Math.max(30, Math.min(250, wt?.kg ?? (Number(profile.weightKg) || 75)));
+  const height = Math.max(120, Math.min(230, Number(profile.heightCm) || 175));
   const age = Math.min(100, Math.max(10, new Date().getFullYear() - (Number(profile.birthYear) || 1990)));
   const bmr = Math.max(900, Math.round(10 * weight + 6.25 * height - 5 * age + (profile.sex === 'F' ? -161 : 5)));
   const evs = todayEvents(state);
@@ -85,11 +98,11 @@ function targets(state: Any) {
   const adj = goal === 'cut' ? -400 : goal === 'gain' ? 250 : goal === 'performance' ? 100 : 0;
   const ck = Array.isArray(state?.diet?.checkins) ? state.diet.checkins.slice(-1)[0] : null;
   const ckAdj = Math.max(-300, Math.min(300, Number(ck?.deltaKcal) || 0));
-  const ad = adaptiveTdee(state);
+  const ad = adaptiveTdee(state, bmr);
   const base = ad ? ad.tdee : Math.round(bmr * 1.2 + load * 8);
   const kcal = Math.max(1200, Math.round(base + adj + ckAdj));
-  const protein = Math.round(weight * (Number(state?.diet?.proteinPerKg) || 1.8));
-  const fat = Math.round(weight * (Number(state?.diet?.fatPerKg) || 0.9));
+  const protein = Math.round(weight * Math.max(0.8, Math.min(4, Number(state?.diet?.proteinPerKg) > 0 ? Number(state.diet.proteinPerKg) : 1.8)));
+  const fat = Math.round(weight * Math.max(0.4, Math.min(2, Number(state?.diet?.fatPerKg) > 0 ? Number(state.diet.fatPerKg) : 0.9)));
   const carbs = Math.max(0, Math.round((kcal - protein * 4 - fat * 9) / 4));
   return { weight, bmr, load, kcal, protein, fat, carbs, goal, tdee: ad?.tdee || null, checkin: ckAdj };
 }
@@ -113,22 +126,26 @@ function intakeByDay(state: Any) {
     return { date, kcal: Math.round(kcal) };
   }).filter(Boolean).sort((a: Any, b: Any) => a.date.localeCompare(b.date)) as { date: string; kcal: number }[];
 }
-function adaptiveTdee(state: Any) {
-  const ws = weightSeries(state);
-  const ik = intakeByDay(state);
-  if (ws.length < 3 || ik.length < 4) return null;
-  const cutoff = addDays(todayStr(), -13);
-  const w = ws.filter((x) => x.date >= cutoff);
-  const k = ik.filter((x) => x.date >= cutoff);
-  if (w.length < 3 || k.length < 4) return null;
-  const first = w[0]; const last = w[w.length - 1];
-  const spanDays = Math.max(1, Math.round((new Date(last.date + 'T12:00:00').getTime() - new Date(first.date + 'T12:00:00').getTime()) / 86400000));
+function adaptiveTdee(state: Any, bmr?: number) {
+  const today = todayStr();
+  const cutoff = addDays(today, -13);
+  const ws = weightSeries(state).filter((x) => x.date >= cutoff && x.date <= today);
+  if (ws.length < 3) return null;
+  const first = ws[0]; const last = ws[ws.length - 1];
+  const spanDays = Math.round((new Date(last.date + 'T12:00:00').getTime() - new Date(first.date + 'T12:00:00').getTime()) / 86400000);
+  if (spanDays < 7) return null;
+  const ik = intakeByDay(state).filter((x) => x.date >= first.date && x.date <= last.date && x.kcal > 0);
+  if (ik.length < 4) return null;
   const deltaKg = last.kg - first.kg;
-  const avgIntake = k.reduce((s, x) => s + x.kcal, 0) / k.length;
-  const tdee = Math.round(avgIntake - (deltaKg * 7700) / spanDays);
+  const avgIntake = ik.reduce((s, x) => s + x.kcal, 0) / ik.length;
+  const raw = avgIntake - (deltaKg * 7700) / spanDays;
+  const floor = bmr ? Math.round(bmr * 1.0) : 900;
+  const ceiling = bmr ? Math.round(bmr * 2.5) : 6000;
+  const tdee = Math.round(Math.max(floor, Math.min(ceiling, raw)));
   const lastCheck = (state?.diet?.checkins || []).slice(-1)[0] || null;
-  return { tdee, avgIntake: Math.round(avgIntake), deltaKg: Math.round(deltaKg * 100) / 100, spanDays, from: first.date, to: last.date, samples: w.length, intakeDays: k.length, lastCheck };
+  return { tdee, avgIntake: Math.round(avgIntake), deltaKg: Math.round(deltaKg * 100) / 100, spanDays, from: first.date, to: last.date, samples: ws.length, intakeDays: ik.length, lastCheck };
 }
+
 function baseline(vals: number[], days = 28) {
   const v = vals.filter((x) => Number.isFinite(x)).slice(-days);
   if (v.length < 4) return null;
@@ -296,11 +313,11 @@ function TodayView({ state, save, toast, onGoConnect }: { state: Any; save: (s: 
   }
   return (
     <section>
-      <div className="view-head"><p className="kicker">OGGI · {dateIt(todayStr())}</p><h1>Come stai oggi.</h1><p>{r.score >= 80 ? 'Pronto a spingere' : r.score >= 65 ? 'Giorno buono per lavorare' : r.score >= 50 ? 'Tieni la seduta controllata' : 'Meglio scaricare o Z2'}.</p></div>
+      <div className="view-head"><p className="kicker">OGGI · {dateIt(todayStr())}</p><h1>Come stai oggi.</h1><p>{r.score === null ? 'Readiness non disponibile: registra recupero o collega una sorgente.' : r.score >= 80 ? 'Pronto a spingere' : r.score >= 65 ? 'Giorno buono per lavorare' : r.score >= 50 ? 'Tieni la seduta controllata' : 'Meglio scaricare o Z2'}.</p></div>
       <div className="grid two">
         <article className="card ink">
           <div className="card-head"><span className="kicker">Pronto</span><span className="pill light">{r.source}</span></div>
-          <div className="display">{r.score}<span className="unit">/100</span></div>
+          <div className="display">{r.score === null ? '—' : r.score}{r.score !== null && <span className="unit">/100</span>}</div>
           <div className="metrics">
             <div><strong>{w.sleepHours != null ? `${fmt(w.sleepHours, 1)} h` : '—'}</strong><span>Sonno</span></div>
             <div><strong>{w.hrv != null ? `${fmt(w.hrv)} ms` : '—'}</strong><span>HRV</span></div>
@@ -326,7 +343,7 @@ function TodayView({ state, save, toast, onGoConnect }: { state: Any; save: (s: 
         </article>
         <article className="card">
           <div className="card-head"><span className="kicker">Forma e peso</span><span className="pill">{wt ? `${fmt(wt.kg, 1)} kg` : '—'}</span></div>
-          <div className="metrics"><div><strong>{fmt(r.ctl, 1)}</strong><span>Fitness</span></div><div><strong>{fmt(r.atl, 1)}</strong><span>Fatica</span></div><div><strong style={{ color: r.form >= 0 ? '#2e6f4e' : '#e76f51' }}>{r.form > 0 ? '+' : ''}{fmt(r.form, 1)}</strong><span>Forma</span></div></div>
+          <div className="metrics"><div><strong>{r.ctl === null ? '—' : fmt(r.ctl, 1)}</strong><span>Fitness</span></div><div><strong>{r.atl === null ? '—' : fmt(r.atl, 1)}</strong><span>Fatica</span></div><div><strong style={{ color: r.form !== null && r.form >= 0 ? '#2e6f4e' : '#e76f51' }}>{r.form === null ? '—' : `${r.form > 0 ? '+' : ''}${fmt(r.form, 1)}`}</strong><span>Forma</span></div></div>
           <p className="hint">Fitness, fatica e forma arrivano da Intervals.icu; sonno, HRV e FC a riposo sono nel Corpo. Le stime restano marcate come tali.</p>
         </article>
       </div>
@@ -407,7 +424,7 @@ function NutritionView({ state, save, toast, refresh }: { state: Any; save: (s: 
   const day = todayStr();
   const nut = todayMeals(state);
   const tg = targets(state);
-  const ad = adaptiveTdee(state);
+  const ad = adaptiveTdee(state, tg.bmr);
   async function search() {
     if (!q.trim() && !barcode.trim()) { toast('Scrivi un alimento o un barcode'); return; }
     setBusy(true);

@@ -58,7 +58,7 @@ Tutte sotto `/api`; sessione richiesta tranne `/api/health`, `/api/config` e `/a
 - `GET /api/health`, `GET /api/config`
 - `POST /api/auth/callback`, `POST /api/auth/logout`
 - `GET /api/me`, `PATCH /api/profile`
-- `GET|PUT /api/state`, `PUT /api/training-alerts/preferences` (consensi email per recap, workout duri e readiness)
+- `GET|PUT /api/state` (PUT validato: tipi/cap controllati, campi server-owned `intervals`/`trainingAlerts` non sovrascrivibili dal client, risposta con lo stato salvato; mutazioni serializzate per utente sulla stessa istanza), `PUT /api/training-alerts/preferences` (consensi email per recap, workout duri e readiness)
 - `GET /api/connections`, `POST /api/connections/intervals`, `POST /api/connections/intervals/sync` (incrementale; `{full:true}` per l'intero intervallo), `GET /api/connections/sync-runs`, `POST /api/connections/sync-runs/retry` (entrambi con alias `…/intervals/sync-runs`), `DELETE /api/connections/:provider`
 - `GET /api/connections/mcp`, `POST /api/connections/mcp/tools` (scopre gli strumenti senza salvare), `POST /api/connections/mcp` (collega URL e token, poi sincronizza), `POST /api/connections/mcp/sync`, `POST /api/connections/mcp/oauth/start` (restituisce l’URL di consenso), `GET /api/connections/mcp/oauth/callback`
 - `GET|POST /api/workouts` (`preview: true` per stimare il carico senza salvare in libreria), `DELETE /api/workouts/:id`

@@ -39,6 +39,9 @@ import { createRateLimiter, createDedupe, sanitizeLogText } from './server/rate-
 import { stampSession, isSessionCurrent, SESSION_MAX_AGE_SECONDS } from './server/session.mjs';
 import { mcpTokenFor, parseMcpToken, normalizeMcpTokenVersion } from './server/mcp-token.mjs';
 import { resolveRuntimeConfig } from './server/runtime-config.mjs';
+import { createUserLock } from './server/user-lock.mjs';
+import { validateClientState } from './server/state-schema.mjs';
+import { nutritionTargets, resolveWeight } from './server/nutrition-targets.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.join(__dirname, 'web', 'dist');
@@ -232,45 +235,20 @@ function isoDay(offset = 0) {
   return d.toISOString().slice(0, 10);
 }
 
-/** Macro della giornata: BMR, carico, obiettivo, check-in, TDEE adattivo dal diario. */
-function adaptiveTdee(st, weight) {
-  const nut = st.nutrition || {};
-  const rows = Object.keys(nut).map((date) => {
-    const meals = Array.isArray(nut[date]?.meals) ? nut[date].meals : [];
-    if (!meals.length) return null;
-    return { date, kcal: meals.reduce((s, m) => s + (Number(m.kcal) || 0), 0) };
-  }).filter(Boolean).sort((a, b) => a.date.localeCompare(b.date));
-  const weights = [];
-  (st.intervals?.wellness || []).forEach((w) => { const v = Number(w.weightKg); if (w.weightKg != null && Number.isFinite(v)) weights.push({ date: w.date, kg: v }); });
-  (st.body?.measurements || []).forEach((m) => { const v = Number(m.weightKg); if (m.weightKg != null && Number.isFinite(v)) weights.push({ date: m.date, kg: v }); });
-  weights.sort((a, b) => a.date.localeCompare(b.date));
-  const cutoff = isoDay(-13);
-  const w = weights.filter((x) => x.date >= cutoff);
-  const k = rows.filter((x) => x.date >= cutoff);
-  if (w.length < 3 || k.length < 4) return null;
-  const span = Math.max(1, Math.round((new Date(`${w[w.length - 1].date}T12:00:00`).getTime() - new Date(`${w[0].date}T12:00:00`).getTime()) / 86400000));
-  const delta = w[w.length - 1].kg - w[0].kg;
-  const avg = k.reduce((s, x) => s + x.kcal, 0) / k.length;
-  return { tdee: Math.round(avg - (delta * 7700) / span), avgIntake: Math.round(avg), deltaKg: Math.round(delta * 100) / 100, spanDays: span, samples: w.length, intakeDays: k.length, weightKg: weight };
+// Serializza le mutazioni dello stato per utente su questa istanza (mitigazione
+// lost-update; il CAS su DB resta un limite dichiarato in HANDOFF).
+const withUserLock = createUserLock();
+async function mutateState(userId, fn) {
+  return withUserLock(userId, async () => {
+    const state = await getState(userId);
+    const out = await fn(state);
+    if (out && out.save === false) return out;
+    const next = (out && out.state) || state;
+    await saveState(userId, next);
+    return { ...(out || {}), state: next };
+  });
 }
 
-
-function nutritionTargets(st, weight, load) {
-  const height = Number(st.profile?.heightCm) || 175;
-  const age = new Date().getFullYear() - (Number(st.profile?.birthYear) || 1990);
-  const bmr = Math.max(900, Math.round(10 * weight + 6.25 * height - 5 * age + 5));
-  const goal = st.diet?.goal || 'performance';
-  const adj = goal === 'cut' ? -400 : goal === 'gain' ? 250 : goal === 'performance' ? 100 : 0;
-  const ck = Array.isArray(st.diet?.checkins) ? st.diet.checkins.slice(-1)[0] : null;
-  const ckAdj = Math.max(-300, Math.min(300, Number(ck?.deltaKcal) || 0));
-  const ad = adaptiveTdee(st, weight);
-  const base = ad ? ad.tdee : Math.round(bmr * 1.2 + (Number(load) || 0) * 8);
-  const kcal = Math.max(1200, Math.round(base + adj + ckAdj));
-  const protein = Math.round(weight * (Number(st.diet?.proteinPerKg) || 1.8));
-  const fat = Math.round(weight * (Number(st.diet?.fatPerKg) || 0.9));
-  const carbs = Math.max(0, Math.round((kcal - protein * 4 - fat * 9) / 4));
-  return { weight, bmr, load: Number(load) || 0, kcal, protein, fat, carbs, goal, tdee: ad?.tdee || null, checkin: ckAdj, source: ad ? 'TDEE adattivo (stima)' : 'BMR + carico (stima)' };
-}
 function weekRecapText(state, name) {
   const days = Array.from({ length: 7 }, (_, i) => isoDay(i - 6));
   const w = Array.isArray(state?.intervals?.wellness) ? state.intervals.wellness : [];
@@ -287,7 +265,7 @@ function weekRecapText(state, name) {
     `Settimana ${days[0]} → ${days[6]}:`,
     `- Attività: ${weekActs.length} (${Math.round(minutes)} min), carico ${Math.round(load)}`,
     sleepAvg ? `- Sonno medio: ${sleepAvg} h` : '',
-    last.ctl != null ? `- Fitness ${Math.round(Number(last.ctl))} · Fatica ${Math.round(Number(last.atl))}` : '',
+    last.ctl != null && last.atl != null && Number.isFinite(Number(last.ctl)) && Number.isFinite(Number(last.atl)) ? `- Fitness ${Math.round(Number(last.ctl))} · Fatica ${Math.round(Number(last.atl))}` : '',
     '',
     'Apri Health Athlete AI Hub per il dettaglio. I numeri Intervals restano Intervals; le stime sono marcate come tali.'
   ].filter((x) => x !== '').join('\n');
@@ -308,18 +286,18 @@ async function sendRecapEmail(to, subject, text) {
   } catch (err) { return { ok: false, error: String(err.message || err) }; }
 }
 async function saveWeeklyRecapAttempt(userId, period, status, attemptedAt) {
-  const state = await getState(userId);
-  state.trainingAlerts = { ...(state.trainingAlerts || {}), weeklyRecap: { period, status, attemptedAt } };
-  await saveState(userId, state);
+  await mutateState(userId, (state) => {
+    state.trainingAlerts = { ...(state.trainingAlerts || {}), weeklyRecap: { period, status, attemptedAt } };
+  });
 }
 async function saveTrainingAlertAttempt(userId, key, status, attemptedAt) {
-  const state = await getState(userId);
-  const deliveries = Array.isArray(state.trainingAlerts?.deliveries) ? state.trainingAlerts.deliveries : [];
-  state.trainingAlerts = {
-    ...(state.trainingAlerts || {}),
-    deliveries: [...deliveries.filter((item) => item.key !== key), { key, status, attemptedAt }].slice(-60)
-  };
-  await saveState(userId, state);
+  await mutateState(userId, (state) => {
+    const deliveries = Array.isArray(state.trainingAlerts?.deliveries) ? state.trainingAlerts.deliveries : [];
+    state.trainingAlerts = {
+      ...(state.trainingAlerts || {}),
+      deliveries: [...deliveries.filter((item) => item.key !== key), { key, status, attemptedAt }].slice(-60)
+    };
+  });
 }
 function trainingAlertEmail(profile, candidate) {
   const name = profile.displayName || 'Atleta';
@@ -354,17 +332,20 @@ async function runIntervalsSync(userId, athleteRef, apiKey, options = {}) {
   const oldest = options.full ? null : (options.retryOf || syncOldestFrom(conn?.lastSyncAt));
   try {
     const data = await syncIntervals(athleteRef, apiKey, oldest ? { oldest } : {});
-    const st = await getState(userId);
-    const { state: merged, counts } = await mergeIntervals(st, data);
-    await saveState(userId, merged);
+    const { state: merged, counts } = await mutateState(userId, async (st) => {
+      const result = await mergeIntervals(st, data);
+      return { state: result.state, counts: result.counts };
+    });
     const resources = Object.entries(data.resources || {}).map(([resource, r]) => ({
-      resource, ok: !!r.ok, imported: r.imported || 0, error: r.error || null
+      resource, ok: !!r.ok, imported: r.imported || 0, skipped: r.skipped || 0, error: r.error || null
     }));
     const failed = resources.filter((r) => !r.ok);
     const status = failed.length === 0 ? 'ok' : (failed.length === resources.length ? 'error' : 'partial');
+    // lastSyncAt avanza solo con sync completo: un parziale non deve creare
+    // buchi permanenti nella finestra incrementale successiva.
     await touchConnection(userId, 'intervals', {
       status: status === 'error' ? 'error' : 'connected',
-      lastSyncAt: data.fetchedAt,
+      ...(status === 'ok' ? { lastSyncAt: data.fetchedAt } : {}),
       lastError: failed.length ? resourceErrorList(failed) : null
     });
     const runId = await addSyncRun(userId, 'intervals', status, {
@@ -486,9 +467,10 @@ async function runMcpSync(userId, provider, options = {}) {
       token = next.accessToken;
       data = await syncMcpSource({ url: meta.url, token, tool, days: options.days, source: provider });
     }
-    const st = await getState(userId);
-    const { state: merged, counts } = await mergeIntervals(st, { fetchedAt: data.fetchedAt, wellness: data.rows, activities: [], events: [] });
-    await saveState(userId, merged);
+    const { state: merged, counts } = await mutateState(userId, async (st) => {
+      const result = await mergeIntervals(st, { fetchedAt: data.fetchedAt, wellness: data.rows, activities: [], events: [] });
+      return { state: result.state, counts: result.counts };
+    });
     const added = counts?.wellness?.added ?? data.rows.length;
     const range = { wellness: { oldest: String(data.rows[0]?.date || ''), newest: String(data.rows[data.rows.length - 1]?.date || '') } };
     await touchConnection(userId, provider, { status: 'connected', lastSyncAt: data.fetchedAt, lastError: null });
@@ -517,7 +499,13 @@ function oauthRedirectUri(req) {
   return `${appUrlFromReq(req).replace(/\/+$/, '')}/api/connections/mcp/oauth/callback`;
 }
 
-async function runNightly() {
+let nightlyRun = null;
+function runNightly() {
+  if (nightlyRun) return nightlyRun;
+  nightlyRun = executeNightly().finally(() => { nightlyRun = null; });
+  return nightlyRun;
+}
+async function executeNightly() {
   if (!isGraphQLMode()) return { skipped: 'database', synced: 0, errors: 0 };
   const conns = await listIntervalsConnections();
   const out = { synced: 0, errors: 0 };
@@ -672,7 +660,7 @@ async function mcpCall(uid, name, args) {
     return {
       from, to,
       comparison: weekPlanVsActual(evs, acts, st.analyses, from, to),
-      findings: checkWeek({ events: evs.filter((e) => e.date >= from && e.date <= to), activities: acts, wellness: wl, weightKg: st.profile?.weightKg, proteinPerKg: st.diet?.proteinPerKg }).findings,
+      findings: checkWeek({ events: evs.filter((e) => e.date >= from && e.date <= to), activities: acts, wellness: wl, weightKg: resolveWeight(st).kg, proteinPerKg: st.diet?.proteinPerKg }).findings,
       rules: COACH_RULES.map((r) => r.label)
     };
   }
@@ -694,7 +682,7 @@ async function mcpHandle(res, msg, uid) {
   if (method.startsWith('notifications/')) { res.writeHead(202); res.end(); return; }
   const reply = (result) => sendJson(res, 200, { jsonrpc: '2.0', id, result });
   if (method === 'initialize') {
-    return reply({ protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'health-athlete-ai-hub', version: '0.5.0' } });
+    return reply({ protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'health-athlete-ai-hub', version: '0.6.0' } });
   }
   if (method === 'ping') return reply({});
   if (method === 'tools/list') return reply({ tools: MCP_TOOLS });
@@ -723,7 +711,7 @@ async function forwardSentry(dsn, payload) {
     const eventId = crypto.randomBytes(16).toString('hex');
     const res = await fetch(`https://${u.host}/api/${projectId}/store/`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Sentry-Auth': `Sentry sentry_version=7, sentry_key=${key}, sentry_client=health-athlete-ai-hub/0.5.0` },
+      headers: { 'Content-Type': 'application/json', 'X-Sentry-Auth': `Sentry sentry_version=7, sentry_key=${key}, sentry_client=health-athlete-ai-hub/0.6.0` },
       body: JSON.stringify({ event_id: eventId, timestamp: new Date().toISOString(), platform: 'javascript', level: 'error', logger: 'client', message: payload.message, tags: { app: payload.app }, extra: { where: payload.where, stack: payload.stack } }),
       redirect: 'error', signal: AbortSignal.timeout(8000)
     });
@@ -740,7 +728,7 @@ async function handleRequest(req, res) {
     return sendError(res, 403, 'origin', 'Richiesta non consentita.');
   }
 
-  if (p === '/api/health') return sendJson(res, 200, { ok: true, app: 'Health Athlete AI Hub', graphql: isGraphQLMode(), version: '0.5.0' });
+  if (p === '/api/health') return sendJson(res, 200, { ok: true, app: 'Health Athlete AI Hub', graphql: isGraphQLMode(), version: '0.6.0' });
 
   if (p === '/api/client-error' && method === 'POST') {
     if (!enforceRateLimit(req, res, RATE_LIMITERS.clientError)) return;
@@ -850,6 +838,15 @@ async function handleRequest(req, res) {
     if (/^\/api\/chat\/threads\/[^/]+\/messages$/.test(p) && !enforceRateLimit(req, res, RATE_LIMITERS.chat, user.id)) return;
   }
 
+  // Mutazioni autenticate serializzate per utente: niente lost-update tra
+  // tab/dispositivi/sync sulla stessa istanza (GET weather scrive lo stato).
+  if (mutating || p === '/api/weather') {
+    return withUserLock(user.id, () => handleAuthed(req, res, url, p, method, user));
+  }
+  return handleAuthed(req, res, url, p, method, user);
+}
+
+async function handleAuthed(req, res, url, p, method, user) {
   if (p === '/api/me' && method === 'GET') {
     const me = await getMe(user.id);
     const state = await getState(user.id);
@@ -899,9 +896,13 @@ async function handleRequest(req, res) {
   if (p === '/api/state' && method === 'GET') return sendJson(res, 200, { ok: true, state: await getState(user.id) });
   if (p === '/api/state' && method === 'PUT') {
     const body = await readJson(req);
-    if (!body.state || typeof body.state !== 'object') return sendError(res, 400, 'state', 'Stato non valido');
-    await saveState(user.id, body.state);
-    return sendJson(res, 200, { ok: true, state: body.state });
+    const result = await mutateState(user.id, (current) => {
+      const check = validateClientState(body.state, current);
+      if (!check.ok) return { save: false, error: check.error };
+      return { state: check.state };
+    });
+    if (result.error) return sendError(res, 400, 'state', result.error);
+    return sendJson(res, 200, { ok: true, state: await getState(user.id) });
   }
 
   if (p === '/api/connections' && method === 'GET') return sendJson(res, 200, { ok: true, connections: await listConnections(user.id) });
@@ -918,7 +919,7 @@ async function handleRequest(req, res) {
       category: 'training', authType: 'api_key', athleteRef: athleteId,
       encryptedSecret: encryptSecret(apiKey), encryptedToken: null, encryptedRefresh: null,
       scopes: ['wellness', 'activities', 'calendar'], status: 'connected',
-      lastSyncAt: result.fetchedAt, lastError: result.resources.filter((r) => !r.ok).length ? result.resources.filter((r) => !r.ok).map((r) => `${r.resource}: ${r.error}`).join('; ') : null
+      lastSyncAt: result.status === 'ok' ? result.fetchedAt : null, lastError: result.resources.filter((r) => !r.ok).length ? result.resources.filter((r) => !r.ok).map((r) => `${r.resource}: ${r.error}`).join('; ') : null
     });
     await audit(user.id, 'connection.sync', 'intervals', conn?.id, { activities: result.counts?.activities?.added ?? 0 });
     return sendJson(res, 200, { ok: true, connection: conn, state: result.state, errors: result.resources.filter((r) => !r.ok).map((r) => `${r.resource}: ${r.error}`), status: result.status, counts: result.counts, runId: result.runId });
@@ -1403,7 +1404,7 @@ async function handleRequest(req, res) {
       note: weekNotes[from] || '',
       tag: weekTags[from] || '',
       comparison: weekPlanVsActual(st.intervals.events, st.intervals.activities, st.analyses, from, to),
-      check: checkWeek({ events: st.intervals.events.filter((e) => e.date >= from && e.date <= to), activities: st.intervals.activities, wellness: st.intervals.wellness, weightKg: st.profile?.weightKg, proteinPerKg: st.diet?.proteinPerKg }),
+      check: checkWeek({ events: st.intervals.events.filter((e) => e.date >= from && e.date <= to), activities: st.intervals.activities, wellness: st.intervals.wellness, weightKg: resolveWeight(st).kg, proteinPerKg: st.diet?.proteinPerKg }),
       rules: COACH_RULES
     });
   }
@@ -1442,7 +1443,7 @@ async function handleRequest(req, res) {
     const st = await getState(user.id);
     const from = /^\d{4}-\d{2}-\d{2}$/.test(String(body.from || '')) ? String(body.from) : isoDay(0);
     const to = /^\d{4}-\d{2}-\d{2}$/.test(String(body.to || '')) ? String(body.to) : isoDay(6);
-    const check = checkWeek({ events: (st.intervals.events || []).filter((e) => e.date >= from && e.date <= to), activities: st.intervals.activities, wellness: st.intervals.wellness, weightKg: st.profile?.weightKg, proteinPerKg: st.diet?.proteinPerKg });
+    const check = checkWeek({ events: (st.intervals.events || []).filter((e) => e.date >= from && e.date <= to), activities: st.intervals.activities, wellness: st.intervals.wellness, weightKg: resolveWeight(st).kg, proteinPerKg: st.diet?.proteinPerKg });
     const proposal = proposeWeek({ events: (st.intervals.events || []).filter((e) => e.date >= from && e.date <= to), findings: check.findings });
     st.coach = { ...(st.coach || {}), proposals: [...((st.coach || {}).proposals || []), { from, to, changes: proposal.changes, createdAt: new Date().toISOString() }].slice(-20) };
     await saveState(user.id, st);
@@ -1522,9 +1523,8 @@ async function handleRequest(req, res) {
     };
     const events = (st.intervals.events || []).filter((e) => e.date === date);
     const load = events.reduce((s, e) => s + (Number(e.load) || 0), 0);
-    const weight = Number(st.profile?.weightKg) || 75;
-    const tg = nutritionTargets(st, weight, load);
-    const plan = { date, ...dailyPlan({ targets: tg, weightKg: weight, load, events, intake, goal: st.diet?.goal || 'performance', phase: st.diet?.phase || 'normal' }) };
+    const tg = nutritionTargets(st, load);
+    const plan = { date, ...dailyPlan({ targets: tg, weightKg: tg.weight, load, events, intake, goal: st.diet?.goal || 'performance', phase: st.diet?.phase || 'normal' }) };
     return sendJson(res, 200, { ok: true, plan, targets: tg, insights: nutritionInsights({ plan, adherence: adherence(st), weightTrendKg: null, goal: st.diet?.goal || 'performance' }) });
   }
   if (p === '/api/nutrition/race' && method === 'POST') {
@@ -1533,7 +1533,7 @@ async function handleRequest(req, res) {
     const strategy = raceStrategy({
       raceDate: /^\d{4}-\d{2}-\d{2}$/.test(String(body.raceDate || '')) ? String(body.raceDate) : null,
       distanceKm: body.distanceKm, durationMin: body.durationMin,
-      weightKg: Number(st.profile?.weightKg) || 75, startTime: body.startTime
+      weightKg: resolveWeight(st).kg, startTime: body.startTime
     });
     return sendJson(res, 200, { ok: true, strategy });
   }

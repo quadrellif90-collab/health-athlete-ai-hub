@@ -68,24 +68,32 @@ export function assessReadiness(state, now = new Date()) {
   const ageDays = Math.round((new Date(`${today}T00:00:00.000Z`) - new Date(`${date}T00:00:00.000Z`)) / 86400000);
   if (ageDays < 0 || ageDays > MAX_WELLNESS_AGE_DAYS) return null;
 
-  const measured = latest.readiness == null ? NaN : Number(latest.readiness);
-  if (Number.isFinite(measured) && measured >= 20 && measured <= 100) {
+  const measured = latest.readiness == null || latest.readiness === '' ? NaN : Number(latest.readiness);
+  if (Number.isFinite(measured) && measured >= 0 && measured <= 100) {
     return { score: Math.round(measured), source: 'intervals', date };
   }
 
   const sleep = Number(latest.sleepHours);
   const hrv = Number(latest.hrv);
   const restingHr = Number(latest.restingHr);
-  const ctl = Number(latest.ctl) || 44;
-  const atl = Number(latest.atl) || 44;
+  const ctl = latest.ctl == null || latest.ctl === '' ? NaN : Number(latest.ctl);
+  const atl = latest.atl == null || latest.atl === '' ? NaN : Number(latest.atl);
+  const hasSleep = Number.isFinite(sleep) && sleep > 0;
+  const hasHrv = Number.isFinite(hrv) && hrv > 0;
+  const hasRestingHr = Number.isFinite(restingHr) && restingHr > 0;
+  const hasForm = Number.isFinite(ctl) && Number.isFinite(atl);
+  // Nessun input: readiness non disponibile, mai un valore inventato.
+  if (!hasSleep && !hasHrv && !hasRestingHr && !hasForm) return null;
   let score = 72;
-  if (Number.isFinite(sleep) && sleep > 0) score += sleep >= 7.5 ? 10 : sleep >= 6.5 ? 4 : sleep < 6 ? -18 : -6;
-  if (Number.isFinite(hrv) && hrv > 0) score += hrv >= 65 ? 6 : hrv < 55 ? -10 : 0;
-  if (Number.isFinite(restingHr) && restingHr > 0 && restingHr > 55) score -= 8;
-  const form = ctl - atl;
-  if (form < -15) score -= 8;
-  else if (form > 8) score += 6;
-  return { score: Math.max(15, Math.min(98, Math.round(score))), source: 'stima', date };
+  if (hasSleep) score += sleep >= 7.5 ? 10 : sleep >= 6.5 ? 4 : sleep < 6 ? -18 : -6;
+  if (hasHrv) score += hrv >= 65 ? 6 : hrv < 55 ? -10 : 0;
+  if (hasRestingHr && restingHr > 55) score -= 8;
+  if (hasForm) {
+    const form = ctl - atl;
+    if (form < -15) score -= 8;
+    else if (form > 8) score += 6;
+  }
+  return { score: Math.max(0, Math.min(100, Math.round(score))), source: 'stima', date };
 }
 
 export function hardWorkoutsForDate(state, date, threshold = HARD_WORKOUT_LOAD_THRESHOLD) {

@@ -67,19 +67,33 @@ function latestWeight(state) {
 }
 function readiness(state) {
   const w = latestWellness(state) || {};
-  const sleep = Number(w.sleepHours);
-  const hrv = Number(w.hrv);
-  const rhr = Number(w.restingHr);
-  const ctl = Number(w.ctl) || 44;
-  const atl = Number(w.atl) || 44;
+  const numOrNull = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+  const sleep = numOrNull(w.sleepHours);
+  const hrv = numOrNull(w.hrv);
+  const rhr = numOrNull(w.restingHr);
+  const ctl = numOrNull(w.ctl);
+  const atl = numOrNull(w.atl);
+  const form = ctl !== null && atl !== null ? Math.round((ctl - atl) * 10) / 10 : null;
+  const measured = numOrNull(w.readiness);
+  if (measured !== null && measured >= 0 && measured <= 100) {
+    return { score: Math.round(measured), source: 'intervals', sleep, hrv, rhr, ctl, atl, form };
+  }
+  const hasSleep = sleep !== null && sleep > 0;
+  const hasHrv = hrv !== null && hrv > 0;
+  const hasRhr = rhr !== null && rhr > 0;
+  // Nessun input: readiness non disponibile (null), mai un valore inventato.
+  if (!hasSleep && !hasHrv && !hasRhr && form === null) {
+    return { score: null, source: 'non disponibile', sleep, hrv, rhr, ctl, atl, form };
+  }
   let s = 72;
-  if (Number.isFinite(sleep) && sleep > 0) s += sleep >= 7.5 ? 10 : sleep >= 6.5 ? 4 : sleep < 6 ? -18 : -6;
-  if (Number.isFinite(hrv) && hrv > 0) s += hrv >= 65 ? 6 : hrv < 55 ? -10 : 0;
-  if (Number.isFinite(rhr) && rhr > 0) s += rhr > 55 ? -8 : 0;
-  const form = ctl - atl;
-  if (form < -15) s -= 8;
-  else if (form > 8) s += 6;
-  return { score: Math.max(15, Math.min(98, Math.round(s))), source: w.readiness != null && w.readiness >= 20 && w.readiness <= 100 ? 'intervals' : 'stima', sleep, hrv, rhr, ctl, atl, form };
+  if (hasSleep) s += sleep >= 7.5 ? 10 : sleep >= 6.5 ? 4 : sleep < 6 ? -18 : -6;
+  if (hasHrv) s += hrv >= 65 ? 6 : hrv < 55 ? -10 : 0;
+  if (hasRhr && rhr > 55) s -= 8;
+  if (form !== null) {
+    if (form < -15) s -= 8;
+    else if (form > 8) s += 6;
+  }
+  return { score: Math.max(0, Math.min(100, Math.round(s))), source: 'stima', sleep, hrv, rhr, ctl, atl, form };
 }
 
 export function buildContext(state, name) {
@@ -121,8 +135,8 @@ export function buildContext(state, name) {
   b.recovery = recovery;
   b.summary = [
     `Atleta: ${b.name}. Data: ${b.today}.`,
-    `Pronto: ${r.score}/100 (${r.source === 'intervals' ? 'Intervals' : 'stima plancia'}). Sonno ${wellnessValue(w, 'sleepHours', 'h', 1)}, HRV ${wellnessValue(w, 'hrv', 'ms')}, FC a riposo ${wellnessValue(w, 'restingHr', 'bpm')}.`,
-    `Forma: fitness ${fmt(r.ctl, 1)}, fatica ${fmt(r.atl, 1)}, forma ${r.form > 0 ? '+' : ''}${fmt(r.form, 1)}.`,
+    `Pronto: ${r.score === null ? 'non disponibile' : `${r.score}/100 (${r.source === 'intervals' ? 'Intervals' : 'stima plancia'})`}. Sonno ${wellnessValue(w, 'sleepHours', 'h', 1)}, HRV ${wellnessValue(w, 'hrv', 'ms')}, FC a riposo ${wellnessValue(w, 'restingHr', 'bpm')}.`,
+    `Forma: fitness ${fmt(r.ctl, 1)}, fatica ${fmt(r.atl, 1)}, forma ${r.form !== null && r.form > 0 ? '+' : ''}${fmt(r.form, 1)}.`,
     `Ultimi 7 giorni: carico ${b.load7}, ${fmt(b.min7)} min, ${fmt(b.km7, 1)} km; per sport: ${b.sportText}.`,
     `Oggi in programma: ${b.sessionText}.`,
     `Prossimi 7 giorni: ${b.upcoming}.`,
@@ -138,14 +152,16 @@ export function localCoach(ctx) {
   const r = ctx.readiness;
   const lines = [];
   lines.push(`Check-in del ${ctx.today} per ${ctx.name}.`);
-  lines.push(`Pronto stimato ${r.score}/100: ${r.score >= 80 ? 'puoi spingere' : r.score >= 65 ? 'buon giorno per lavorare' : r.score >= 50 ? 'tieni la seduta controllata' : 'meglio scaricare o Z2'}.`);
+  lines.push(r.score === null
+    ? 'Pronto: non disponibile (nessun dato di recupero registrato).'
+    : `Pronto ${r.source === 'intervals' ? 'misurato' : 'stimato'} ${r.score}/100: ${r.score >= 80 ? 'puoi spingere' : r.score >= 65 ? 'buon giorno per lavorare' : r.score >= 50 ? 'tieni la seduta controllata' : 'meglio scaricare o Z2'}.`);
   lines.push(`Sonno ${ctx.sleepHours != null ? fmt(ctx.sleepHours, 1) + ' h' : 'non disponibile'}, HRV ${ctx.hrv != null ? fmt(ctx.hrv) + ' ms' : 'n/d'}, FC a riposo ${ctx.restingHr != null ? fmt(ctx.restingHr) + ' bpm' : 'n/d'}.`);
   if (ctx.recovery) lines.push(`Recupero: ${ctx.recovery}`);
   lines.push(`Oggi: ${ctx.sessionText}.`);
   if (ctx.upcoming && ctx.upcoming !== 'niente in calendario') lines.push(`Prossimi 7 giorni: ${ctx.upcoming}.`);
   if (ctx.rules) lines.push(`Rispetto le tue regole: ${ctx.rules.replace(/\s+/g, ' ').slice(0, 240)}...`);
-  if (r.score < 55) lines.push('Suggerimento: riduci l’intensità, resta in Z1/Z2 o accorcia la seduta; recupera sonno e idratazione.');
-  else if (r.form < -15) lines.push('Suggerimento: carico molto alto; niente qualità oggi, meglio recupero attivo.');
+  if (r.score !== null && r.score < 55) lines.push('Suggerimento: riduci l’intensità, resta in Z1/Z2 o accorcia la seduta; recupera sonno e idratazione.');
+  else if (r.form !== null && r.form < -15) lines.push('Suggerimento: carico molto alto; niente qualità oggi, meglio recupero attivo.');
   else lines.push('Suggerimento: puoi fare la seduta prevista, con riscaldamento progressivo e controllo del passo; bevi e mangia carboidrati se dura oltre 75 minuti.');
   if (ctx.nutrition && ctx.nutrition.count === 0) lines.push('Diario di oggi vuoto: registra colazione e pranzo per avere numeri utili.');
   else if (ctx.nutrition && ctx.nutrition.kcal > 0) lines.push(`Diario di oggi: ${ctx.nutrition.kcal} kcal, P ${ctx.nutrition.protein} g, C ${ctx.nutrition.carbs} g, G ${ctx.nutrition.fat} g.`);

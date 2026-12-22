@@ -125,25 +125,34 @@ export async function syncIntervals(athleteId, apiKey, options = {}) {
     intervalsGet(athleteId, apiKey, `/events?oldest=${range.events.oldest}&newest=${range.events.newest}`)
   ]);
   const labels = ['wellness', 'activities', 'events'];
+  const normalizers = [normWellness, normActivity, normEvent];
   const errors = [];
   const resources = {};
-  results.forEach((r, i) => {
+  const normalized = labels.map((label, i) => {
+    const r = results[i];
     if (r.status === 'rejected') {
       const message = String(r.reason?.message || r.reason || 'Errore sconosciuto');
-      errors.push(`${labels[i]}: ${message}`);
-      resources[labels[i]] = { ok: false, imported: 0, error: message };
-    } else {
-      const list = Array.isArray(r.value) ? r.value : [];
-      resources[labels[i]] = { ok: true, imported: list.length, error: null };
+      errors.push(`${label}: ${message}`);
+      resources[label] = { ok: false, imported: 0, skipped: 0, error: message };
+      return [];
     }
+    // Un 200 con forma inattesa (oggetto invece di elenco) è un errore della
+    // risorsa, non un sync riuscito con zero importati.
+    if (!Array.isArray(r.value)) {
+      const message = 'Risposta Intervals.icu non valida: atteso un elenco.';
+      errors.push(`${label}: ${message}`);
+      resources[label] = { ok: false, imported: 0, skipped: 0, error: message };
+      return [];
+    }
+    const rows = r.value.map(normalizers[i]).filter(Boolean);
+    resources[label] = { ok: true, imported: rows.length, skipped: r.value.length - rows.length, error: null };
+    return rows;
   });
-  if (results.every((r) => r.status === 'rejected')) {
+  if (labels.every((label) => !resources[label].ok)) {
     const first = results.find((r) => r.status === 'rejected')?.reason;
     const err = new Error(errors.join('; ')); err.status = first?.status; throw err;
   }
-  const wellness = (results[0].status === 'fulfilled' && Array.isArray(results[0].value) ? results[0].value : []).map(normWellness).filter(Boolean);
-  const activities = (results[1].status === 'fulfilled' && Array.isArray(results[1].value) ? results[1].value : []).map(normActivity).filter(Boolean);
-  const events = (results[2].status === 'fulfilled' && Array.isArray(results[2].value) ? results[2].value : []).map(normEvent).filter(Boolean);
+  const [wellness, activities, events] = normalized;
   return { fetchedAt: new Date().toISOString(), range, incremental: isIsoDate(options.oldest), wellness, activities, events, errors, resources };
 }
 
