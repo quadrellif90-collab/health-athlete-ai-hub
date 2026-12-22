@@ -21,34 +21,35 @@ Plancia multiutente per atleta, coach e squadre: Google OAuth via Nhost, integra
 ## Architettura
 
 - **App**: Node 22 senza dipendenze (`server.mjs`) + SPA React/Vite in `web/` (build in `web/dist`, servita dal server). `Dockerfile` per FreeMilk/Render.
-- **Database e auth**: Nhost (free) — GraphQL + Auth (Google OAuth, PKCE). Schema versionato in `nhost/migrations/default/` e permessi Hasura in `nhost/metadata/`; le 22 tabelle applicative sono state riconciliate con la migrazione e i metadata importati con esito consistente. Filtri e preset owner-only sono verificati: con due account usa-e-getta nessuno dei due legge, modifica o elimina righe dell'altro, e un filtro esplicito sull'ID altrui restituisce un insieme vuoto. L'endpoint GraphQL di Nhost è `https://<subdomain>.graphql.<region>.nhost.run/v1` (senza suffisso `/graphql`).
+- **Database e auth**: Nhost (free) — GraphQL + Auth (Google OAuth, PKCE). Schema versionato in `nhost/migrations/default/` e permessi Hasura in `nhost/metadata/`; le 25 tabelle applicative (4 migrazioni versionate) sono state riconciliate con le migrazioni e i metadata importati con esito consistente. Filtri e preset owner-only sono presenti nei metadata e nel codice, ma **la prova di isolamento con due account reali resta da fare** (vedi `docs/plans/pre-personal-data-security.plan.md`): finché non è eseguita e finché non si decide su PostgreSQL Public access in Nhost, non usare dati reali di terzi. L'endpoint GraphQL di Nhost è `https://<subdomain>.graphql.<region>.nhost.run/v1` (senza suffisso `/graphql`).
 - **Accesso ai dati**: le richieste personali usano il JWT Nhost dell'utente e i filtri `X-Hasura-User-Id`. Il server usa `NHOST_GRAPHQL_ADMIN_SECRET` solo lato server per flussi privilegiati (coach/team, job, MCP) e per leggere o scrivere credenziali provider cifrate con filtro esplicito sull'utente. Nessun accesso PostgreSQL diretto all'avvio o nelle API.
 - **Cifratura**: in produzione è richiesta una chiave `TOKEN_ENCRYPTION_KEY_OVERRIDE` o `TOKEN_ENCRYPTION_KEY` di 32 byte (64 caratteri esadecimali o Base64); se entrambe sono impostate, prevale l’override. I dati cifrati con la precedente derivazione dalla URL DB restano leggibili durante la transizione; le nuove cifrature usano la chiave dedicata configurata.
-- **Sessione**: dopo il login Google il server scambia il codice PKCE con Nhost, verifica l'utente e salva la sessione in un cookie `hah_session` cifrato AES-256-GCM, HttpOnly, SameSite=Lax.
+- **Sessione**: dopo il login Google il server scambia il codice PKCE con Nhost, verifica l'utente e salva la sessione in un cookie `hah_session` cifrato AES-256-GCM, HttpOnly, SameSite=Lax, con scadenza assoluta di 30 giorni dal login verificata lato server (`iat`/`exp` nel payload; i cookie emessi prima di questa modifica richiedono un nuovo login). Il logout cancella il cookie; la revoca del refresh token Nhost non è ancora implementata (nessun endpoint di sign-out documentato nel repo).
 - **Integrazioni personali**: ogni utente collega le proprie (Intervals.icu con API key cifrata sul server; server MCP remoti con token cifrato; Open Food Facts e Open-Meteo senza chiave). Le API key non tornano mai al browser.
 - **Coach AI**: locale (regole, zero chiavi) o BYOK (OpenAI, Anthropic, Google Gemini, Groq, OpenRouter, Mistral — solo endpoint ufficiali HTTPS).
-- **Automazioni**: sync notturno in-process (03–05), recap settimanale domenica sera e avvisi per workout duri di domani/readiness bassa. Recap e avvisi si inviano solo con opt-in esplicito, revocabile in Integrazioni; il consenso è disattivato di default. Nel preview l’outbox è simulata e non chiama Resend; gli invii reali richiedono un host runtime HTTPS non-preview e `RESEND_API_KEY` (per host custom, `APP_URL` deve corrispondere). Lo stato dell’ultimo recap è visibile in Integrazioni. `POST /api/cron` è autenticato dall’header `x-cron-key` con il valore di `CRON_SECRET`; le richieste GET e le chiavi in URL sono rifiutate.
+- **Automazioni**: sync notturno in-process (03–05), recap settimanale domenica sera e avvisi per workout duri di domani/readiness bassa. Recap e avvisi si inviano solo con opt-in esplicito, revocabile in Integrazioni; il consenso è disattivato di default. Nel preview l’outbox è simulata e non chiama Resend; gli invii reali richiedono `APP_URL` configurata su un’origine HTTPS non-preview e `RESEND_API_KEY` (mai l’header Host della richiesta). Lo stato dell’ultimo recap è visibile in Integrazioni. `POST /api/cron` è autenticato dall’header `x-cron-key` con il valore di `CRON_SECRET`; le richieste GET e le chiavi in URL sono rifiutate.
 - **Sorgenti MCP in sync**: ogni utente può collegare server MCP remoti (per esempio il gateway MissingMCP per Garmin) indicando URL https e lo strumento da usare. Due modi di accesso: **OAuth 2.1** con discovery automatica (RFC 9728/8414), registrazione dinamica del client (RFC 7591) e PKCE S256 — la pagina di accesso si apre sul server, il token resta cifrato lato server e si rinnova da solo con il refresh token; oppure **token/API key** per i server senza login interattivo. Il server fa `initialize`, `tools/list` e `tools/call`, normalizza i giorni restituiti (sonno, qualità, HRV, FC a riposo, readiness, peso, passi, stress) e li unisce al wellness: un campo già fornito da Intervals.icu non viene sovrascritto, uno mancante sì (`fieldsSource` per campo). Un valore fuori scala o in unità ambigue resta mancante, mai stimato. Le esecuzioni finiscono nella stessa cronologia di `sync_runs` con provider, intervallo, conteggi ed errori; il sync notturno copre anche le sorgenti MCP e il retry riparte dal provider giusto.
 - **Sync Intervals.icu**: ogni esecuzione è registrata in `sync_runs` con inizio, fine, stato (`ok`/`partial`/`error`), tipo (`manual`/`scheduled`), intervallo di date, conteggi delle novità per risorsa (wellness, attività, eventi) ed errori per singola risorsa. Il sync è incrementale: riparte da `last_sync_at` meno 21 giorni di margine, così non riscarica tutta la storia; il merge è idempotente per identificativo, quindi ripetere un sync non crea duplicati. Un'esecuzione fallita o parziale si può ritentare dalla stessa cronologia e riusa l'intervallo originale. Le credenziali del provider restano solo lato server, cifrate.
-- **MCP**: `POST /mcp` (Streamable HTTP, JSON-RPC) read-only per il coach in FreeMilk: strumenti `get_today`, `get_week`, `get_activities`, `get_nutrition`, `get_plan`, `get_week_plan`, `get_analysis`, `get_strength`. Token per utente mostrato in Integrazioni; header `Authorization: Bearer <token>` o `X-API-Key`.
+- **MCP**: `POST /mcp` (Streamable HTTP, JSON-RPC) read-only per il coach in FreeMilk: strumenti `get_today`, `get_week`, `get_activities`, `get_nutrition`, `get_plan`, `get_week_plan`, `get_analysis`, `get_strength`. Token per utente mostrato mascherato in Integrazioni, ruotabile (la rotazione invalida subito i token precedenti; i vecchi token senza versione non sono più validi); header `Authorization: Bearer <token>` o `X-API-Key`. Le chiamate `tools/call` sono registrate nell’audit log.
 - **Logica pura e testata** (`server/`): `analysis.mjs` (stream, best effort, CP/W′, decoupling, VO2max, Riegel), `planning.mjs` (builder, carico, push, piano/fatto, gear, regole del coach), `fueling.mjs` (pasti, fueling, gara, aderenza, focus), `strength.mjs` (serie, volume, progressione). Test in `tests/` con `node:test`; CI in `.github/workflows/checks.yml`.
 
 ## Variabili (tutte free)
 
 | Nome | Serve per |
 |---|---|
-| `NHOST_SUBDOMAIN` / `NHOST_REGION` | URL Nhost Auth e GraphQL (default `wdukfxgmwpidufhycjyd` / `eu-central-1`) |
+| `NHOST_SUBDOMAIN` / `NHOST_REGION` | URL Nhost Auth e GraphQL; nessun default per il subdomain (fail-closed), regione default `eu-central-1`. In produzione sono obbligatori subdomain (o URL espliciti), admin secret e chiave di cifratura: senza, il server rifiuta l’avvio |
+| `NHOST_AUTH_URL` | Endpoint Auth completo, opzionale se si usano subdomain e regione |
 | `NHOST_GRAPHQL_URL` | Endpoint GraphQL completo, opzionale se si usano subdomain e regione |
 | `NHOST_GRAPHQL_ADMIN_SECRET` | Segreto server-only Nhost, necessario per operazioni coach/team, processi di sistema e gestione server-side delle credenziali provider cifrate; mai esposto al browser |
 | `TOKEN_ENCRYPTION_KEY` | Obbligatoria in produzione: chiave AES-256-GCM di 32 byte, in hex (64 caratteri) o Base64; mantiene la cifratura dei token |
 | `TOKEN_ENCRYPTION_KEY_OVERRIDE` (opzionale) | Chiave sostitutiva prioritaria quando il valore `TOKEN_ENCRYPTION_KEY` esistente non può essere aggiornato; stesso formato e va mantenuta stabile |
-| `MCP_TOKEN_SECRET` (opzionale) | Firma i token MCP e sigilla lo state OAuth; se assente usa `TOKEN_ENCRYPTION_KEY_OVERRIDE`/`TOKEN_ENCRYPTION_KEY`. Va mantenuto stabile: cambiarlo invalida i token MCP e i login OAuth in corso |
+| `MCP_TOKEN_SECRET` (opzionale) | Firma i token MCP e sigilla lo state OAuth; se assente usa `TOKEN_ENCRYPTION_KEY_OVERRIDE`/`TOKEN_ENCRYPTION_KEY`. Se impostato deve avere almeno 32 caratteri casuali (in produzione un valore più corto blocca l’avvio). Va mantenuto stabile: cambiarlo invalida i token MCP e i login OAuth in corso |
 | `DATABASE_URL` / `NHOST_DB_URL` | Non usate per connessioni runtime; mantenerne almeno una temporaneamente solo per decifrare i segreti legacy cifrati dalla vecchia URL DB |
 | `RESEND_API_KEY` (opzionale) | Recap e avvisi di allenamento via Resend, per gli utenti che hanno attivato i relativi opt-in |
 | `CRON_SECRET` (opzionale, necessario per cron esterni) | Segreto casuale di almeno 32 byte, ricevuto solo nell’header `x-cron-key` per `POST /api/cron`; mai nella URL |
 | `RECAP_FROM` (opzionale) | Mittente del recap (default `onboarding@resend.dev`) |
 | `SENTRY_DSN` (opzionale) | Errori client inviati a Sentry via `/api/client-error` |
-| `APP_URL` (opzionale) | URL pubblico per link/MCP; per host custom deve corrispondere all’origine HTTPS usata per gli invii reali |
+| `APP_URL` | URL pubblico HTTPS per link, callback OAuth MCP e invii email reali. In produzione, se manca o non è HTTPS/non-preview, il server parte con un warning esplicito ma email reali e callback OAuth restano disattivati/simulati |
 
 ## API
 
@@ -75,15 +76,25 @@ Tutte sotto `/api`; sessione richiesta tranne `/api/health`, `/api/config` e `/a
 - `GET|POST /api/chat/threads`, `GET|POST /api/chat/threads/:id/messages`
 - `GET /api/coach/links`, `POST /api/coach/invite`, `POST /api/coach/accept`, `GET /api/coach/roster`, `POST /api/coach/consent/:linkId`, `POST /api/coach/revoke/:linkId`, `GET /api/coach/athlete/:id`
 - `GET|POST /api/teams`, `POST /api/teams/join`
-- `GET /api/export`, `DELETE /api/account`
+- `GET /api/export`, `DELETE /api/account` (501: cancellazione account non ancora implementata, vedi Limiti noti)
+- `POST /api/mcp-token/rotate` (ruota il token MCP personale, invalidando i precedenti)
 - `POST /api/cron` (header `x-cron-key`; `?weekly=1` per il recap; GET e segreti in URL rifiutati)
 - `POST /mcp` (token MCP)
 
 ## Sicurezza
 
 - Token delle integrazioni cifrati AES-256-GCM sul server; mai in chiaro in DB o nel browser.
-- Il browser non riceve mai le API key: le chiamate ai provider passano dal server.
-- Cookie di sessione cifrato, HttpOnly, SameSite=Lax, Secure in produzione.
+- Il browser non riceve mai le API key dei provider: le chiamate passano dal server. Fa eccezione il token MCP personale, mostrato mascherato solo al proprietario in Integrazioni e ruotabile.
+- Cookie di sessione cifrato, HttpOnly, SameSite=Lax, Secure in produzione, scadenza assoluta 30 giorni verificata lato server.
+- Fetch verso provider/MCP/OAuth senza redirect (`redirect: 'error'`), URL MCP e metadati OAuth validati come https pubblici (niente IP/localhost/reti interne), risposte dei provider con cap di 5 MB.
+- Rate limiting in memoria (istanza singola) su callback auth, codici invito, sync, chat AI, `/api/client-error` e `/mcp`, con 429 in italiano.
+- Configurazione fail-closed: nessun default verso un progetto Nhost di produzione; in produzione config Nhost o chiave di cifratura mancanti rifiutano l’avvio.
+
+## Limiti noti
+
+- **Cancellazione account/dati non implementata**: `DELETE /api/account` risponde 501 e non esiste ancora un percorso di erasure. È il gate privacy da chiudere, con verifica sul progetto Nhost reale, prima di invitare terzi.
+- **Isolamento cross-account non ancora provato con due account reali** e decisione su PostgreSQL Public access in Nhost ancora aperta (vedi piano di sicurezza in `docs/plans/`).
+- OAuth reale Garmin/WHOOP via MCP non ancora provato end-to-end con credenziali vere; nessuna suite di test HTTP/E2E.
 - Le tabelle con dati personali applicano filtri per utente in Hasura; il ruolo `user` non può leggere i campi delle credenziali provider cifrate. Il server li legge e aggiorna con il segreto admin e filtro esplicito sull'utente; le letture coach cross-account avvengono solo dopo il controllo del link attivo e degli scope di consenso (`activities`, `wellness`, `nutrition`, `notes`, `chat`, `plans`). Il segreto admin non arriva al browser.
 
 ## Moduli (tab)

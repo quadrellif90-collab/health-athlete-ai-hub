@@ -915,6 +915,10 @@ function ConnectView({ me, state, setState, onRefresh, toast }: { me: Any; state
   const [alertBusy, setAlertBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [syncReload, setSyncReload] = useState(0);
+  const [showMcpToken, setShowMcpToken] = useState(false);
+  const [mcpTokenOverride, setMcpTokenOverride] = useState('');
+  const [rotatingMcpToken, setRotatingMcpToken] = useState(false);
+  const mcpToken = mcpTokenOverride || me.mcp?.token || '';
   const conns = me.connections || [];
   const intervals = conns.find((c: Any) => c.provider === 'intervals');
   const alertPreferences = {
@@ -960,6 +964,18 @@ function ConnectView({ me, state, setState, onRefresh, toast }: { me: Any; state
   }
   async function disconnect() { if (!window.confirm('Scollegare Intervals.icu? I dati già sincronizzati restano nel tuo account.')) return; try { await api('/api/connections/intervals', { method: 'DELETE' }); toast('Intervals.icu scollegato'); await onRefresh(); } catch (err: any) { toast(err.message); } }
   async function copyText(t: string, label: string) { try { await navigator.clipboard.writeText(t); toast(label); } catch { toast('Copia non riuscita'); } }
+  async function rotateMcpToken() {
+    if (!window.confirm('Ruotare il token MCP? Il token attuale smetterà subito di funzionare e dovrai incollare quello nuovo in FreeMilk.')) return;
+    setRotatingMcpToken(true);
+    try {
+      const d = await api('/api/mcp-token/rotate', { method: 'POST' });
+      setMcpTokenOverride(d.mcp?.token || '');
+      setShowMcpToken(true);
+      toast('Token MCP ruotato: copia quello nuovo');
+      await onRefresh();
+    } catch (err: any) { toast(err.message || 'Rotazione non riuscita'); }
+    finally { setRotatingMcpToken(false); }
+  }
   async function exportData() {
     setExporting(true);
     try {
@@ -976,7 +992,7 @@ function ConnectView({ me, state, setState, onRefresh, toast }: { me: Any; state
   }
   return (
     <section>
-      <div className="view-head"><p className="kicker">COLLEGAMENTI E DATI</p><h1>Integrazioni.</h1><p>Ogni utente collega i propri servizi. Token cifrati sul server, mai nel browser. Free.</p></div>
+      <div className="view-head"><p className="kicker">COLLEGAMENTI E DATI</p><h1>Integrazioni.</h1><p>Ogni utente collega i propri servizi. I token dei provider sono cifrati sul server e non vengono mai restituiti al browser; il tuo token MCP personale è mostrato solo a te, mascherato. Free.</p></div>
       <div className="grid two">
         <article className="card">
           <div className="card-head"><span className="kicker">Intervals.icu</span><span className={`pill${intervals ? ' good' : ''}`}>{intervals ? 'Collegato' : 'Da collegare'}</span></div>
@@ -993,8 +1009,8 @@ function ConnectView({ me, state, setState, onRefresh, toast }: { me: Any; state
           <div className="card-head"><span className="kicker">MCP per il coach</span><span className={`pill${me.mcp?.token ? ' good' : ''}`}>{me.mcp?.token ? 'Pronto' : '—'}</span></div>
           {me.mcp?.url ? <div>
             <div className="link-row"><div><strong>URL</strong><span>{me.mcp.url}</span></div><button className="btn small" onClick={() => copyText(me.mcp.url, 'URL MCP copiato')}>Copia</button></div>
-            <div className="link-row"><div><strong>Token</strong><span>{me.mcp.token}</span></div><button className="btn small" onClick={() => copyText(me.mcp.token, 'Token MCP copiato')}>Copia</button></div>
-            <p className="hint">In FreeMilk → Integrazioni → Aggiungi MCP Server: incolla l’URL e, come chiave, il token (header X-API-Key o Bearer). Accesso in sola lettura a oggi, settimana, attività, pasti e piano.</p>
+            <div className="link-row"><div><strong>Token</strong><span>{showMcpToken ? mcpToken : '••••••••••••••••'}</span></div><div className="row"><button className="btn small" type="button" onClick={() => setShowMcpToken(!showMcpToken)} aria-label={showMcpToken ? 'Nascondi token MCP' : 'Mostra token MCP'}>{showMcpToken ? 'Nascondi' : 'Mostra'}</button><button className="btn small" type="button" onClick={() => copyText(mcpToken, 'Token MCP copiato')}>Copia</button><button className="btn small" type="button" onClick={rotateMcpToken} disabled={rotatingMcpToken}>{rotatingMcpToken ? 'Ruoto…' : 'Ruota token'}</button></div></div>
+            <p className="hint">In FreeMilk → Integrazioni → Aggiungi MCP Server: incolla l’URL e, come chiave, il token (header X-API-Key o Bearer). Accesso in sola lettura a oggi, settimana, attività, pasti e piano. Se il token finisce in mani sbagliate, ruotalo: quello vecchio smette subito di funzionare.</p>
           </div> : <p className="empty-mini">Accedi per ottenere URL e token MCP.</p>}
         </article>
       </div>

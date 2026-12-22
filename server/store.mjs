@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { inviteCode } from './security.mjs';
-import { graphQLRequest, graphqlEndpoint } from './nhost-graphql.mjs';
+import { graphQLRequest, graphqlEndpoint, isGraphQLAdminContext } from './nhost-graphql.mjs';
+import { demoEnabled } from './runtime-config.mjs';
 import { DEFAULT_TRAINING_ALERT_PREFERENCES, normalizeTrainingAlertPreferences } from './training-alerts.mjs';
 
 const DEMO = {
@@ -102,7 +103,7 @@ export async function initStore() {
     console.log('[store] Nhost GraphQL configurato');
     return;
   }
-  if (process.env.NODE_ENV !== 'production' && process.env.DEMO_MODE === 'true' && !process.env.NHOST_AUTH_URL && !process.env.NHOST_SUBDOMAIN) {
+  if (demoEnabled()) {
     seedMemory();
     console.log('[store] modalità demo locale esplicita');
     return;
@@ -178,7 +179,11 @@ export async function getState(userId) {
 export async function saveState(userId, data) {
   const next = withDefaults(data);
   if (!isGraphQL) { requireMem().states.set(userId, next); return; }
-  await graphQLRequest(`mutation($object: user_state_insert_input!) { insert_user_state_one(object: $object, on_conflict: {constraint: user_state_pkey, update_columns: [data]}) { user_id } }`, { object: { data: next } });
+  // In contesto admin i preset Hasura del ruolo user non riempiono user_id (PK senza
+  // default): va passato esplicito. Nel contesto utente resta il preset, senza allargare
+  // le colonne scrivibili dal ruolo user.
+  const object = isGraphQLAdminContext() ? { user_id: userId, data: next } : { data: next };
+  await graphQLRequest(`mutation($object: user_state_insert_input!) { insert_user_state_one(object: $object, on_conflict: {constraint: user_state_pkey, update_columns: [data]}) { user_id } }`, { object });
 }
 
 export async function listAnalysisNotes(userId, activityIds = null) {

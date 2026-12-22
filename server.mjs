@@ -34,21 +34,26 @@ import { buildWorkout, workoutLibrary, toIntervalsEvent, plannedWorkoutForActivi
 import { dailyPlan, raceStrategy, adherence, nutritionInsights, focusProgress, FOCUS_PLANS, FOODS, aroundTraining } from './server/fueling.mjs';
 import { strengthProgression, sessionVolume, normalizeSet, EXERCISES } from './server/strength.mjs';
 import { normalizeTrainingAlertPreferences, trainingAlertCandidates, weekRecapPeriod, hasWeeklyRecapAttempt, hasTrainingAlertAttempt, isStaleSending, liveEmailDeliveryAllowed } from './server/training-alerts.mjs';
+import { readResponseJson } from './server/provider-http.mjs';
+import { createRateLimiter, createDedupe, sanitizeLogText } from './server/rate-limit.mjs';
+import { stampSession, isSessionCurrent, SESSION_MAX_AGE_SECONDS } from './server/session.mjs';
+import { mcpTokenFor, parseMcpToken, normalizeMcpTokenVersion } from './server/mcp-token.mjs';
+import { resolveRuntimeConfig } from './server/runtime-config.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.join(__dirname, 'web', 'dist');
 const PORT = Number(process.env.PORT || 8080);
 
-const NHOST_SUBDOMAIN = process.env.NHOST_SUBDOMAIN || 'wdukfxgmwpidufhycjyd';
-const NHOST_REGION = process.env.NHOST_REGION || 'eu-central-1';
-const AUTH_URL = (process.env.NHOST_AUTH_URL || (NHOST_SUBDOMAIN ? `https://${NHOST_SUBDOMAIN}.auth.${NHOST_REGION}.nhost.run/v1` : '')).replace(/\/+$/, '');
-const APP_URL = (process.env.APP_URL || '').replace(/\/+$/, '');
-let runtimeAppOrigin = '';
-const DEMO_ENABLED = process.env.NODE_ENV !== 'production' && process.env.DEMO_MODE === 'true' && !process.env.NHOST_AUTH_URL && !process.env.NHOST_SUBDOMAIN && !process.env.NHOST_GRAPHQL_URL;
+// Fail-closed: nessun default verso il progetto Nhost di produzione; Auth/GraphQL
+// solo con variabili NHOST_* esplicite, altrimenti demo locale o API disattivate.
+const RUNTIME = resolveRuntimeConfig(process.env, { encryptionConfigured: encryptionStatus().configured });
+const AUTH_URL = RUNTIME.authUrl;
+const APP_URL = RUNTIME.appUrl;
+const DEMO_ENABLED = RUNTIME.demo;
 const RESEND_API_KEY = process.env.RESEND_API_KEY || '';
 const RECAP_FROM = process.env.RECAP_FROM || 'Health Athlete AI Hub <onboarding@resend.dev>';
 const SESSION_COOKIE = 'hah_session';
-const SESSION_MAX_AGE = 30 * 24 * 60 * 60;
+const SESSION_MAX_AGE = SESSION_MAX_AGE_SECONDS;
 const ALLOWED_SCOPES = ['activities', 'wellness', 'nutrition', 'notes', 'chat', 'plans'];
 
 const MIME = {
@@ -76,6 +81,35 @@ function sendJson(res, status, payload) {
 function sendError(res, status, code, message) {
   sendJson(res, status, { ok: false, error: { code, message } });
 }
+
+// Rate limiting in memoria (istanza singola): finestre per IP e, se autenticato, per utente.
+const RATE_LIMITERS = {
+  authCallback: createRateLimiter({ limit: 20, windowMs: 10 * 60 * 1000 }),
+  clientError: createRateLimiter({ limit: 30, windowMs: 60 * 1000 }),
+  invite: createRateLimiter({ limit: 10, windowMs: 10 * 60 * 1000 }),
+  sync: createRateLimiter({ limit: 30, windowMs: 10 * 60 * 1000 }),
+  chat: createRateLimiter({ limit: 20, windowMs: 10 * 60 * 1000 }),
+  mcp: createRateLimiter({ limit: 240, windowMs: 60 * 1000 })
+};
+const sentryDedupe = createDedupe({ windowMs: 60 * 1000 });
+function clientIp(req) {
+  const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  return forwarded || req.socket?.remoteAddress || 'sconosciuto';
+}
+/** True se la richiesta può proseguire; altrimenti risponde 429 in italiano. */
+function enforceRateLimit(req, res, limiter, userId = null) {
+  const keys = [`ip:${clientIp(req)}`];
+  if (userId) keys.push(`utente:${userId}`);
+  for (const key of keys) {
+    const result = limiter.check(key);
+    if (!result.allowed) {
+      res.setHeader('Retry-After', String(result.retryAfterSec));
+      sendError(res, 429, 'rate_limit', `Troppe richieste: riprova tra ${result.retryAfterSec} secondi.`);
+      return false;
+    }
+  }
+  return true;
+}
 async function readJson(req, limit = 3 * 1024 * 1024) {
   if (!isJsonContentType(req)) { const err = new Error('Content-Type deve essere application/json'); err.status = 415; throw err; }
   let size = 0; const chunks = [];
@@ -93,18 +127,9 @@ async function readJson(req, limit = 3 * 1024 * 1024) {
 function appUrlFromReq(req) {
   return APP_URL || requestOrigin(req) || 'http://localhost:8080';
 }
-function rememberRuntimeOrigin(req) {
-  const origin = requestOrigin(req);
-  if (!origin) return;
-  try {
-    const host = new URL(origin).hostname.toLowerCase();
-    const configured = APP_URL ? requestOrigin(req, APP_URL) : null;
-    if (host.endsWith('.freemilk.app') || origin === configured) runtimeAppOrigin = origin;
-  } catch { /* un origin non valido non abilita invii email reali */ }
-}
 
 function setSessionCookie(res, session) {
-  const value = encodeURIComponent(encryptSecret(JSON.stringify(session)));
+  const value = encodeURIComponent(encryptSecret(JSON.stringify(stampSession(session))));
   const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
   res.setHeader('Set-Cookie', `${SESSION_COOKIE}=${value}; Path=/; Max-Age=${SESSION_MAX_AGE}; HttpOnly; SameSite=Lax${secure}`);
 }
@@ -128,17 +153,17 @@ function authTokens(data) {
 async function requestNhostToken(pathname, payload) {
   const res = await fetch(`${AUTH_URL}${pathname}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify(payload), signal: AbortSignal.timeout(15000)
+    body: JSON.stringify(payload), redirect: 'error', signal: AbortSignal.timeout(15000)
   });
-  const data = await res.json().catch(() => null);
+  const data = await readResponseJson(res, { label: 'di Nhost Auth' }).catch((err) => { if (err?.code === 'provider_response_too_large') throw err; return null; });
   if (!res.ok) { const err = new Error('Nhost session request failed'); err.status = res.status; throw err; }
   return data;
 }
 async function fetchNhostUser(accessToken) {
-  const res = await fetch(`${AUTH_URL}/user`, { headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' }, signal: AbortSignal.timeout(15000) });
+  const res = await fetch(`${AUTH_URL}/user`, { headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(15000) });
   if (res.status === 401 || res.status === 403) return null;
   if (!res.ok) { const err = new Error('Nhost session verification failed'); err.status = 503; throw err; }
-  const data = await res.json();
+  const data = await readResponseJson(res, { label: 'di Nhost Auth' });
   return data.user || data;
 }
 
@@ -158,6 +183,8 @@ async function authenticate(req, res) {
   let session;
   try { session = JSON.parse(decryptSecret(encoded) || ''); } catch { return null; }
   if (!session?.accessToken || !session?.refreshToken) return null;
+  // Scadenza assoluta 30 giorni dal login; cookie vecchi senza iat/exp: nuovo login.
+  if (!isSessionCurrent(session)) { clearSessionCookie(res); return null; }
   try {
     let authUser = await fetchNhostUser(session.accessToken);
     if (!authUser) {
@@ -168,7 +195,7 @@ async function authenticate(req, res) {
         throw err;
       }
       if (!refreshed.accessToken || !refreshed.refreshToken) return null;
-      session = { accessToken: refreshed.accessToken, refreshToken: refreshed.refreshToken };
+      session = { accessToken: refreshed.accessToken, refreshToken: refreshed.refreshToken, iat: session.iat, exp: session.exp };
       setSessionCookie(res, session);
       authUser = await fetchNhostUser(session.accessToken);
     }
@@ -266,14 +293,15 @@ function weekRecapText(state, name) {
   ].filter((x) => x !== '').join('\n');
 }
 async function sendRecapEmail(to, subject, text) {
-  if (!liveEmailDeliveryAllowed(runtimeAppOrigin)) return { ok: true, simulated: true };
+  // Invio reale solo con APP_URL configurata, HTTPS e non-preview: mai da header Host.
+  if (!liveEmailDeliveryAllowed(APP_URL)) return { ok: true, simulated: true };
   if (!RESEND_API_KEY) return { ok: false, error: 'RESEND_API_KEY non impostata' };
   try {
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ from: RECAP_FROM, to: [to], subject, text }),
-      signal: AbortSignal.timeout(15000)
+      redirect: 'error', signal: AbortSignal.timeout(15000)
     });
     if (!res.ok) return { ok: false, error: `Resend ${res.status}` };
     return { ok: true };
@@ -595,18 +623,8 @@ async function executeTrainingAlerts() {
   return out;
 }
 const MCP_SECRET = process.env.MCP_TOKEN_SECRET || process.env.TOKEN_ENCRYPTION_KEY_OVERRIDE || process.env.TOKEN_ENCRYPTION_KEY || crypto.randomBytes(32).toString('hex');
-function mcpKey() {
-  return crypto.createHash('sha256').update(`hah-mcp:${MCP_SECRET}`).digest();
-}
-function mcpToken(userId) {
-  const sig = crypto.createHmac('sha256', mcpKey()).update(String(userId)).digest('base64url');
-  return `${userId}.${sig}`;
-}
-function mcpUserId(token) {
-  const [uid, sig] = String(token || '').split('.');
-  if (!uid || !sig) return null;
-  const expect = crypto.createHmac('sha256', mcpKey()).update(uid).digest('base64url');
-  return expect === sig ? uid : null;
+function mcpToken(userId, version) {
+  return mcpTokenFor(userId, version, MCP_SECRET);
 }
 const MCP_TOOLS = [
   { name: 'get_today', description: 'Riassunto di oggi: wellness, fitness/forma, eventi in calendario, pasti e acqua.', inputSchema: { type: 'object', properties: {} } },
@@ -676,7 +694,7 @@ async function mcpHandle(res, msg, uid) {
   if (method.startsWith('notifications/')) { res.writeHead(202); res.end(); return; }
   const reply = (result) => sendJson(res, 200, { jsonrpc: '2.0', id, result });
   if (method === 'initialize') {
-    return reply({ protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'health-athlete-ai-hub', version: '0.3.0' } });
+    return reply({ protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'health-athlete-ai-hub', version: '0.5.0' } });
   }
   if (method === 'ping') return reply({});
   if (method === 'tools/list') return reply({ tools: MCP_TOOLS });
@@ -685,8 +703,10 @@ async function mcpHandle(res, msg, uid) {
     const args = msg?.params?.arguments && typeof msg.params.arguments === 'object' ? msg.params.arguments : {};
     try {
       const out = await mcpCall(uid, name, args);
+      await audit(uid, 'mcp.tool.call', 'mcp', null, { tool: name, ok: true });
       return reply({ content: [{ type: 'text', text: JSON.stringify(out, null, 2) }], isError: false });
     } catch (err) {
+      await audit(uid, 'mcp.tool.call', 'mcp', null, { tool: name, ok: false });
       return reply({ content: [{ type: 'text', text: String(err.message || err) }], isError: true });
     }
   }
@@ -703,9 +723,9 @@ async function forwardSentry(dsn, payload) {
     const eventId = crypto.randomBytes(16).toString('hex');
     const res = await fetch(`https://${u.host}/api/${projectId}/store/`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Sentry-Auth': `Sentry sentry_version=7, sentry_key=${key}, sentry_client=health-athlete-ai-hub/0.4.0` },
+      headers: { 'Content-Type': 'application/json', 'X-Sentry-Auth': `Sentry sentry_version=7, sentry_key=${key}, sentry_client=health-athlete-ai-hub/0.5.0` },
       body: JSON.stringify({ event_id: eventId, timestamp: new Date().toISOString(), platform: 'javascript', level: 'error', logger: 'client', message: payload.message, tags: { app: payload.app }, extra: { where: payload.where, stack: payload.stack } }),
-      signal: AbortSignal.timeout(8000)
+      redirect: 'error', signal: AbortSignal.timeout(8000)
     });
     if (!res.ok) console.error('[sentry]', res.status);
   } catch (err) { console.error('[sentry]', String(err.message || err).slice(0, 120)); }
@@ -720,18 +740,20 @@ async function handleRequest(req, res) {
     return sendError(res, 403, 'origin', 'Richiesta non consentita.');
   }
 
-  if (p === '/api/health') return sendJson(res, 200, { ok: true, app: 'Health Athlete AI Hub', graphql: isGraphQLMode(), version: '0.4.0' });
+  if (p === '/api/health') return sendJson(res, 200, { ok: true, app: 'Health Athlete AI Hub', graphql: isGraphQLMode(), version: '0.5.0' });
 
   if (p === '/api/client-error' && method === 'POST') {
+    if (!enforceRateLimit(req, res, RATE_LIMITERS.clientError)) return;
     let body;
     try { body = await readJson(req, 16 * 1024); } catch (err) { return sendError(res, err.status || 400, 'body', 'Corpo non valido.'); }
-    const message = String(body.message || 'Errore client').slice(0, 500);
-    const where = String(body.where || '').slice(0, 200);
-    const stack = String(body.stack || '').slice(0, 2000);
+    const message = sanitizeLogText(body.message || 'Errore client', 500);
+    const where = sanitizeLogText(body.where || '', 200);
+    const stack = sanitizeLogText(body.stack || '', 2000);
     console.error('[client-error]', message, where);
     const dsn = process.env.SENTRY_DSN || '';
-    if (dsn) void forwardSentry(dsn, { message, where, stack, app: 'health-athlete-ai-hub' });
-    return sendJson(res, 200, { ok: true, forwarded: !!dsn });
+    const forwarded = !!dsn && sentryDedupe.first(`${message}\n${where}`);
+    if (forwarded) void forwardSentry(dsn, { message, where, stack, app: 'health-athlete-ai-hub' });
+    return sendJson(res, 200, { ok: true, forwarded });
   }
 
   if (p === '/api/config' && method === 'GET') {
@@ -747,6 +769,7 @@ async function handleRequest(req, res) {
   }
 
   if (p === '/api/auth/callback' && method === 'POST') {
+    if (!enforceRateLimit(req, res, RATE_LIMITERS.authCallback)) return;
     if (!AUTH_URL) return sendError(res, 503, 'auth_config', 'Nhost Auth non configurato.');
     if (!isGraphQLMode()) return sendError(res, 503, 'graphql', 'Nhost GraphQL non configurato: autenticazione disattivata.');
     if (process.env.NODE_ENV === 'production' && !encryptionStatus().configured) return sendError(res, 503, 'encryption', 'TOKEN_ENCRYPTION_KEY_OVERRIDE o TOKEN_ENCRYPTION_KEY valida obbligatoria in produzione.');
@@ -769,6 +792,8 @@ async function handleRequest(req, res) {
     return sendJson(res, 200, { ok: true });
   }
   if (p === '/api/auth/logout' && method === 'POST') {
+    // Nessun endpoint di sign-out/revoca Nhost documentato nel repo: non si indovina.
+    // Il cookie viene cancellato e la sessione scade comunque entro 30 giorni (exp).
     clearSessionCookie(res);
     return sendJson(res, 200, { ok: true });
   }
@@ -782,13 +807,21 @@ async function handleRequest(req, res) {
   }
 
   if (p === '/mcp' && method === 'POST') {
+    if (!enforceRateLimit(req, res, RATE_LIMITERS.mcp)) return;
     const header = String(req.headers.authorization || '');
     const bearer = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
     const token = bearer || String(req.headers['x-api-key'] || '').trim();
-    const uid = mcpUserId(token);
-    if (!uid) return sendJson(res, 401, { jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Token MCP non valido.' } });
+    const parsed = parseMcpToken(token, MCP_SECRET);
+    if (!parsed) return sendJson(res, 401, { jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Token MCP non valido.' } });
+    if (!enforceRateLimit(req, res, RATE_LIMITERS.mcp, parsed.userId)) return;
     const msg = await readJson(req, 256 * 1024);
-    return await withGraphQLAdmin(() => mcpHandle(res, msg, uid));
+    return await withGraphQLAdmin(async () => {
+      const state = await getState(parsed.userId);
+      if (normalizeMcpTokenVersion(state.preferences?.mcpTokenVersion) !== parsed.version) {
+        return sendJson(res, 401, { jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Token MCP revocato: copia quello attuale da Integrazioni.' } });
+      }
+      return mcpHandle(res, msg, parsed.userId);
+    });
   }
   if (p === '/mcp' && method === 'GET') { res.writeHead(405, { Allow: 'POST' }); res.end(); return; }
 
@@ -810,9 +843,26 @@ async function handleRequest(req, res) {
   try { user = await authenticate(req, res); } catch (err) { return sendError(res, err.status || 401, 'auth', err.message || 'Non autenticato'); }
   if (!user) return sendError(res, 401, 'auth', 'Accedi per usare Health Athlete AI Hub.');
 
+  if (method === 'POST') {
+    const syncPaths = ['/api/connections/intervals', '/api/connections/intervals/sync', '/api/connections/mcp/tools', '/api/connections/mcp', '/api/connections/mcp/sync', '/api/connections/mcp/oauth/start', '/api/connections/sync-runs/retry', '/api/connections/intervals/sync-runs/retry'];
+    if (syncPaths.includes(p) && !enforceRateLimit(req, res, RATE_LIMITERS.sync, user.id)) return;
+    if ((p === '/api/coach/accept' || p === '/api/teams/join') && !enforceRateLimit(req, res, RATE_LIMITERS.invite, user.id)) return;
+    if (/^\/api\/chat\/threads\/[^/]+\/messages$/.test(p) && !enforceRateLimit(req, res, RATE_LIMITERS.chat, user.id)) return;
+  }
+
   if (p === '/api/me' && method === 'GET') {
     const me = await getMe(user.id);
-    return sendJson(res, 200, { ok: true, ...me, encryption: encryptionStatus(), demo: DEMO_ENABLED, mcp: { url: `${appUrlFromReq(req).replace(/\/+$/, '')}/mcp`, token: mcpToken(user.id) } });
+    const state = await getState(user.id);
+    const version = normalizeMcpTokenVersion(state.preferences?.mcpTokenVersion);
+    return sendJson(res, 200, { ok: true, ...me, encryption: encryptionStatus(), demo: DEMO_ENABLED, mcp: { url: `${appUrlFromReq(req).replace(/\/+$/, '')}/mcp`, token: mcpToken(user.id, version), version } });
+  }
+  if (p === '/api/mcp-token/rotate' && method === 'POST') {
+    const state = await getState(user.id);
+    const version = normalizeMcpTokenVersion(state.preferences?.mcpTokenVersion) + 1;
+    state.preferences = { ...(state.preferences || {}), mcpTokenVersion: version };
+    await saveState(user.id, state);
+    await audit(user.id, 'mcp.token.rotate', 'mcp', null, { version });
+    return sendJson(res, 200, { ok: true, mcp: { url: `${appUrlFromReq(req).replace(/\/+$/, '')}/mcp`, token: mcpToken(user.id, version), version } });
   }
   if (p === '/api/profile' && method === 'PATCH') {
     const body = await readJson(req);
@@ -1824,7 +1874,6 @@ async function handleRequest(req, res) {
 }
 
 async function handle(req, res) {
-  rememberRuntimeOrigin(req);
   return withGraphQLContext(() => handleRequest(req, res));
 }
 
@@ -1857,6 +1906,13 @@ async function serveStatic(req, res, pathname) {
       res.end('<!doctype html><title>Health Athlete AI Hub</title><body style="font-family:system-ui;padding:32px"><h1>Health Athlete AI Hub</h1><p>Build web non trovata. Esegui Run per costruire l\'app.</p></body>');
     }
   }
+}
+
+for (const warning of RUNTIME.warnings) console.warn('[config]', warning);
+if (RUNTIME.errors.length) {
+  for (const error of RUNTIME.errors) console.error('[config]', error);
+  console.error('[config] Avvio rifiutato: correggi la configurazione e riavvia.');
+  process.exit(1);
 }
 
 try { await initStore(); }

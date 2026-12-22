@@ -23,7 +23,7 @@ function stubServer({ tools = [], callResult = null, callError = null } = {}) {
   const calls = [];
   const fetchImpl = async (url, options) => {
     const message = JSON.parse(options.body);
-    calls.push({ url, message, headers: options.headers });
+    calls.push({ url, message, headers: options.headers, redirect: options.redirect });
     if (message.method === 'initialize') {
       return jsonResponse({ jsonrpc: '2.0', id: message.id, result: { protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'stub' } } }, { 'mcp-session-id': 'sess-1' });
     }
@@ -81,7 +81,7 @@ test('uno strumento MCP viene letto da JSON e da event stream, con token e sessi
   const calls = [];
   globalThis.fetch = async (url, options) => {
     const message = JSON.parse(options.body);
-    calls.push({ url, message, headers: options.headers });
+    calls.push({ url, message, headers: options.headers, redirect: options.redirect });
     if (message.method === 'initialize') {
       return sseResponse([{ jsonrpc: '2.0', id: message.id, result: { protocolVersion: '2025-03-26', capabilities: { tools: {} } } }], { 'mcp-session-id': 'sess-42' });
     }
@@ -94,7 +94,8 @@ test('uno strumento MCP viene letto da JSON e da event stream, con token e sessi
     assert.equal(tools[0].name, 'get_health_data');
     assert.equal(tools[0].inputSchema.properties.days !== undefined, true);
     assert.equal(calls[0].headers.Authorization, 'Bearer tok-123');
-    assert.equal(calls[0].headers['X-API-Key'], 'tok-123');
+    assert.equal(calls[0].headers['X-API-Key'], undefined, 'solo Bearer: X-API-Key verrebbe inoltrata dai redirect');
+    assert.equal(calls[0].redirect, 'error');
     assert.equal(calls[2].headers['Mcp-Session-Id'], 'sess-42', 'la sessione MCP viene mantenuta tra le chiamate');
   } finally { globalThis.fetch = originalFetch; }
 });

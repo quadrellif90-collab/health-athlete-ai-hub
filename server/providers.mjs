@@ -1,3 +1,5 @@
+import { readResponseJson, readResponseText } from './provider-http.mjs';
+
 const INTERVALS_BASE = 'https://intervals.icu/api/v1';
 const num = (v) => { if (v === null || v === undefined || v === '') return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
 const round1 = (v) => { const n = num(v); return n === null ? null : Math.round(n * 10) / 10; };
@@ -18,8 +20,8 @@ export function sportGroup(type) {
 async function intervalsGet(athleteId, apiKey, suffix) {
   const url = `${INTERVALS_BASE}/athlete/${encodeURIComponent(athleteId)}${suffix}`;
   const auth = 'Basic ' + Buffer.from(`API_KEY:${apiKey}`, 'utf8').toString('base64');
-  const res = await fetch(url, { headers: { Authorization: auth, Accept: 'application/json' }, signal: AbortSignal.timeout(20000) });
-  const text = await res.text();
+  const res = await fetch(url, { headers: { Authorization: auth, Accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(20000) });
+  const text = await readResponseText(res, { label: 'di Intervals.icu' });
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = null; }
   if (!res.ok) {
@@ -161,9 +163,10 @@ export async function intervalsPushEvent(athleteId, apiKey, event) {
     method: 'POST',
     headers: { Authorization: auth, 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify(event),
+    redirect: 'error',
     signal: AbortSignal.timeout(20000)
   });
-  const text = await res.text();
+  const text = await readResponseText(res, { label: 'di Intervals.icu' });
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = null; }
   if (!res.ok) {
@@ -178,7 +181,7 @@ export async function intervalsPushEvent(athleteId, apiKey, event) {
 export async function intervalsDeleteEvent(athleteId, apiKey, eventId) {
   const url = `${INTERVALS_BASE}/athlete/${encodeURIComponent(athleteId)}/events/${encodeURIComponent(String(eventId).replace(/^int-/, ''))}`;
   const auth = 'Basic ' + Buffer.from(`API_KEY:${apiKey}`, 'utf8').toString('base64');
-  const res = await fetch(url, { method: 'DELETE', headers: { Authorization: auth, Accept: 'application/json' }, signal: AbortSignal.timeout(15000) });
+  const res = await fetch(url, { method: 'DELETE', headers: { Authorization: auth, Accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(15000) });
   if (!res.ok && res.status !== 404) {
     const err = new Error(`Intervals.icu ${res.status}`);
     err.status = res.status;
@@ -282,18 +285,18 @@ function productToFood(p) {
 
 export async function foodLookup({ q, barcode }) {
   if (barcode) {
-    const res = await fetch(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(barcode)}.json`, { headers: { 'User-Agent': 'HealthAthleteAIHub/0.2 (free personal dashboard)' }, signal: AbortSignal.timeout(15000) });
+    const res = await fetch(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(barcode)}.json`, { headers: { 'User-Agent': 'HealthAthleteAIHub/0.2 (free personal dashboard)' }, redirect: 'error', signal: AbortSignal.timeout(15000) });
     if (!res.ok) throw new Error(`Open Food Facts ${res.status}`);
-    const data = await res.json();
+    const data = await readResponseJson(res, { label: 'di Open Food Facts' });
     const food = data && data.status === 1 ? productToFood(data.product) : null;
     return { foods: food ? [food] : [], source: 'openfoodfacts' };
   }
   const term = String(q || '').trim();
   if (!term) return { foods: [], source: 'openfoodfacts' };
   const url = `https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(term)}&search_simple=1&action=process&json=1&page_size=12&fields=code,product_name,product_name_it,brands,nutriments`;
-  const res = await fetch(url, { headers: { 'User-Agent': 'HealthAthleteAIHub/0.2 (free personal dashboard)' }, signal: AbortSignal.timeout(20000) });
+  const res = await fetch(url, { headers: { 'User-Agent': 'HealthAthleteAIHub/0.2 (free personal dashboard)' }, redirect: 'error', signal: AbortSignal.timeout(20000) });
   if (!res.ok) throw new Error(`Open Food Facts ${res.status}`);
-  const data = await res.json();
+  const data = await readResponseJson(res, { label: 'di Open Food Facts' });
   const foods = (Array.isArray(data.products) ? data.products : []).map(productToFood).filter(Boolean);
   return { foods, source: 'openfoodfacts' };
 }
@@ -302,8 +305,8 @@ export async function weatherLookup(lat, lon) {
   const la = Number(lat); const lo = Number(lon);
   if (!Number.isFinite(la) || !Number.isFinite(lo)) throw new Error('Coordinate non valide');
   const url = `https://api.open-meteo.com/v1/forecast?latitude=${la}&longitude=${lo}&current=temperature_2m,apparent_temperature,precipitation,wind_speed_10m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max&forecast_days=3&timezone=auto`;
-  const res = await fetch(url, { signal: AbortSignal.timeout(12000) });
+  const res = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(12000) });
   if (!res.ok) throw new Error(`Open-Meteo ${res.status}`);
-  const data = await res.json();
+  const data = await readResponseJson(res, { label: 'di Open-Meteo' });
   return { source: 'open-meteo', current: data.current || null, daily: data.daily || null, units: data.current_units || null };
 }

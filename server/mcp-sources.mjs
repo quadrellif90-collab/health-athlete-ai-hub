@@ -4,8 +4,10 @@
  * Tutto passa dal server: il token del server MCP resta cifrato e non arriva al browser.
  */
 
+import { readResponseText } from './provider-http.mjs';
+
 const PROTOCOL_VERSION = '2025-03-26';
-const CLIENT_INFO = { name: 'health-athlete-ai-hub', version: '0.4.0' };
+const CLIENT_INFO = { name: 'health-athlete-ai-hub', version: '0.5.0' };
 const DEFAULT_DAYS = 14;
 const MAX_ROWS = 120;
 
@@ -123,10 +125,9 @@ function parseMessage(text, contentType) {
 
 async function rpc(url, token, payload, options = {}) {
   const headers = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' };
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-    headers['X-API-Key'] = token;
-  }
+  // Solo Authorization Bearer (standard MCP): niente X-API-Key, che un redirect
+  // inoltrerebbe al target anche cross-origin.
+  if (token) headers.Authorization = `Bearer ${token}`;
   if (options.sessionId) headers['Mcp-Session-Id'] = options.sessionId;
   const fetchImpl = options.fetchImpl || globalThis.fetch;
   if (typeof fetchImpl !== 'function') throw fail(500, 'Fetch non disponibile per chiamare il server MCP.');
@@ -136,13 +137,14 @@ async function rpc(url, token, payload, options = {}) {
       method: 'POST',
       headers,
       body: JSON.stringify(payload),
+      redirect: 'error',
       signal: AbortSignal.timeout(Number(options.timeout) || 20000)
     });
   } catch (err) {
     throw fail(502, `Server MCP non raggiungibile: ${String(err?.message || err)}`);
   }
   const sessionId = (res.headers && typeof res.headers.get === 'function' ? res.headers.get('mcp-session-id') : '') || '';
-  const text = await res.text();
+  const text = await readResponseText(res, { label: 'del server MCP' });
   if (!res.ok) {
     const parsed = jsonRpcMessage(text);
     const detail = parsed?.error?.message || String(text || '').slice(0, 200) || res.statusText || 'errore';

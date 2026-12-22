@@ -6,6 +6,8 @@
  */
 
 import crypto from 'node:crypto';
+import { normalizeMcpUrl } from './mcp-sources.mjs';
+import { readResponseText } from './provider-http.mjs';
 
 const TIMEOUT = 20000;
 const b64url = (value) => Buffer.from(value).toString('base64url');
@@ -82,11 +84,11 @@ export function resourceMetadataFromChallenge(header) {
 async function httpJson(target, init, fetchImpl) {
   let res = null;
   try {
-    res = await fetchImpl(target, { ...init, signal: AbortSignal.timeout(TIMEOUT) });
+    res = await fetchImpl(target, { ...init, redirect: 'error', signal: AbortSignal.timeout(TIMEOUT) });
   } catch (err) {
     throw fail(502, `Server MCP non raggiungibile (${target}): ${String(err?.message || err)}`);
   }
-  const text = await res.text();
+  const text = await readResponseText(res, { label: 'del server MCP/OAuth' });
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = null; }
   return {
@@ -99,10 +101,10 @@ async function httpJson(target, init, fetchImpl) {
 }
 
 function httpsOnly(value, what) {
-  let url = null;
-  try { url = new URL(String(value || '')); } catch { throw fail(502, `${what} non valido: ${String(value || '')}`); }
-  if (url.protocol !== 'https:') throw fail(502, `${what} deve usare https: ${url.toString()}`);
-  return url.toString();
+  // Stessa validazione degli URL MCP: solo https pubblico, niente IP/localhost/reti interne.
+  // Vale anche per l'hint resource_metadata e per gli endpoint dichiarati nei metadati.
+  try { return normalizeMcpUrl(value); }
+  catch { throw fail(502, `${what} non valido o non pubblico in https: ${String(value || '').slice(0, 200)}`); }
 }
 
 /**
@@ -116,13 +118,15 @@ export async function discoverMcpOAuth(resourceUrl, options = {}) {
   const probe = await httpJson(resource, {
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'health-athlete-ai-hub', version: '0.4.0' } } })
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'health-athlete-ai-hub', version: '0.5.0' } } })
   }, fetchImpl).catch(() => null);
   if (probe?.ok) throw fail(409, 'Questo server MCP risponde senza autenticazione: collegalo con lo strumento e il token, non serve OAuth.');
 
   const candidates = [];
   const hinted = probe ? resourceMetadataFromChallenge(probe.header('www-authenticate')) : null;
-  if (hinted) candidates.push(hinted);
+  if (hinted) {
+    try { candidates.push(httpsOnly(hinted, 'resource_metadata')); } catch { /* hint non pubblico: si usano i well-known */ }
+  }
   candidates.push(...protectedResourceMetadataUrls(resource));
 
   let resourceMeta = null;
@@ -157,6 +161,7 @@ export async function discoverMcpOAuth(resourceUrl, options = {}) {
 export async function registerOAuthClient({ registrationEndpoint, clientName, redirectUri, fetchImpl } = {}) {
   if (!registrationEndpoint) throw fail(424, 'Questo server MCP non permette la registrazione automatica del client: serve un client id creato a mano.');
   const impl = fetchImpl || globalThis.fetch;
+  registrationEndpoint = httpsOnly(registrationEndpoint, 'registration_endpoint');
   const payload = {
     client_name: String(clientName || 'Health Athlete AI Hub').slice(0, 80),
     redirect_uris: [redirectUri],
@@ -195,7 +200,7 @@ export function buildAuthorizeUrl({ authorizationEndpoint, clientId, redirectUri
 }
 
 async function tokenRequest(tokenEndpoint, form, fetchImpl) {
-  const res = await httpJson(tokenEndpoint, {
+  const res = await httpJson(httpsOnly(tokenEndpoint, 'token_endpoint'), {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
     body: new URLSearchParams(form).toString()

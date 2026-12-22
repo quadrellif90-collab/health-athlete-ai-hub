@@ -1,13 +1,11 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { nhostGraphqlUrl } from './runtime-config.mjs';
+import { readResponseJson } from './provider-http.mjs';
 
 const requestContext = new AsyncLocalStorage();
 
 export function graphqlEndpoint() {
-  const explicit = (process.env.NHOST_GRAPHQL_URL || '').trim();
-  if (explicit) return explicit.replace(/\/+$/, '');
-  const subdomain = (process.env.NHOST_SUBDOMAIN || 'wdukfxgmwpidufhycjyd').trim();
-  const region = (process.env.NHOST_REGION || 'eu-central-1').trim();
-  return `https://${subdomain}.graphql.${region}.nhost.run/v1`;
+  return nhostGraphqlUrl();
 }
 
 export function withGraphQLContext(callback) {
@@ -22,6 +20,11 @@ export function setGraphQLAccessToken(accessToken) {
 
 export function withGraphQLAdmin(callback) {
   return requestContext.run({ accessToken: '', admin: true }, callback);
+}
+
+/** Vero dentro un contesto admin esplicito (cron/job/MCP): i preset Hasura del ruolo user non si applicano. */
+export function isGraphQLAdminContext() {
+  return requestContext.getStore()?.admin === true;
 }
 
 export async function graphQLRequest(query, variables = {}, options = {}) {
@@ -50,6 +53,7 @@ export async function graphQLRequest(query, variables = {}, options = {}) {
       method: 'POST',
       headers,
       body: JSON.stringify({ query, variables }),
+      redirect: 'error',
       signal: AbortSignal.timeout(15000)
     });
   } catch {
@@ -57,7 +61,7 @@ export async function graphQLRequest(query, variables = {}, options = {}) {
     error.status = 503;
     throw error;
   }
-  const payload = await response.json().catch(() => null);
+  const payload = await readResponseJson(response, { label: 'di Nhost GraphQL' }).catch((err) => { if (err?.code === 'provider_response_too_large') throw err; return null; });
   if (!response.ok || !payload || payload.errors?.length) {
     const error = new Error('Richiesta Nhost GraphQL non riuscita.');
     error.status = response.status === 401 || response.status === 403 ? 503 : 502;

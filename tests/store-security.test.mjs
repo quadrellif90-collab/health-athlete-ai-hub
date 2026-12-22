@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getAiProvider, getConnection, initStore, joinTeam, listAiProviders, saveAiProvider, saveConnection } from '../server/store.mjs';
-import { setGraphQLAccessToken, withGraphQLContext } from '../server/nhost-graphql.mjs';
+import { getAiProvider, getConnection, initStore, joinTeam, listAiProviders, saveAiProvider, saveConnection, saveState } from '../server/store.mjs';
+import { setGraphQLAccessToken, withGraphQLAdmin, withGraphQLContext } from '../server/nhost-graphql.mjs';
 
 const saved = {};
 for (const name of ['NHOST_GRAPHQL_URL', 'NHOST_SUBDOMAIN', 'NHOST_REGION', 'NHOST_GRAPHQL_ADMIN_SECRET']) saved[name] = process.env[name];
@@ -105,6 +105,36 @@ test('team join does not disclose the reusable invite code', async () => {
       assert.equal(request.headers['x-hasura-admin-secret'], 'test-only-secret');
       assert.equal(request.headers.Authorization, undefined);
     }
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [name, value] of Object.entries(saved)) value === undefined ? delete process.env[name] : process.env[name] = value;
+  }
+});
+
+
+test('saveState passa user_id esplicito solo in contesto admin (cron), preset nel contesto utente', async () => {
+  process.env.NHOST_GRAPHQL_URL = 'https://example.test/v1/graphql';
+  process.env.NHOST_GRAPHQL_ADMIN_SECRET = 'test-only-secret';
+  const requests = [];
+  globalThis.fetch = async (_url, options) => {
+    requests.push({ headers: options.headers, body: JSON.parse(options.body) });
+    return { ok: true, status: 200, json: async () => ({ data: { insert_user_state_one: { user_id: 'athlete-1' } } }) };
+  };
+  try {
+    await initStore();
+    await withGraphQLAdmin(() => saveState('athlete-1', { profile: { name: 'A' } }));
+    await withGraphQLContext(async () => {
+      setGraphQLAccessToken('athlete-jwt');
+      await saveState('athlete-1', { profile: { name: 'A' } });
+    });
+    assert.equal(requests.length, 2);
+    assert.equal(requests[0].headers['x-hasura-admin-secret'], 'test-only-secret');
+    assert.equal(requests[0].body.variables.object.user_id, 'athlete-1', 'admin: user_id esplicito, niente preset');
+    assert.ok(requests[0].body.variables.object.data);
+    assert.equal(requests[1].headers.Authorization, 'Bearer athlete-jwt');
+    assert.equal(requests[1].headers['x-hasura-admin-secret'], undefined);
+    assert.equal(requests[1].body.variables.object.user_id, undefined, 'utente: user_id dal preset Hasura');
+    assert.ok(requests[1].body.variables.object.data);
   } finally {
     globalThis.fetch = originalFetch;
     for (const [name, value] of Object.entries(saved)) value === undefined ? delete process.env[name] : process.env[name] = value;

@@ -29,7 +29,7 @@ Moduli dell’app (tab in alto):
 - **Nessuna stima spacciata per misura**: i valori misurati dagli stream Intervals restano misurati; le stime (readiness, VO2max, TDEE, carico) sono marcate come tali. Valori mancanti = “non disponibile”, mai inventati.
 - **Il carico è la metrica di compliance**: lo stato delle sedute è stimato da durata e carico; la compliance confronta carico svolto e pianificato.
 - **Un solo posto per i segreti**: API key Intervals, token MCP, chiavi AI e token OAuth sono cifrati AES-256-GCM sul server; il browser riceve solo stato pubblico.
-- **Nhost è l’identità**: Google OAuth via Nhost Auth con PKCE; sessione dell’app in cookie cifrato `hah_session` (HttpOnly, SameSite=Lax, Secure in produzione). Dopo il login il server scambia il codice PKCE con Nhost, verifica l’utente e apre la sessione.
+- **Nhost è l’identità**: Google OAuth via Nhost Auth con PKCE; sessione dell’app in cookie cifrato `hah_session` (HttpOnly, SameSite=Lax, Secure in produzione, scadenza assoluta 30 giorni dal login verificata lato server con `iat`/`exp`; cookie precedenti senza `exp` richiedono un nuovo login). Dopo il login il server scambia il codice PKCE con Nhost, verifica l’utente e apre la sessione. Il logout cancella il cookie; la revoca del refresh token Nhost non è implementata (nessun endpoint di sign-out documentato nel repo: non indovinarlo, va verificato sul progetto reale).
 - **Hasura owner-only**: ogni tabella personale ha filtri per `user_id`/JWT; il ruolo `user` non legge le colonne dei segreti cifrati. Il server usa `NHOST_GRAPHQL_ADMIN_SECRET` solo per coach/team, job, MCP e per leggere/scrivere le credenziali con filtro esplicito sull’utente. Il segreto admin non arriva al browser.
 - **Tutto free**: Open Food Facts, Open-Meteo, Intervals.icu (API key dell’utente), coach locale senza chiavi, BYOK per i provider AI (solo endpoint ufficiali HTTPS), Nhost free, Resend opzionale.
 
@@ -56,6 +56,11 @@ server/
   recipes.mjs                   ricette e pasti salvati
   recovery.mjs                  check-in e trend recupero
   training-alerts.mjs           preferenze e candidati avvisi email
+  provider-http.mjs             lettura risposte provider con cap 5 MB
+  rate-limit.mjs                rate limiting in memoria + sanitizzazione log
+  session.mjs                   scadenza assoluta sessione (iat/exp, 30 giorni)
+  mcp-token.mjs                 token MCP versionato/ruotabile, firma HMAC
+  runtime-config.mjs            configurazione fail-closed (niente default Nhost)
   week-archive.mjs              archivio settimane a pagine
   week-notes.mjs / week-tags.mjs note ed etichette settimanali
 web/src/
@@ -67,7 +72,7 @@ web/src/
   api.ts                        fetch, config, login demo, PKCE Google, callback Nhost
   *.mjs                         logica pura testata (settimane, date, report CSV, ecc.)
 web/public/                     manifest PWA, service worker, icona SVG
-nhost/migrations/default/       3 migrazioni: note analisi, note settimana, etichette settimana
+nhost/migrations/default/       4 migrazioni: schema app (22 tabelle), note analisi, note settimana, etichette settimana (25 tabelle totali)
 nhost/metadata/                 permessi Hasura owner-only
 tests/                          node:test su moduli puri; nessun test HTTP/E2E
 .github/workflows/checks.yml    CI: check + test server, build web
@@ -80,8 +85,8 @@ Dockerfile                      verify (check+test) → web build → runtime
 2. **Stato**: `/api/state` restituisce l’intero stato personale dell’utente (profilo atleta, diario, piano, note, tag, analisi, misurazioni, ecc.) salvato in `user_state`. Le modifiche passano da `PUT /api/state` (il server non fa merge parziale: il client invia lo stato completo; in caso di errore il client ripristina lo stato precedente).
 3. **Intervals.icu**: `POST /api/connections/intervals` cifra l’API key, esegue il sync completo, salva la connessione. I sync successivi sono incrementali (partono da `lastSyncAt − 21 giorni`), idempotenti per ID e registrati in `sync_runs` con stato, intervallo, conteggi ed errori per risorsa. `POST /api/connections/sync-runs/retry` ritenta l’intervallo originale.
 4. **Server MCP**: in Integrazioni si aggiunge nome, URL https e token, oppure si usa **Accedi con OAuth**. OAuth fa discovery RFC 9728/8414, registrazione dinamica RFC 7591, PKCE S256; lo state è sigillato AES-GCM, legato all’utente e scade in 15 minuti. Il token (access + refresh + client) resta cifrato nella connessione; il sync rinnova il token e riprova una volta su 401. I giorni wellness vengono normalizzati e uniti senza sovrascrivere i campi già forniti da Intervals.icu (`fieldsSource` per campo). Le esecuzioni finiscono nella stessa cronologia e nello stesso retry.
-5. **Cron**: sync notturno 03–05, recap settimanale domenica sera, avvisi per sedute dure di domani e readiness bassa. Tutto rispetta l’opt-in esplicito; l’outbox del preview simula e non chiama Resend. `POST /api/cron` richiede solo header `x-cron-key`; GET e segreti in URL sono rifiutati.
-6. **MCP in uscita (per il coach in FreeMilk)**: `POST /mcp` Streamable HTTP, JSON-RPC, read-only, token per utente con header `Authorization: Bearer` o `X-API-Key`; 8 strumenti (`get_today`, `get_week`, `get_activities`, `get_nutrition`, `get_plan`, `get_week_plan`, `get_analysis`, `get_strength`).
+5. **Cron**: sync notturno 03–05, recap settimanale domenica sera, avvisi per sedute dure di domani e readiness bassa. Tutto rispetta l’opt-in esplicito; l’outbox simula e non chiama Resend finché `APP_URL` configurata non è HTTPS non-preview (mai derivata dall’header Host). `POST /api/cron` richiede solo header `x-cron-key`; GET e segreti in URL sono rifiutati. Le scritture di stato in contesto admin passano `user_id` esplicito (i preset Hasura del ruolo `user` non si applicano all’admin).
+6. **MCP in uscita (per il coach in FreeMilk)**: `POST /mcp` Streamable HTTP, JSON-RPC, read-only, token per utente versionato (`state.preferences.mcpTokenVersion`, default 1) con header `Authorization: Bearer` o `X-API-Key`; in Integrazioni è mascherato e ruotabile (`POST /api/mcp-token/rotate` invalida subito i precedenti; i vecchi token senza versione non valgono più). 8 strumenti (`get_today`, `get_week`, `get_activities`, `get_nutrition`, `get_plan`, `get_week_plan`, `get_analysis`, `get_strength`); ogni `tools/call` è registrato nell’audit log (best-effort).
 
 ### MissingMCP (Garmin/WHOOP/Auto)
 
@@ -135,6 +140,12 @@ Questo passaggio ha chiuso i seguenti problemi. Non reintrodurli:
 
 ---
 
+## 3-bis. Tranche 1 «gate dati reali» (implementata in locale, 2026-12-22, v0.5.0)
+
+Chiusi dall'audit di sicurezza: S-01 SSRF (redirect vietati su tutte le fetch provider/MCP/OAuth, hint `resource_metadata` e endpoint OAuth validati come https pubblici, niente header `X-API-Key` verso i server MCP: solo Bearer), S-10 cap 5 MB sulle risposte provider (`server/provider-http.mjs`), S-03 scadenza assoluta sessione 30 giorni, S-04 token MCP versionato/ruotabile/mascherato con audit `tools/call` e `MCP_TOKEN_SECRET` ≥32 caratteri, S-05 fail-closed (niente default Nhost di produzione, demo locale funzionante, avvio produzione rifiutato senza config Nhost/chiave; `APP_URL` mancante = warning), S-09 email reali solo da `APP_URL` configurata non-preview, S-06 rate limiting in memoria istanza singola (callback auth, inviti, sync, chat, client-error con log sanitizzati e dedupe Sentry, `/mcp`), S-08 `saveState` admin con `user_id` esplicito. Verifiche: check + test verdi, build web ok, demo locale provata via curl (config, login demo, rotazione token con vecchio token rifiutato, 429 client-error).
+
+**Gate ancora aperti prima di invitare terzi con dati reali:** S-02 cancellazione account/dati (non implementata: richiede verifica Nhost reale con Filippo), prova di isolamento con due account reali + decisione su PostgreSQL Public access, OAuth reale Garmin/WHOOP end-to-end. Attenzione al deploy: senza `NHOST_SUBDOMAIN` (o URL espliciti) + admin secret + chiave di cifratura nell'ambiente, la produzione non parte più; i vecchi cookie di sessione e i vecchi token MCP vengono invalidati.
+
 ## 4. Roadmap rimanente
 
 Stato in FreeMilk: **73/76 fatte**. Restano questi tre ticket (implementare solo se l’utente li chiede):
@@ -180,7 +191,7 @@ Sono gli stessi comandi del Docker `verify` e della CI GitHub. Non c’è ancora
 ### Sviluppo locale
 
 - Con Nhost: copia `.env.example` in `.env`, compila `NHOST_*`, `NHOST_GRAPHQL_ADMIN_SECRET`, `TOKEN_ENCRYPTION_KEY` (obbligatoria in produzione anche in locale se vuoi testare i token), `APP_URL`.
-- Demo senza Nhost: `NODE_ENV=development DEMO_MODE=true npm start` (assicurati che `NHOST_*` non siano nel guscio). La demo usa memoria e dati fittizi; si entra come Atleta/Coach/Squadra.
+- Demo senza Nhost: `NODE_ENV=development DEMO_MODE=true npm start` (assicurati che `NHOST_AUTH_URL`/`NHOST_SUBDOMAIN`/`NHOST_GRAPHQL_URL` non siano nel guscio). La demo usa memoria e dati fittizi; si entra come Atleta/Coach/Squadra. Verificata funzionante il 2026-12-22 (tranche 1).
 - UI: `cd web && npm run dev` per Vite; il server `npm start` serve `web/dist`, quindi per il flusso completo ricorda `npm run build` in `web/`.
 
 ### Docker
@@ -206,12 +217,12 @@ Il Dockerfile fa: `verify` (check + test) → `web` (install + build) → runtim
 ## 6. Limiti noti e prossimi passi suggeriti
 
 1. **OAuth reale non ancora provato fino in fondo**: in questo ambiente sono stati verificati discovery, registrazione dinamica, pagina di consenso (`GET /garmin/oauth/authorize` risponde “Connect Garmin — MissingMCP”) e una registrazione di prova; non sono stati provati scambio codice, refresh e primo sync con credenziali Garmin/WHOOP reali. Fallo dal PC con un account di prova, controllando che torni `?mcp=connected` e che il primo sync aggiunga giorni wellness.
-2. **Callback e `APP_URL`**: la callback OAuth è `APP_URL/api/connections/mcp/oauth/callback`. Sul preview funziona finché l’origine resta quella; su host custom imposta `APP_URL` prima di avviare il login, altrimenti il redirect usa l’origine sbagliata e lo scambio codice fallisce.
+2. **Callback e `APP_URL`**: la callback OAuth è `APP_URL/api/connections/mcp/oauth/callback`. In produzione senza `APP_URL` il server parte con warning ma callback OAuth ed email reali restano disattivati/simulati; imposta `APP_URL` con l’origine HTTPS pubblica prima di avviare login OAuth o invii reali.
 3. **Segreti stabili**: `MCP_TOKEN_SECRET` (se assente, la chiave di cifratura) firma i token MCP e sigilla lo state OAuth. Cambiarlo invalida i token MCP già copiati e i login OAuth in corso. In produzione la chiave di cifratura è obbligatoria, quindi il caso “chiave casuale a ogni avvio” resta solo in sviluppo.
 4. **MissingMCP è un servizio di terzi**: `missingmcp.com` è gestito da una persona sola. Se cade, Garmin/WHOOP/Auto si fermano; l’app non ne dipende per il resto. Per non dipendere da lui, self-hosta `VelkyVenik/missingmcp` e cambia l’URL in Integrazioni. I termini Garmin sul login via gateway sono un rischio da tenere presente.
 5. **Tool MCP per sorgenti OAuth**: alla fine del login il server sceglie lo strumento con `defaultMcpTool` (preferisce nomi con sleep/health/readiness/recovery/wellness/stats/daily/summary). Non c’è ancora un selettore per cambiarlo dopo il collegamento OAuth: per cambiarlo bisogna ricollegare. Migliorabile con un `PATCH /api/connections/mcp/:provider/tool`.
 6. **Forza da Garmin**: non è importata via MCP; il log è manuale. Se serve, estendere `server/mcp-sources.mjs` per normalizzare le serie dello strumento `get_strength`/equivalente e salvarle in `state.strength`.
-7. **Eliminazione account**: `DELETE /api/account` risponde 501 con spiegazione (“Nhost non espone un endpoint documentato per eliminare l’identità Auth”). Se serve, usare l’Admin API di Nhost per eliminare l’utente e cancellare `user_state` con il segreto admin.
+7. **Eliminazione account (gate aperto)**: `DELETE /api/account` risponde 501 con spiegazione (“Nhost non espone un endpoint documentato per eliminare l’identità Auth”) e non esiste un percorso di erasure. Da implementare e verificare sul progetto Nhost reale con Filippo prima di invitare terzi; lo schema è predisposto con cascade da `profiles`.
 8. **Notifiche push**: gli avvisi sono email opt-in via Resend; nel preview sono simulati. Non ci sono notifiche push del browser.
 9. **Nhost**: le migrazioni e i metadata sono nel repo; prima di usare dati reali su un progetto Nhost nuovo verifica di averli applicati e che le tabelle siano esposte in GraphQL con i filtri owner-only. I segreti admin restano solo lato server.
 10. **Test**: la logica pura è coperta; manca una suite browser/E2E e test HTTP delle route. Aggiungili sul PC se vuoi bloccare le regressioni UI.

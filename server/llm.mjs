@@ -1,3 +1,5 @@
+import { readResponseText } from './provider-http.mjs';
+
 import { recoveryTrends, latestCheckin, SUBJECTIVE, SOURCE_LABELS, sourceKind } from './recovery.mjs';
 
 const fmt = (v, d = 0) => v === null || v === undefined || !Number.isFinite(Number(v)) ? 'n/d' : new Intl.NumberFormat('it-IT', { maximumFractionDigits: d }).format(Number(v));
@@ -192,7 +194,7 @@ export function validateProviderBase(kind, configured) {
 
 async function fetchJson(url, options, timeout = 45000) {
   const res = await fetch(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(timeout) });
-  const text = await res.text();
+  const text = await readResponseText(res, { label: 'del provider AI' });
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = null; }
   if (!res.ok) {
