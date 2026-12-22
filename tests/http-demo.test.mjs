@@ -181,7 +181,7 @@ test('HTTP demo: POST /mcp senza token risponde 401', async () => {
 
 test('HTTP demo: asset statico con ETag, 304 e gzip se la build web esiste', async () => {
   const res = await fetch(`${base}/`, { headers: { 'Accept-Encoding': 'gzip' } });
-  if (res.status === 503) return; // CI server senza web/dist: logica coperta dai test puri
+  if (res.status === 404 || res.status === 503) return; // CI server senza web/dist: logica coperta dai test puri
   assert.equal(res.status, 200);
   const etag = res.headers.get('etag');
   assert.ok(etag);
