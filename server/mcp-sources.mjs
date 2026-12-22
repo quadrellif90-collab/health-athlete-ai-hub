@@ -6,9 +6,10 @@
 
 import { readResponseText } from './provider-http.mjs';
 import { isoDayInTimezone, DEFAULT_TIMEZONE } from './timezone.mjs';
+import { logEvent } from './observability.mjs';
 
 const PROTOCOL_VERSION = '2025-03-26';
-const CLIENT_INFO = { name: 'health-athlete-ai-hub', version: '0.9.1' };
+const CLIENT_INFO = { name: 'health-athlete-ai-hub', version: '0.9.2' };
 const DEFAULT_DAYS = 14;
 const MAX_ROWS = 120;
 
@@ -268,21 +269,21 @@ export function argsForTool(tool, days, options = {}) {
 
 const WELLNESS_KEYS = ['sleepHours', 'sleepQuality', 'sleepScore', 'hrv', 'restingHr', 'weightKg', 'steps', 'stress', 'mood', 'fatigue', 'soreness', 'readiness', 'ctl', 'atl'];
 
-const DATE_KEYS = ['date', 'day', 'startdate', 'start_date', 'localdate', 'local_date', 'calendardate', 'calendar_date', 'timestamp', 'datetime', 'start'];
+const DATE_KEYS = ['date', 'day', 'startdate', 'start_date', 'localdate', 'local_date', 'calendardate', 'calendar_date', 'statsdate', 'stats_date', 'summarydate', 'summary_date', 'cdate', 'timestamp', 'datetime', 'start'];
 
 const FIELD_ALIASES = {
-  sleepHours: ['sleephours', 'sleep_hours', 'sleep', 'sleepduration', 'sleep_duration', 'total_sleep', 'totalsleep', 'hours_slept', 'hoursslept', 'time_asleep', 'timeasleep', 'asleep', 'asleep_duration', 'sleep_seconds', 'sleep_secs', 'sleep_minutes', 'sleepmins'],
+  sleepHours: ['sleephours', 'sleep_hours', 'sleep', 'sleepduration', 'sleep_duration', 'sleepdurationseconds', 'sleepdurationinseconds', 'sleeptimeseconds', 'sleep_time_seconds', 'totalsleeptimeseconds', 'total_sleep_time_seconds', 'totalsleeptime', 'total_sleep', 'totalsleep', 'hours_slept', 'hoursslept', 'time_asleep', 'timeasleep', 'asleep', 'asleep_duration', 'asleepseconds', 'sleep_seconds', 'sleep_secs', 'sleep_minutes', 'sleepmins'],
   sleepQuality: ['sleepquality', 'sleep_quality'],
-  sleepScore: ['sleepscore', 'sleep_score'],
-  hrv: ['hrv', 'hrvrmssd', 'hrv_rmssd', 'hrvrmssdms', 'rmssd', 'hrvavg', 'hrvaverage', 'hrv_ms'],
-  restingHr: ['restinghr', 'resting_hr', 'restingheartrate', 'resting_heart_rate', 'rhr', 'resthr'],
-  weightKg: ['weightkg', 'weight_kg', 'weight', 'weight_g', 'weightgrams', 'bodymass', 'body_mass'],
-  steps: ['steps', 'stepcount', 'step_count'],
-  stress: ['stress', 'stresslevel', 'stress_level'],
+  sleepScore: ['sleepscore', 'sleep_score', 'sleep_score_value', 'overallscore'],
+  hrv: ['hrv', 'hrvrmssd', 'hrv_rmssd', 'hrvrmssdms', 'rmssd', 'hrvavg', 'hrvaverage', 'hrv_ms', 'lastnightavg', 'lastnightaverage', 'hrvlastnightavg', 'overnightavg', 'hrvvalue'],
+  restingHr: ['restinghr', 'resting_hr', 'restingheartrate', 'resting_heart_rate', 'restingheartrateinbpm', 'rhr', 'resthr'],
+  weightKg: ['weightkg', 'weight_kg', 'weight', 'bodyweight', 'body_weight', 'weight_g', 'weightgrams', 'bodymass', 'body_mass'],
+  steps: ['steps', 'stepcount', 'step_count', 'totalsteps', 'total_steps', 'dailysteps', 'daily_steps', 'totalstepcount'],
+  stress: ['stress', 'stresslevel', 'stress_level', 'averagestresslevel', 'average_stress_level', 'avgstresslevel', 'overallstresslevel', 'stressscore', 'stress_score'],
   mood: ['mood', 'moodscore', 'mood_score'],
   fatigue: ['fatigue'],
   soreness: ['soreness'],
-  readiness: ['readiness', 'readinessscore', 'readiness_score', 'recoveryscore', 'recovery_score', 'recovery', 'readinesslevel'],
+  readiness: ['readiness', 'readinessscore', 'readiness_score', 'trainingreadiness', 'training_readiness', 'trainingreadinessscore', 'recoveryscore', 'recovery_score', 'recovery', 'readinesslevel', 'bodybatterymostrecentvalue', 'bodybatteryhighestvalue', 'bodybattery', 'body_battery'],
   ctl: ['ctl', 'fitness'],
   atl: ['atl', 'fatigue_load']
 };
@@ -293,11 +294,35 @@ const RANGES = {
   readiness: [0, 100], ctl: [0, 300], atl: [0, 300]
 };
 
-function lowerMap(obj) {
-  const out = new Map();
+function lowerMap(obj, depth = 0, out = new Map()) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return out;
-  Object.entries(obj).forEach(([key, value]) => out.set(String(key).toLowerCase(), value));
+  Object.entries(obj).forEach(([key, value]) => {
+    const lower = String(key).toLowerCase();
+    if (!out.has(lower)) out.set(lower, value);
+  });
+  // Sotto-oggetti comuni (dailySleepDTO, hrvSummary, summaryDTO, stats, result):
+  // le loro chiavi riempiono solo i vuoti, il livello superiore ha priorità.
+  if (depth < 2) {
+    Object.values(obj).forEach((value) => {
+      if (value && typeof value === 'object' && !Array.isArray(value)) lowerMap(value, depth + 1, out);
+    });
+  }
   return out;
+}
+
+/** Sole chiavi (mai valori) di un elemento provider, per diagnostica sanitizzata. */
+export function shapeKeysOf(raw, prefix = '', depth = 0, out = []) {
+  if (!raw || typeof raw !== 'object' || out.length >= 80) return out;
+  if (Array.isArray(raw)) {
+    if (raw.length) shapeKeysOf(raw[0], `${prefix}[]`, depth + 1, out);
+    return out;
+  }
+  Object.entries(raw).forEach(([key, value]) => {
+    const path = prefix ? `${prefix}.${key}` : key;
+    out.push(path);
+    if (value && typeof value === 'object' && depth < 2) shapeKeysOf(value, path, depth + 1, out);
+  });
+  return out.slice(0, 80);
 }
 
 function findField(map, keys) {
@@ -344,7 +369,7 @@ function sleepHoursFrom(found) {
     if (hours) return boundedSleep(num(hours.value));
     const minutes = findField(inner, ['minutes', 'min', 'mins']);
     if (minutes) return boundedSleep(num(minutes.value) === null ? null : num(minutes.value) / 60);
-    const seconds = findField(inner, ['seconds', 'sec', 'secs']);
+    const seconds = findField(inner, ['seconds', 'sec', 'secs', 'durationseconds', 'sleeptimeseconds', 'totalsleeptimeseconds', 'durationinseconds']);
     if (seconds) return boundedSleep(num(seconds.value) === null ? null : num(seconds.value) / 3600);
     return null;
   }
@@ -411,29 +436,44 @@ export function wellnessRow(raw, source = 'mcp') {
   return row;
 }
 
+function parseTextPayload(text) {
+  const direct = jsonRpcMessage(text);
+  if (direct !== null) return direct;
+  // Testo con prefisso/suffisso attorno al JSON: prova il tratto {...} o [...] più esterno.
+  const start = Math.min(...['{', '['].map((c) => { const i = text.indexOf(c); return i < 0 ? Infinity : i; }));
+  const end = Math.max(text.lastIndexOf('}'), text.lastIndexOf(']'));
+  if (Number.isFinite(start) && end > start) return jsonRpcMessage(text.slice(start, end + 1));
+  return null;
+}
+
 function toolPayload(result) {
   if (!result || typeof result !== 'object') return null;
-  if (result.structuredContent && typeof result.structuredContent === 'object') return result.structuredContent;
+  if (result.structuredContent && typeof result.structuredContent === 'object') {
+    const structured = result.structuredContent;
+    // FastMCP wrappa alcuni ritorni in { result: ... }.
+    return structured.result && typeof structured.result === 'object' ? structured.result : structured;
+  }
   const texts = Array.isArray(result.content) ? result.content.filter((item) => item && item.type === 'text' && typeof item.text === 'string') : [];
   for (const item of texts) {
-    const parsed = jsonRpcMessage(item.text);
-    if (parsed !== null) return parsed;
+    const parsed = parseTextPayload(item.text);
+    if (parsed !== null) return parsed?.result && typeof parsed.result === 'object' && !Array.isArray(parsed) ? parsed.result : parsed;
   }
+  if (texts.length) return { __testoNonJson: true };
   return result;
 }
 
 function rowsArray(payload) {
   if (Array.isArray(payload)) return payload;
   if (!payload || typeof payload !== 'object') return [];
-  const preferred = ['data', 'days', 'results', 'entries', 'items', 'records', 'rows', 'wellness', 'daily', 'metrics', 'values', 'sleep', 'readiness', 'activities'];
+  const preferred = ['data', 'days', 'results', 'entries', 'items', 'records', 'rows', 'wellness', 'daily', 'metrics', 'values', 'result'];
   for (const key of preferred) {
     if (Array.isArray(payload[key])) return payload[key];
   }
-  const firstArray = Object.values(payload).find((value) => Array.isArray(value));
+  // Mai l'array content del protocollo MCP: non è un elenco di giorni.
+  const firstArray = Object.entries(payload).find(([key, value]) => key !== 'content' && Array.isArray(value) && value.some((v) => v && typeof v === 'object'))?.[1];
   if (firstArray) return firstArray;
-  if (payload.date || payload.day || payload.startdate || payload.start) return [payload];
-  // Oggetto singolo senza data (stats del giorno): sarà datato dal fallback del chiamante.
-  if (Object.values(payload).some((v) => typeof v === 'number')) return [payload];
+  // Oggetto singolo (stats del giorno, con o senza data): datato dal fallback se serve.
+  if (Object.keys(payload).length) return [payload];
   return [];
 }
 
@@ -442,12 +482,13 @@ export function wellnessRowsFromToolResult(result, source = 'mcp', fallbackDate 
   const list = rowsArray(toolPayload(result));
   const byDate = new Map();
   let skipped = 0;
+  const shapeKeys = new Set();
   list.slice(0, MAX_ROWS * 2).forEach((raw) => {
     // Strumenti a data singola (get_stats): la risposta può non ripetere la data chiesta.
     const withDate = fallbackDate && raw && typeof raw === 'object' && !Array.isArray(raw) && !DATE_KEYS.some((k) => Object.keys(raw).some((rk) => rk.toLowerCase() === k))
       ? { date: fallbackDate, ...raw } : raw;
     const row = wellnessRow(withDate, source);
-    if (!row) { skipped += 1; return; }
+    if (!row) { skipped += 1; shapeKeysOf(raw).forEach((k) => shapeKeys.add(k)); return; }
     const previous = byDate.get(row.date) || { date: row.date, source };
     WELLNESS_KEYS.forEach((key) => {
       if (row[key] !== null) previous[key] = row[key];
@@ -457,7 +498,7 @@ export function wellnessRowsFromToolResult(result, source = 'mcp', fallbackDate 
   const rows = [...byDate.values()]
     .sort((a, b) => String(a.date).localeCompare(String(b.date)))
     .slice(-MAX_ROWS);
-  return { rows, skipped, total: list.length };
+  return { rows, skipped, total: list.length, shapeKeys: [...shapeKeys].slice(0, 80) };
 }
 
 /**
@@ -482,6 +523,7 @@ export async function syncMcpSource({ url, token, tool, days, source, fetchImpl,
     : [null];
   const byDate = new Map();
   let skipped = 0;
+  const shapeKeys = new Set();
   let total = 0;
   let lastError = null;
   let succeeded = 0;
@@ -492,6 +534,7 @@ export async function syncMcpSource({ url, token, tool, days, source, fetchImpl,
       succeeded += 1;
       const parsed = wellnessRowsFromToolResult(result, source || 'mcp', date);
       skipped += parsed.skipped;
+      (parsed.shapeKeys || []).forEach((k) => shapeKeys.add(k));
       total += parsed.total;
       parsed.rows.forEach((row) => {
         const previous = byDate.get(row.date) || { date: row.date, source: source || 'mcp' };
@@ -506,7 +549,10 @@ export async function syncMcpSource({ url, token, tool, days, source, fetchImpl,
   const rows = [...byDate.values()].sort((a, b) => String(a.date).localeCompare(String(b.date))).slice(-MAX_ROWS);
   if (!rows.length) {
     if (lastError && !succeeded) throw lastError;
-    throw fail(422, `Lo strumento ${toolName} ha restituito ${total} element${total === 1 ? 'o' : 'i'}, nessuno con una data e almeno un valore di benessere riconoscibile (sonno, HRV, FC a riposo, readiness).`);
+    // Diagnostica sicura: sole chiavi degli elementi, mai valori personali.
+    const keys = [...shapeKeys].slice(0, 80).join(',').slice(0, 280);
+    logEvent('warn', 'mcp-sync-forma-non-riconosciuta', { tool: toolName, total, keys });
+    throw fail(422, `Lo strumento ${toolName} ha restituito ${total} element${total === 1 ? 'o' : 'i'}, nessuno con una data e almeno un valore di benessere riconoscibile (sonno, HRV, FC a riposo, readiness).`, `chiavi elementi: ${keys}`);
   }
   return { fetchedAt: new Date().toISOString(), tool: toolName, days: window, args: baseArgs, rows, skipped, total, tools: tools.length };
 }

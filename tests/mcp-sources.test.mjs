@@ -263,3 +263,49 @@ test('get_stats con date obbligatoria: argomenti con data e sync per giorno', as
   assert.match(clean, /manca un dato obbligatorio \(date\)/);
   assert.doesNotMatch(clean, /pydantic|input_value|https:/);
 });
+
+test('forme Garmin get_stats: piatta, annidata, wrappata e senza data', () => {
+  // Piatta tipo usersummary Garmin: totalSteps/averageStressLevel/bodyBattery.
+  const flat = wellnessRow({ calendarDate: '2026-12-21', totalSteps: 10432, restingHeartRate: 47, averageStressLevel: 28, bodyBatteryMostRecentValue: 76, totalKilocalories: 2400 }, 'mcp:garmin');
+  assert.equal(flat.date, '2026-12-21');
+  assert.equal(flat.steps, 10432);
+  assert.equal(flat.restingHr, 47);
+  assert.equal(flat.stress, 28);
+  assert.equal(flat.readiness, 76);
+
+  // Annidata tipo dailySleepDTO/hrvSummary.
+  const nested = wellnessRow({
+    calendarDate: '2026-12-20',
+    dailySleepDTO: { sleepTimeSeconds: 26100, sleepScoresDTO: { overallScore: 84 } },
+    hrvSummary: { lastNightAvg: 58, status: 'BALANCED' }
+  }, 'mcp:garmin');
+  assert.equal(nested.sleepHours, 7.3);
+  assert.equal(nested.sleepScore, 84);
+  assert.equal(nested.hrv, 58);
+
+  // Senza data: datata dalla richiesta, valori solo da chiavi Garmin.
+  const noDate = wellnessRowsFromToolResult(
+    { content: [{ type: 'text', text: JSON.stringify({ totalSteps: 9000, averageStressLevel: 31 }) }] },
+    'mcp:garmin', '2026-12-22'
+  );
+  assert.equal(noDate.rows.length, 1);
+  assert.equal(noDate.rows[0].date, '2026-12-22');
+  assert.equal(noDate.rows[0].steps, 9000);
+
+  // Wrappata FastMCP { result: {...} } e testo con prefisso attorno al JSON.
+  const wrapped = wellnessRowsFromToolResult(
+    { structuredContent: { result: { calendarDate: '2026-12-19', totalSteps: 7000 } } }, 'mcp:garmin'
+  );
+  assert.equal(wrapped.rows[0].steps, 7000);
+  const prefixed = wellnessRowsFromToolResult(
+    { content: [{ type: 'text', text: `Stats: ${JSON.stringify({ calendarDate: '2026-12-18', restingHeartRate: 49 })}` }] }, 'mcp:garmin'
+  );
+  assert.equal(prefixed.rows[0].restingHr, 49);
+
+  // Diagnostica: sole chiavi, mai valori.
+  const unknown = wellnessRowsFromToolResult(
+    { content: [{ type: 'text', text: JSON.stringify({ campoStrano: 12345, altro: { interno: 'segreto' } }) }] }, 'mcp:garmin'
+  );
+  assert.equal(unknown.rows.length, 0);
+  assert.deepEqual(unknown.shapeKeys, ['campoStrano', 'altro', 'altro.interno']);
+});
