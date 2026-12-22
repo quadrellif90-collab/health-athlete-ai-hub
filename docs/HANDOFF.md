@@ -157,6 +157,10 @@ Chiusi dall'audit backend: C2 mitigazione (lock per-utente rientrante su mutazio
 
 Chiusi dall'audit docs/test/deploy: F3 riproducibilità (lockfile root e `web/package-lock.json` versionati, `npm ci` in CI/Docker, cache npm da lockfile), F6 check esaustivo (`npm run check` itera `server.mjs` + `server/*.mjs` via glob, incluso `week-archive.mjs`; Dockerfile senza elenchi manuali, `COPY web/src/*.mjs`, `.dockerignore`), F9 CI (job build Docker di produzione, audit dipendenze web bloccante su high/critical, permessi minimi, concurrency, timeout), F2 parte HTTP (test demo-mode su porta effimera: health/config demo, 401 senza sessione, login demo, PUT stato valido/invalido, origine diversa 403, cron senza chiave 403, MCP senza token 401). Frontend: ErrorBoundary italiana con ricarica e segnalazione, timeout fetch API 30s (120s per sync/chat) con messaggio italiano. Residui dichiarati: niente E2E browser, immagine Docker non pinnata a digest, audit locale non eseguibile in questo ambiente (endpoint registry bloccato da policy: l'esito vero lo dà la CI), build Docker non verificata localmente se Docker assente.
 
+## 3-quinquies. Master prompt: roadmap P0–P3 e primi step (locale, 2026-12-22, v0.7.1)
+
+Filippo ha applicato il master product engineering prompt: Fase 0/1/2 in [ROADMAP.md](ROADMAP.md) (baseline 0.7.0, wave con DoD/rollback, residui noti prioritizzati, 3 funzioni roadmap in P3 in attesa di ok esplicito, Garmin/WHOOP fermo al suo "passa oltre"). Primi step Fase 3 a basso rischio fatti in locale: P0-04 shutdown pulito SIGTERM/SIGINT + timeout HTTP server (test SIGTERM, 258 test), P1-01 code splitting viste pesanti (chunk principale 380→226 kB, fallback italiano), P1-02 target tocco 44 px. Bloccati in attesa di Filippo/decisioni: P0-01 cancellazione account e P0-02 isolamento due account (verifica Nhost reale), P0-03 cron esterno (copia lui `CRON_SECRET` da Render nel ping), P1-03 CAS DB (migrazione), P1-06/P1-07 decisioni prodotto su valori inventati.
+
 ## 4. Roadmap rimanente
 
 Stato roadmap: **73/76 fatte**. Restano questi tre ticket (implementare solo se l’utente li chiede):

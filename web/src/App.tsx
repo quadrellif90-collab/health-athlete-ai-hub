@@ -1,8 +1,19 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentType, type FormEvent, type KeyboardEvent } from 'react';
 import { api, loadConfig, demoLogin, exchangeNhostCallback, getToken, setToken, googleLoginUrl, type Config } from './api';
-import { WeekPlanPanel, WeekReviewPage, WeekArchivePanel, WorkoutBuilder, AnalysisPanel, StrengthPanel, NutritionPlanPanel, CoachBoard, WeatherCard } from './views-extra';
-import { RecipesPanel } from './recipes';
-import { RecoveryPanel } from './recovery';
+// Viste pesanti caricate a richiesta: login e shell restano leggeri,
+// i chunk arrivano quando apri la sezione (cache immutabile sugli asset).
+const lazyView = (load: () => Promise<any>, name: string): ComponentType<any> => lazy(() => load().then((m) => ({ default: m[name] })));
+const WeekPlanPanel = lazyView(() => import('./views-extra'), 'WeekPlanPanel');
+const WeekReviewPage = lazyView(() => import('./views-extra'), 'WeekReviewPage');
+const WeekArchivePanel = lazyView(() => import('./views-extra'), 'WeekArchivePanel');
+const WorkoutBuilder = lazyView(() => import('./views-extra'), 'WorkoutBuilder');
+const AnalysisPanel = lazyView(() => import('./views-extra'), 'AnalysisPanel');
+const StrengthPanel = lazyView(() => import('./views-extra'), 'StrengthPanel');
+const NutritionPlanPanel = lazyView(() => import('./views-extra'), 'NutritionPlanPanel');
+const CoachBoard = lazyView(() => import('./views-extra'), 'CoachBoard');
+const WeatherCard = lazyView(() => import('./views-extra'), 'WeatherCard');
+const RecipesPanel = lazyView(() => import('./recipes'), 'RecipesPanel');
+const RecoveryPanel = lazyView(() => import('./recovery'), 'RecoveryPanel');
 
 type Any = Record<string, any>;
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -1177,6 +1188,7 @@ export default function App() {
         </nav>
       </div>
       <main className="main">
+        <Suspense fallback={<p className="hint" role="status">Carico la sezione…</p>}>
         {tab === 'today' && <div role="tabpanel" id="panel-today" aria-labelledby="tab-today"><TodayView state={state} save={saveState} toast={notify} onGoConnect={() => selectTab('connect')} /></div>}
         {tab === 'training' && <div role="tabpanel" id="panel-training" aria-labelledby="tab-training"><TrainingView state={state} save={saveState} toast={notify} refresh={refresh} /></div>}
         {tab === 'nutrition' && <div role="tabpanel" id="panel-nutrition" aria-labelledby="tab-nutrition"><NutritionView state={state} save={saveState} toast={notify} refresh={refresh} /></div>}
@@ -1184,6 +1196,7 @@ export default function App() {
         {tab === 'coach' && <div role="tabpanel" id="panel-coach" aria-labelledby="tab-coach"><CoachView me={me} state={state} onRefresh={refresh} toast={notify} threads={threads} setThreads={setThreads} threadId={threadId} setThreadId={setThreadId} messages={messages} setMessages={setMessages} coachAthlete={coachAthlete} setCoachAthlete={setCoachAthlete} /></div>}
         {tab === 'connect' && <div role="tabpanel" id="panel-connect" aria-labelledby="tab-connect"><ConnectView me={me} state={state} setState={setState} onRefresh={refresh} toast={notify} /></div>}
         {tab === 'team' && <div role="tabpanel" id="panel-team" aria-labelledby="tab-team"><TeamView me={me} onRefresh={refresh} toast={notify} /></div>}
+        </Suspense>
       </main>
       {toast && <div className="toast" role="status">{toast}</div>}
     </div>

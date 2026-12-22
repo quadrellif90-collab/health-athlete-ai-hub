@@ -7,7 +7,7 @@
 import { readResponseText } from './provider-http.mjs';
 
 const PROTOCOL_VERSION = '2025-03-26';
-const CLIENT_INFO = { name: 'health-athlete-ai-hub', version: '0.7.0' };
+const CLIENT_INFO = { name: 'health-athlete-ai-hub', version: '0.7.1' };
 const DEFAULT_DAYS = 14;
 const MAX_ROWS = 120;
 

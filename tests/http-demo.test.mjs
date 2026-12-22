@@ -68,7 +68,7 @@ test('HTTP demo: /api/health e /api/config dichiarano demo', async () => {
   assert.equal(health.status, 200);
   const healthBody = await health.json();
   assert.equal(healthBody.ok, true);
-  assert.equal(healthBody.version, '0.7.0');
+  assert.equal(healthBody.version, '0.7.1');
 
   const config = await fetch(`${base}/api/config`);
   assert.equal(config.status, 200);
@@ -146,4 +146,21 @@ test('HTTP demo: POST /mcp senza token risponde 401', async () => {
   assert.equal(res.status, 401);
   const body = await res.json();
   assert.equal(body.error.code, -32001);
+});
+
+test('HTTP demo: SIGTERM chiude il processo con exit 0 (deploy senza tagli)', async () => {
+  const port = await freePort();
+  const env = { ...process.env, NODE_ENV: 'development', DEMO_MODE: 'true', PORT: String(port) };
+  for (const key of Object.keys(env)) if (key.startsWith('NHOST_') || key.startsWith('TOKEN_ENCRYPTION')) delete env[key];
+  const proc = spawn(process.execPath, ['server.mjs'], { cwd: root, env, stdio: 'ignore' });
+  const deadline = Date.now() + 15000;
+  for (;;) {
+    try { const res = await fetch(`http://127.0.0.1:${port}/api/health`); if (res.ok) break; } catch { /* attesa */ }
+    if (Date.now() > deadline) { proc.kill('SIGKILL'); throw new Error('secondo server demo non raggiungibile'); }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  const exited = new Promise((resolve) => proc.once('exit', (code, signal) => resolve({ code, signal })));
+  proc.kill('SIGTERM');
+  const result = await Promise.race([exited, new Promise((resolve) => setTimeout(() => resolve(null), 5000))]);
+  assert.deepEqual(result, { code: 0, signal: null });
 });

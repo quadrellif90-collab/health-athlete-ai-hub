@@ -49,7 +49,7 @@ Roadmap: 73 di 76 fatte (ex FreeMilk, ora in docs/HANDOFF.md). Restano tre funzi
 2. Impostare un obiettivo settimanale di sessioni.
 3. Confrontare recupero e carico settimanale.
 
-Non avviarle senza richiesta esplicita dell’utente. Il passaggio di consegne contiene anche i limiti noti e i prossimi passi suggeriti (OAuth reale Garmin/WHOOP, self-hosting MissingMCP, eliminazione account, ecc.).
+Non avviarle senza richiesta esplicita dell’utente. Piano a wave P0–P3 (master prompt 2026-12-22): [docs/ROADMAP.md](docs/ROADMAP.md). Il passaggio di consegne contiene anche i limiti noti e i prossimi passi suggeriti (OAuth reale Garmin/WHOOP, self-hosting MissingMCP, eliminazione account, ecc.).
 
 ## Allineamento servizi (regola di Filippo, 2026-12-22)
 
