@@ -107,7 +107,7 @@ test('un errore JSON-RPC e un token rifiutato diventano errori leggibili', async
     return jsonResponse({ jsonrpc: '2.0', id: message.id, error: { code: -32000, message: 'boom interno' } }, {});
   };
   try {
-    await assert.rejects(() => mcpTools('https://example.com/mcp', 'tok'), /Server MCP: boom interno/);
+    await assert.rejects(() => mcpTools('https://example.com/mcp', 'tok'), (err) => { assert.match(err.message, /ha risposto con un errore/); assert.doesNotMatch(err.message, /boom interno/); assert.match(err.detail, /boom interno/); return true; });
   } finally { globalThis.fetch = originalFetch; }
 
   globalThis.fetch = async () => new Response('unauthorized', { status: 401 });
@@ -233,4 +233,33 @@ test('un valore mancante non cancella un dato gia noto nello stesso giorno', asy
   const row = state.intervals.wellness.find((item) => item.date === '2026-01-09');
   assert.equal(row.sleepHours, 7.5, 'il sonno resta quello noto');
   assert.equal(row.hrv, 64, 'lo stesso provider aggiorna i propri valori');
+});
+
+test('get_stats con date obbligatoria: argomenti con data e sync per giorno', async () => {
+  const { cleanProviderError } = await import('../server/mcp-sources.mjs');
+  const tool = { name: 'get_stats', inputSchema: { type: 'object', properties: { date: { type: 'string' } }, required: ['date'] } };
+  assert.deepEqual(argsForTool(tool, 14, { timezone: 'Europe/Rome', date: '2026-12-22' }), { date: '2026-12-22' });
+
+  const calls = [];
+  const fetchImpl = async (url, options) => {
+    const message = JSON.parse(options.body);
+    calls.push(message);
+    if (message.method === 'initialize') return jsonResponse({ jsonrpc: '2.0', id: message.id, result: {} }, { 'mcp-session-id': 's1' });
+    if (message.method === 'notifications/initialized') return new Response('', { status: 202 });
+    if (message.method === 'tools/list') return jsonResponse({ jsonrpc: '2.0', id: message.id, result: { tools: [tool] } });
+    const date = message.params.arguments.date;
+    assert.match(date, /^\d{4}-\d{2}-\d{2}$/, 'ogni chiamata passa date obbligatoria');
+    return jsonResponse({ jsonrpc: '2.0', id: message.id, result: { content: [{ type: 'text', text: JSON.stringify({ steps: 8000, restingHeartRate: 48 }) }] } });
+  };
+  const out = await syncMcpSource({ url: 'https://example.com/mcp', token: 'tok', tool: 'get_stats', days: 3, source: 'mcp:garmin', fetchImpl, timezone: 'Europe/Rome' });
+  const toolCalls = calls.filter((m) => m.method === 'tools/call');
+  assert.equal(toolCalls.length, 3, 'una chiamata per giorno della finestra');
+  assert.equal(new Set(toolCalls.map((m) => m.params.arguments.date)).size, 3);
+  assert.equal(out.rows.length, 3);
+  assert.equal(out.rows[0].steps, 8000, 'risposta senza data datata con la data richiesta');
+
+  const raw = 'Error executing tool get_stats: 1 validation error for get_statsArguments date Field required [type=missing, input_value={}, input_type=dict] For further information visit https://errors.pydantic.dev/2.11/v/missing';
+  const clean = cleanProviderError(raw, 'get_stats');
+  assert.match(clean, /manca un dato obbligatorio \(date\)/);
+  assert.doesNotMatch(clean, /pydantic|input_value|https:/);
 });

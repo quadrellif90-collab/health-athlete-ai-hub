@@ -587,7 +587,7 @@ body {
 .topbar::before { height: 3px; background: linear-gradient(90deg, var(--moss), var(--volt)); }
 .mark { background: linear-gradient(135deg, #0a1f2e, #0a4a3a); color: var(--volt); border-radius: 14px; box-shadow: var(--shadow-pop); }
 .brand strong { font-size: 19px; }
-.tabs { max-width: 1180px; margin: 0 auto; width: 100%; padding: 4px 18px 12px; gap: 8px; }
+.tabs { max-width: 1180px; margin: 0 auto; width: 100%; padding: 4px 18px 12px; gap: 8px; position: sticky; top: var(--shell-top-h, 66px); z-index: 19; background: var(--glass); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); }
 .tabs button, .subtabs button, .chip {
   border-radius: 999px; padding: 9px 16px; font-size: 13px; font-weight: 650;
   background: var(--paper); transition: background 0.18s ease, color 0.18s ease, transform 0.18s ease, border-color 0.18s ease;
@@ -704,7 +704,8 @@ table.data tbody tr:hover { background: rgba(var(--moss-rgb), 0.06); }
   .main { padding: 10px 14px 36px; }
   .topbar { padding: 12px 14px 10px; }
   .tabs {
-    position: fixed; left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 30;
+    /* fuori da .shell-top: il backdrop-filter dell'header intrappolerebbe il fixed */
+    position: fixed; left: 10px; right: 10px; width: auto; max-width: none; top: auto; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 30;
     padding: 8px; gap: 4px; border-radius: 24px; border: 1px solid var(--line);
     background: var(--glass); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
     box-shadow: var(--shadow-pop);

@@ -68,7 +68,7 @@ test('HTTP demo: /api/health e /api/config dichiarano demo', async () => {
   assert.equal(health.status, 200);
   const healthBody = await health.json();
   assert.equal(healthBody.ok, true);
-  assert.equal(healthBody.version, '0.9.0');
+  assert.equal(healthBody.version, '0.9.1');
   assert.equal(healthBody.components.database, 'demo-in-memoria');
   assert.equal(typeof healthBody.uptimeSec, 'number');
   assert.ok(health.headers.get('x-request-id'));

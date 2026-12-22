@@ -63,7 +63,7 @@ const RECAP_FROM = process.env.RECAP_FROM || 'Health Athlete AI Hub <onboarding@
 const SESSION_COOKIE = 'hah_session';
 const SESSION_MAX_AGE = SESSION_MAX_AGE_SECONDS;
 const ALLOWED_SCOPES = ['activities', 'wellness', 'nutrition', 'notes', 'chat', 'plans'];
-const APP_VERSION = '0.9.0';
+const APP_VERSION = '0.9.1';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -400,11 +400,12 @@ async function runMcpSync(userId, provider, options = {}) {
   if (!meta.url) return await recordError('URL del server MCP mancante: ricollega la sorgente.');
   if (!tool) return await recordError('Nessuno strumento MCP scelto: apri Integrazioni e scegli quale usare per il sync.');
   try {
+    const timezone = resolveTimezone((await getState(userId).catch(() => null))?.profile);
     const stored = parseTokenBlob(decryptSecret(conn.encryptedSecret));
     let token = await mcpAccessToken(userId, provider, conn, stored);
     let data = null;
     try {
-      data = await syncMcpSource({ url: meta.url, token, tool, days: options.days, source: provider });
+      data = await syncMcpSource({ url: meta.url, token, tool, days: options.days, source: provider, timezone });
     } catch (err) {
       // Un 401 con refresh token disponibile significa token scaduto: si rinnova e si riprova una volta.
       if (err?.status !== 401 || stored?.kind !== 'oauth' || !stored.refreshToken) throw err;
@@ -415,7 +416,7 @@ async function runMcpSync(userId, provider, options = {}) {
       const next = { ...stored, accessToken: refreshed.accessToken, refreshToken: refreshed.refreshToken || stored.refreshToken, expiresAt: expiresAtFrom(refreshed.expiresIn) };
       await saveMcpCredential(userId, provider, conn, serializeTokenBlob(next));
       token = next.accessToken;
-      data = await syncMcpSource({ url: meta.url, token, tool, days: options.days, source: provider });
+      data = await syncMcpSource({ url: meta.url, token, tool, days: options.days, source: provider, timezone });
     }
     const { state: merged, counts } = await mutateState(userId, async (st) => {
       const result = await mergeIntervals(st, { fetchedAt: data.fetchedAt, wellness: data.rows, activities: [], events: [] });
@@ -432,6 +433,8 @@ async function runMcpSync(userId, provider, options = {}) {
     });
     return { ok: true, runId, status: 'ok', trigger, state: merged, counts, range, rows: data.rows.length, skipped: data.skipped, tool };
   } catch (err) {
+    // UI/stato: messaggio pulito; dettaglio tecnico grezzo solo nei log sanitizzati.
+    if (err?.detail) logEvent('error', 'mcp-sync-provider-error', { provider, tool, detail: err.detail });
     return await recordError(String(err?.message || err));
   }
 }

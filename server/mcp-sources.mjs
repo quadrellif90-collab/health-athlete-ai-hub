@@ -5,9 +5,10 @@
  */
 
 import { readResponseText } from './provider-http.mjs';
+import { isoDayInTimezone, DEFAULT_TIMEZONE } from './timezone.mjs';
 
 const PROTOCOL_VERSION = '2025-03-26';
-const CLIENT_INFO = { name: 'health-athlete-ai-hub', version: '0.9.0' };
+const CLIENT_INFO = { name: 'health-athlete-ai-hub', version: '0.9.1' };
 const DEFAULT_DAYS = 14;
 const MAX_ROWS = 120;
 
@@ -15,10 +16,32 @@ const num = (v) => { if (v === null || v === undefined || v === '') return null;
 const round1 = (v) => { const n = num(v); return n === null ? null : Math.round(n * 10) / 10; };
 const round2 = (v) => { const n = num(v); return n === null ? null : Math.round(n * 100) / 100; };
 
-function fail(status, message) {
+function fail(status, message, detail) {
   const err = new Error(message);
   err.status = status;
+  if (detail) err.detail = String(detail).slice(0, 500);
   return err;
+}
+
+/**
+ * Messaggio errore provider per UI/stato connessione: italiano, breve, senza
+ * dettagli tecnici grezzi (validation error, URL pydantic, stack). Il dettaglio
+ * originale viaggia in err.detail e finisce solo nei log server sanitizzati.
+ */
+export function cleanProviderError(message, toolName) {
+  const raw = String(message || '').trim();
+  const tool = String(toolName || '').trim();
+  const subject = tool ? `Lo strumento ${tool}` : 'Il server MCP';
+  if (/validation error|field required|type=missing|input_value/i.test(raw)) {
+    const field = raw.match(/arguments\s+(\w+)\s+field required/i)?.[1] || raw.match(/(\w+)\s+field required/i)?.[1];
+    return `${subject} ha rifiutato la richiesta: manca un dato obbligatorio${field ? ` (${field})` : ''}. Riprova o scegli un altro strumento da Integrazioni.`;
+  }
+  if (/https?:\/\/|traceback|exception|pydantic|input_type|error executing tool/i.test(raw)) {
+    return `${subject} ha risposto con un errore tecnico. Riprova più tardi; se persiste, ricollega la sorgente da Integrazioni.`;
+  }
+  // Messaggi già italiani e brevi restano come sono.
+  if (raw && raw.length <= 220 && /[àèéìòù]|\b(il|lo|la|di|non|per|strumento|server|errore|riprova|limite|raggiunto|scaduto|giornaliero|autorizzazione|accesso|negato|mancante|richiesto)\b/i.test(raw)) return raw;
+  return raw ? `${subject} ha risposto con un errore. Riprova più tardi.` : `${subject} ha risposto con un errore. Riprova più tardi.`;
 }
 
 /** Accetta solo endpoint MCP pubblici in https: niente http, IP, localhost o reti interne. */
@@ -149,10 +172,10 @@ async function rpc(url, token, payload, options = {}) {
     const parsed = jsonRpcMessage(text);
     const detail = parsed?.error?.message || String(text || '').slice(0, 200) || res.statusText || 'errore';
     if (res.status === 401 || res.status === 403) throw fail(401, `Il server MCP ha rifiutato il token (${res.status}). Se il server accetta solo il login OAuth, serve un token o una API key generati dal suo pannello.`);
-    throw fail(502, `Server MCP ${res.status}: ${detail}`);
+    throw fail(502, cleanProviderError(detail), `Server MCP ${res.status}: ${detail}`);
   }
   const message = parseMessage(text, res.headers && typeof res.headers.get === 'function' ? res.headers.get('content-type') : '');
-  if (message?.error) throw fail(502, `Server MCP: ${message.error.message || 'errore JSON-RPC'}`);
+  if (message?.error) throw fail(502, cleanProviderError(message.error.message), `Server MCP: ${message.error.message || 'errore JSON-RPC'}`);
   return { result: message?.result ?? null, sessionId };
 }
 
@@ -198,29 +221,49 @@ export async function mcpCallTool(url, token, name, args = {}, options = {}) {
   }, { ...options, sessionId });
   if (out.result?.isError) {
     const detail = Array.isArray(out.result.content) ? out.result.content.map((c) => c?.text).filter(Boolean).join(' ').slice(0, 200) : '';
-    throw fail(502, `Lo strumento ${toolName} ha risposto con un errore${detail ? `: ${detail}` : '.'}`);
+    throw fail(502, cleanProviderError(detail, toolName), detail || `isError senza dettaglio da ${toolName}`);
   }
   return out.result;
 }
 
-/** Argomenti da passare allo strumento: solo quelli che il suo schema dichiara. */
-export function argsForTool(tool, days) {
+const SINGLE_DATE_KEYS = ['date', 'day', 'calendar_date', 'calendardate', 'local_date', 'localdate'];
+
+/** Chiave data singola dichiarata dallo schema (es. get_stats Garmin richiede `date`), o null. */
+export function singleDateKey(tool) {
+  const props = tool?.inputSchema?.properties;
+  if (!props || typeof props !== 'object') return null;
+  return Object.keys(props).find((key) => SINGLE_DATE_KEYS.includes(key.toLowerCase())) || null;
+}
+
+/**
+ * Argomenti da passare allo strumento: solo quelli che il suo schema dichiara,
+ * inclusi i campi `required` (una `date` obbligatoria non va mai omessa).
+ * options: { timezone, date } — date singola esplicita o oggi nel fuso atleta.
+ */
+export function argsForTool(tool, days, options = {}) {
   const window = Math.max(1, Math.min(90, Number(days) || DEFAULT_DAYS));
   const schema = tool?.inputSchema && typeof tool.inputSchema === 'object' ? tool.inputSchema : null;
   const props = schema?.properties && typeof schema.properties === 'object' ? schema.properties : {};
+  const required = new Set((Array.isArray(schema?.required) ? schema.required : []).map((k) => String(k).toLowerCase()));
   const findKey = (names) => Object.keys(props).find((key) => names.includes(key.toLowerCase())) || null;
+  const timezone = options.timezone || DEFAULT_TIMEZONE;
+  const today = isoDayInTimezone(0, timezone);
+  const args = {};
   const daysKey = findKey(['days', 'window', 'last']);
-  if (daysKey) return { [daysKey]: window };
-  const limitKey = findKey(['limit', 'count', 'size']);
-  if (limitKey) return { [limitKey]: window };
+  const limitKey = daysKey ? null : findKey(['limit', 'count', 'size']);
+  if (daysKey) args[daysKey] = window;
+  else if (limitKey) args[limitKey] = window;
   const startKey = findKey(['startdate', 'start_date', 'start', 'from', 'oldest']);
   const endKey = findKey(['enddate', 'end_date', 'end', 'to', 'newest']);
   if (startKey && endKey) {
-    const end = new Date();
-    const start = new Date(end.getTime() - window * 86400000);
-    return { [startKey]: start.toISOString().slice(0, 10), [endKey]: end.toISOString().slice(0, 10) };
+    args[startKey] = isoDayInTimezone(-window, timezone);
+    args[endKey] = today;
   }
-  return {};
+  const dateKey = singleDateKey(tool);
+  if (dateKey && (required.has(dateKey.toLowerCase()) || (!daysKey && !limitKey && !startKey))) {
+    args[dateKey] = options.date || today;
+  }
+  return args;
 }
 
 const WELLNESS_KEYS = ['sleepHours', 'sleepQuality', 'sleepScore', 'hrv', 'restingHr', 'weightKg', 'steps', 'stress', 'mood', 'fatigue', 'soreness', 'readiness', 'ctl', 'atl'];
@@ -389,16 +432,21 @@ function rowsArray(payload) {
   const firstArray = Object.values(payload).find((value) => Array.isArray(value));
   if (firstArray) return firstArray;
   if (payload.date || payload.day || payload.startdate || payload.start) return [payload];
+  // Oggetto singolo senza data (stats del giorno): sarà datato dal fallback del chiamante.
+  if (Object.values(payload).some((v) => typeof v === 'number')) return [payload];
   return [];
 }
 
 /** Righe di benessere da un risultato tools/call, con il conteggio delle righe scartate. */
-export function wellnessRowsFromToolResult(result, source = 'mcp') {
+export function wellnessRowsFromToolResult(result, source = 'mcp', fallbackDate = null) {
   const list = rowsArray(toolPayload(result));
   const byDate = new Map();
   let skipped = 0;
   list.slice(0, MAX_ROWS * 2).forEach((raw) => {
-    const row = wellnessRow(raw, source);
+    // Strumenti a data singola (get_stats): la risposta può non ripetere la data chiesta.
+    const withDate = fallbackDate && raw && typeof raw === 'object' && !Array.isArray(raw) && !DATE_KEYS.some((k) => Object.keys(raw).some((rk) => rk.toLowerCase() === k))
+      ? { date: fallbackDate, ...raw } : raw;
+    const row = wellnessRow(withDate, source);
     if (!row) { skipped += 1; return; }
     const previous = byDate.get(row.date) || { date: row.date, source };
     WELLNESS_KEYS.forEach((key) => {
@@ -416,7 +464,7 @@ export function wellnessRowsFromToolResult(result, source = 'mcp') {
  * Sincronizza un server MCP: scopre gli strumenti, chiama quello scelto nel range richiesto
  * e restituisce i giorni di benessere normalizzati. Errori espliciti, nessun dato inventato.
  */
-export async function syncMcpSource({ url, token, tool, days, source, fetchImpl } = {}) {
+export async function syncMcpSource({ url, token, tool, days, source, fetchImpl, timezone } = {}) {
   const target = normalizeMcpUrl(url);
   const toolName = String(tool || '').trim();
   if (!toolName) throw fail(400, 'Scegli lo strumento MCP da usare per il sync.');
@@ -424,11 +472,41 @@ export async function syncMcpSource({ url, token, tool, days, source, fetchImpl 
   const tools = await mcpTools(target, token, { fetchImpl });
   const def = tools.find((item) => item.name === toolName);
   if (!def) throw fail(404, `Strumento MCP non trovato su questo server: ${toolName}.`);
-  const args = argsForTool(def, window);
-  const result = await mcpCallTool(target, token, toolName, args, { fetchImpl });
-  const { rows, skipped, total } = wellnessRowsFromToolResult(result, source || 'mcp');
+  const tz = timezone || DEFAULT_TIMEZONE;
+  const dateKey = singleDateKey(def);
+  const baseArgs = argsForTool(def, window, { timezone: tz });
+  // Strumento a data singola senza range/days: una chiamata per giorno della finestra.
+  const perDay = Boolean(dateKey && dateKey in baseArgs && Object.keys(baseArgs).length === 1);
+  const dates = perDay
+    ? Array.from({ length: window }, (_, i) => isoDayInTimezone(-(window - 1 - i), tz))
+    : [null];
+  const byDate = new Map();
+  let skipped = 0;
+  let total = 0;
+  let lastError = null;
+  let succeeded = 0;
+  for (const date of dates) {
+    const args = date ? { ...baseArgs, [dateKey]: date } : baseArgs;
+    try {
+      const result = await mcpCallTool(target, token, toolName, args, { fetchImpl });
+      succeeded += 1;
+      const parsed = wellnessRowsFromToolResult(result, source || 'mcp', date);
+      skipped += parsed.skipped;
+      total += parsed.total;
+      parsed.rows.forEach((row) => {
+        const previous = byDate.get(row.date) || { date: row.date, source: source || 'mcp' };
+        WELLNESS_KEYS.forEach((key) => { if (row[key] !== null && row[key] !== undefined) previous[key] = row[key]; });
+        byDate.set(row.date, previous);
+      });
+    } catch (err) {
+      lastError = err;
+      if (!perDay) throw err;
+    }
+  }
+  const rows = [...byDate.values()].sort((a, b) => String(a.date).localeCompare(String(b.date))).slice(-MAX_ROWS);
   if (!rows.length) {
+    if (lastError && !succeeded) throw lastError;
     throw fail(422, `Lo strumento ${toolName} ha restituito ${total} element${total === 1 ? 'o' : 'i'}, nessuno con una data e almeno un valore di benessere riconoscibile (sonno, HRV, FC a riposo, readiness).`);
   }
-  return { fetchedAt: new Date().toISOString(), tool: toolName, days: window, args, rows, skipped, total, tools: tools.length };
+  return { fetchedAt: new Date().toISOString(), tool: toolName, days: window, args: baseArgs, rows, skipped, total, tools: tools.length };
 }

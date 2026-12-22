@@ -1205,10 +1205,10 @@ export default function App() {
           <div className="brand"><span className="mark">HAH</span><div><strong>Health Athlete</strong><span>AI HUB</span></div></div>
           <div className="top-right"><span className="pill">{modeLabel(mode)}</span><span className="pill">{me.demo ? 'Demo' : 'Account'}</span><button className="btn small" onClick={logout}>Esci</button></div>
         </header>
-        <nav className="tabs" aria-label="Sezioni" role="tablist" onKeyDown={tabKeyNav}>
-          {tabs.map(([id, label]) => <button key={id} id={`tab-${id}`} role="tab" aria-selected={tab === id} aria-controls={`panel-${id}`} tabIndex={tab === id ? 0 : -1} className={tab === id ? 'active' : ''} onClick={() => selectTab(id)}>{label}</button>)}
-        </nav>
       </div>
+      <nav className="tabs" aria-label="Sezioni" role="tablist" onKeyDown={tabKeyNav}>
+          {tabs.map(([id, label]) => <button key={id} id={`tab-${id}`} role="tab" aria-selected={tab === id} aria-controls={`panel-${id}`} tabIndex={tab === id ? 0 : -1} className={tab === id ? 'active' : ''} onClick={() => selectTab(id)}>{label}</button>)}
+      </nav>
       <main className="main">
         <Suspense fallback={<p className="hint" role="status">Carico la sezione…</p>}>
         {tab === 'today' && <div role="tabpanel" id="panel-today" aria-labelledby="tab-today"><TodayView state={state} save={saveState} toast={notify} onGoConnect={() => selectTab('connect')} /></div>}
