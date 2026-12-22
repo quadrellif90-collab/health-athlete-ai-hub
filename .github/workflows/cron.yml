@@ -1,0 +1,34 @@
+name: cron
+
+on:
+  schedule:
+    - cron: '30 2 * * *'
+    - cron: '30 17 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cron
+  cancel-in-progress: false
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Ping cron Health Athlete AI Hub
+        env:
+          HAAH_CRON_SECRET: ${{ secrets.HAAH_CRON_SECRET }}
+        run: |
+          set -eu
+          if [ -z "$HAAH_CRON_SECRET" ]; then echo "Secret HAAH_CRON_SECRET mancante"; exit 1; fi
+          WEEKLY=""
+          if [ "$(date -u +%u)" = "7" ] && [ "$(date -u +%H)" -ge 17 ]; then WEEKLY="?weekly=1"; fi
+          curl --fail-with-body --silent --show-error \
+            --max-time 240 --retry 3 --retry-delay 20 --retry-all-errors \
+            -X POST "https://health-athlete-ai-hub.onrender.com/api/cron${WEEKLY}" \
+            -H "Content-Type: application/json" \
+            -H "x-cron-key: ${HAAH_CRON_SECRET}" \
+            -d '{}'
