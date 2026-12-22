@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   normalizeMcpUrl, mcpProviderId, isMcpProvider, providerLabel,
   encodeMcpMeta, decodeMcpMeta, argsForTool,
-  wellnessRow, wellnessRowsFromToolResult, mcpTools, mcpCallTool, syncMcpSource
+  wellnessRow, wellnessRowsFromToolResult, mcpTools, mcpCallTool, syncMcpSource, selectWellnessTools
 } from '../server/mcp-sources.mjs';
 import { mergeIntervals } from '../server/providers.mjs';
 
@@ -308,4 +308,82 @@ test('forme Garmin get_stats: piatta, annidata, wrappata e senza data', () => {
   );
   assert.equal(unknown.rows.length, 0);
   assert.deepEqual(unknown.shapeKeys, ['campoStrano', 'altro', 'altro.interno']);
+});
+
+/** Server MCP finto con risultato diverso per strumento. */
+function stubMultiToolServer({ tools = [], results = {} } = {}) {
+  const calls = [];
+  const fetchImpl = async (url, options) => {
+    const message = JSON.parse(options.body);
+    calls.push(message);
+    if (message.method === 'initialize') return jsonResponse({ jsonrpc: '2.0', id: message.id, result: {} }, { 'mcp-session-id': 's1' });
+    if (message.method === 'notifications/initialized') return new Response('', { status: 202 });
+    if (message.method === 'tools/list') return jsonResponse({ jsonrpc: '2.0', id: message.id, result: { tools } });
+    const name = message.params.name;
+    const payload = typeof results[name] === 'function' ? results[name](message.params.arguments) : results[name];
+    if (payload === undefined) return jsonResponse({ jsonrpc: '2.0', id: message.id, error: { code: -32602, message: `strumento sconosciuto ${name}` } });
+    return jsonResponse({ jsonrpc: '2.0', id: message.id, result: { content: [{ type: 'text', text: JSON.stringify(payload) }] } });
+  };
+  return { fetchImpl, calls };
+}
+
+test('selezione strumenti benessere: dedicati prima, get_stats solo ripiego', () => {
+  const tools = [
+    { name: 'get_stats', inputSchema: { properties: { date: {} }, required: ['date'] } },
+    { name: 'get_activities', inputSchema: { properties: { days: {} } } },
+    { name: 'get_sleep_summary', inputSchema: { properties: { date: {} }, required: ['date'] } },
+    { name: 'get_hrv_data', inputSchema: { properties: { start_date: {}, end_date: {} } } },
+    { name: 'get_heart_rate', inputSchema: { properties: { date: {} }, required: ['date'] } },
+    { name: 'get_training_readiness', inputSchema: { properties: { date: {} }, required: ['date'] } },
+    { name: 'get_sleep_detail', inputSchema: { properties: { activity_id: {} }, required: ['activity_id'] } }
+  ];
+  const { wellness, fallback } = selectWellnessTools(tools, 'get_stats');
+  assert.deepEqual(wellness.map((t) => t.name), ['get_sleep_summary', 'get_hrv_data', 'get_heart_rate', 'get_training_readiness']);
+  assert.equal(fallback.name, 'get_stats', 'get_stats salvato resta solo ripiego');
+  assert.ok(!wellness.some((t) => t.name === 'get_sleep_detail'), 'required ignoto (activity_id): non chiamabile');
+});
+
+test('sync Garmin-like: sonno e HRV dedicati fusi per data, get_stats non chiamato', async () => {
+  const tools = [
+    { name: 'get_stats', inputSchema: { properties: { date: {} }, required: ['date'] } },
+    { name: 'get_sleep_data', inputSchema: { properties: { date: {} }, required: ['date'] } },
+    { name: 'get_hrv', inputSchema: { properties: { days: {} } } }
+  ];
+  const { fetchImpl, calls } = stubMultiToolServer({
+    tools,
+    results: {
+      get_stats: ({ date }) => ({ date, distance_meters: 12000, total_calories: 2400, active_calories: 600 }),
+      get_sleep_data: ({ date }) => ({ calendarDate: date, dailySleepDTO: { sleepTimeSeconds: 27000 } }),
+      get_hrv: [{ date: '2026-12-21', lastNightAvg: 58 }, { date: '2026-12-22', lastNightAvg: 61 }]
+    }
+  });
+  const out = await syncMcpSource({ url: 'https://example.com/mcp', token: 'tok', tool: 'get_stats', days: 3, source: 'mcp:garmin', fetchImpl, timezone: 'Europe/Rome' });
+  const called = calls.filter((m) => m.method === 'tools/call').map((m) => m.params.name);
+  assert.ok(!called.includes('get_stats'), 'con strumenti benessere presenti get_stats non viene chiamato');
+  assert.deepEqual([...new Set(called)].sort(), ['get_hrv', 'get_sleep_data']);
+  assert.deepEqual(out.toolsUsed.sort(), ['get_hrv', 'get_sleep_data']);
+  const fused = out.rows.find((row) => row.hrv === 61);
+  assert.ok(fused, 'riga HRV presente');
+  const sleepRow = out.rows.find((row) => row.sleepHours === 7.5);
+  assert.ok(sleepRow, 'riga sonno presente');
+  const sameDay = out.rows.filter((row) => row.date === fused.date);
+  assert.equal(sameDay.length, 1, 'una sola riga per data dopo la fusione');
+});
+
+test('solo get_stats attività: errore italiano chiaro con strumenti provati', async () => {
+  const tools = [{ name: 'get_stats', inputSchema: { properties: { date: {} }, required: ['date'] } }];
+  const { fetchImpl } = stubMultiToolServer({
+    tools,
+    results: { get_stats: ({ date }) => ({ date, distance_meters: 9000, total_calories: 2300, active_calories: 500 }) }
+  });
+  await assert.rejects(
+    () => syncMcpSource({ url: 'https://example.com/mcp', token: 'tok', tool: 'get_stats', days: 2, source: 'mcp:garmin', fetchImpl, timezone: 'Europe/Rome' }),
+    (err) => {
+      assert.equal(err.status, 422);
+      assert.match(err.message, /Strumenti provati: get_stats/);
+      assert.match(err.message, /statistiche attività \(distanza, calorie\)/);
+      assert.match(err.detail, /distance_meters/);
+      return true;
+    }
+  );
 });

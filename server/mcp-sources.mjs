@@ -9,7 +9,7 @@ import { isoDayInTimezone, DEFAULT_TIMEZONE } from './timezone.mjs';
 import { logEvent } from './observability.mjs';
 
 const PROTOCOL_VERSION = '2025-03-26';
-const CLIENT_INFO = { name: 'health-athlete-ai-hub', version: '0.9.2' };
+const CLIENT_INFO = { name: 'health-athlete-ai-hub', version: '0.9.3' };
 const DEFAULT_DAYS = 14;
 const MAX_ROWS = 120;
 
@@ -502,57 +502,186 @@ export function wellnessRowsFromToolResult(result, source = 'mcp', fallbackDate 
 }
 
 /**
- * Sincronizza un server MCP: scopre gli strumenti, chiama quello scelto nel range richiesto
- * e restituisce i giorni di benessere normalizzati. Errori espliciti, nessun dato inventato.
+ * Selezione strumenti di benessere da un server MCP.
+ * Diagnosi reale (Garmin missingmcp, 2026-12-22): `get_stats` restituisce sole
+ * chiavi attività `date,distance_meters,total_calories,active_calories` — è uno
+ * strumento di statistiche attività, non di benessere. Il sync deve quindi
+ * preferire strumenti dedicati (sonno/HRV/FC/readiness/riepilogo giornaliero),
+ * chiamarne più di uno e fondere le righe per data; `get_stats` e simili
+ * restano solo ripiego. Distanza/calorie giornaliere non hanno campi nel
+ * modello wellness: vengono ignorate, dichiarato, non inventate altrove.
  */
-export async function syncMcpSource({ url, token, tool, days, source, fetchImpl, timezone } = {}) {
-  const target = normalizeMcpUrl(url);
-  const toolName = String(tool || '').trim();
-  if (!toolName) throw fail(400, 'Scegli lo strumento MCP da usare per il sync.');
-  const window = Math.max(1, Math.min(90, Number(days) || DEFAULT_DAYS));
-  const tools = await mcpTools(target, token, { fetchImpl });
-  const def = tools.find((item) => item.name === toolName);
-  if (!def) throw fail(404, `Strumento MCP non trovato su questo server: ${toolName}.`);
-  const tz = timezone || DEFAULT_TIMEZONE;
+const WELLNESS_TOOL_CATEGORIES = [
+  { id: 'sleep', pattern: /sleep/ },
+  { id: 'hrv', pattern: /hrv/ },
+  { id: 'heart', pattern: /heart_?rate|resting_?hr|\brhr\b/ },
+  { id: 'readiness', pattern: /training_?readiness|readiness|body_?battery|recovery/ },
+  { id: 'wellness', pattern: /wellness|daily_?summary|health_?summary|daily_?health|health_?data|daily_?metrics/ },
+  { id: 'weight', pattern: /weight|body_?composition/ }
+];
+const NON_WELLNESS_TOOL = /activit|workout|exercise|segment|gear|device|profile|calendar|event|route|course|challenge|badge|nutrition|food|strength|training_?load|_stats$|^get_stats$/;
+const KNOWN_ARG_KEYS = new Set([
+  ...SINGLE_DATE_KEYS,
+  'days', 'window', 'last', 'limit', 'count', 'size',
+  'startdate', 'start_date', 'start', 'from', 'oldest',
+  'enddate', 'end_date', 'end', 'to', 'newest', 'timezone', 'tz'
+]);
+const MAX_WELLNESS_TOOLS = 6;
+const MAX_TOOL_CALLS = 72;
+
+function toolCategory(name) {
+  const normalized = String(name || '').toLowerCase();
+  if (NON_WELLNESS_TOOL.test(normalized) && !/sleep|hrv|readiness|recovery|wellness/.test(normalized)) return null;
+  return WELLNESS_TOOL_CATEGORIES.find((category) => category.pattern.test(normalized))?.id || null;
+}
+
+/** Chiamabile con gli argomenti che sappiamo costruire: nessun required ignoto (es. activity_id). */
+function isCallableTool(tool) {
+  const required = Array.isArray(tool?.inputSchema?.required) ? tool.inputSchema.required : [];
+  return required.every((key) => KNOWN_ARG_KEYS.has(String(key).toLowerCase()));
+}
+
+function toolScore(tool) {
+  const name = String(tool?.name || '').toLowerCase();
+  const props = Object.keys(tool?.inputSchema?.properties || {}).map((k) => k.toLowerCase());
+  let score = 0;
+  if (/^get_/.test(name)) score += 2;
+  if (/summary|daily|history|range/.test(name)) score += 2;
+  // Range/days in una chiamata batte la data singola ripetuta per giorno.
+  if (props.some((k) => ['days', 'window', 'last', 'limit', 'startdate', 'start_date', 'start', 'from', 'oldest'].includes(k))) score += 3;
+  if (/list|detail|raw/.test(name)) score -= 1;
+  return score - name.length / 100;
+}
+
+/**
+ * Strumenti di benessere da chiamare (uno per categoria, max 6) e ripiego.
+ * Lo strumento salvato/preferito: se è di benessere viene incluso per primo,
+ * altrimenti (es. get_stats) è solo il ripiego.
+ */
+export function selectWellnessTools(tools, preferredTool) {
+  const list = (Array.isArray(tools) ? tools : []).filter((tool) => tool?.name && isCallableTool(tool));
+  const preferred = list.find((tool) => tool.name === String(preferredTool || '').trim()) || null;
+  const byCategory = new Map();
+  list.forEach((tool) => {
+    const category = toolCategory(tool.name);
+    if (!category) return;
+    const current = byCategory.get(category);
+    if (!current || toolScore(tool) > toolScore(current)) byCategory.set(category, tool);
+  });
+  let wellness = WELLNESS_TOOL_CATEGORIES.map((category) => byCategory.get(category.id)).filter(Boolean);
+  if (preferred && toolCategory(preferred.name)) {
+    wellness = [preferred, ...wellness.filter((tool) => tool.name !== preferred.name)];
+  }
+  wellness = wellness.slice(0, MAX_WELLNESS_TOOLS);
+  const fallback = preferred && !wellness.some((tool) => tool.name === preferred.name)
+    ? preferred
+    : list.find((tool) => /_stats$|^get_stats$|daily|summary|health/.test(tool.name.toLowerCase()) && !wellness.some((w) => w.name === tool.name)) || null;
+  return { wellness, fallback, preferred };
+}
+
+/** Chiama uno strumento sulla finestra (per giorno se a data singola) e fonde le righe. */
+async function callToolWindow(target, token, def, { window, tz, source, fetchImpl, byDate, stats }) {
   const dateKey = singleDateKey(def);
   const baseArgs = argsForTool(def, window, { timezone: tz });
-  // Strumento a data singola senza range/days: una chiamata per giorno della finestra.
   const perDay = Boolean(dateKey && dateKey in baseArgs && Object.keys(baseArgs).length === 1);
   const dates = perDay
     ? Array.from({ length: window }, (_, i) => isoDayInTimezone(-(window - 1 - i), tz))
     : [null];
-  const byDate = new Map();
-  let skipped = 0;
-  const shapeKeys = new Set();
-  let total = 0;
-  let lastError = null;
   let succeeded = 0;
+  let lastError = null;
+  let rowsFound = 0;
   for (const date of dates) {
     const args = date ? { ...baseArgs, [dateKey]: date } : baseArgs;
     try {
-      const result = await mcpCallTool(target, token, toolName, args, { fetchImpl });
+      const result = await mcpCallTool(target, token, def.name, args, { fetchImpl });
       succeeded += 1;
-      const parsed = wellnessRowsFromToolResult(result, source || 'mcp', date);
-      skipped += parsed.skipped;
-      (parsed.shapeKeys || []).forEach((k) => shapeKeys.add(k));
-      total += parsed.total;
+      const parsed = wellnessRowsFromToolResult(result, source, date);
+      stats.skipped += parsed.skipped;
+      stats.total += parsed.total;
+      (parsed.shapeKeys || []).forEach((k) => stats.shapeKeys.add(k));
       parsed.rows.forEach((row) => {
-        const previous = byDate.get(row.date) || { date: row.date, source: source || 'mcp' };
+        rowsFound += 1;
+        const previous = byDate.get(row.date) || { date: row.date, source };
         WELLNESS_KEYS.forEach((key) => { if (row[key] !== null && row[key] !== undefined) previous[key] = row[key]; });
         byDate.set(row.date, previous);
       });
     } catch (err) {
+      if (err?.status === 401) throw err;
       lastError = err;
-      if (!perDay) throw err;
+      if (!perDay) break;
     }
+  }
+  return { succeeded, lastError, rowsFound, args: baseArgs };
+}
+
+/**
+ * Sincronizza un server MCP: scopre gli strumenti, chiama quelli di benessere
+ * dedicati fondendo le righe per data (ripiego: strumento salvato, es. get_stats)
+ * e restituisce i giorni normalizzati. Errori espliciti, nessun dato inventato.
+ */
+export async function syncMcpSource({ url, token, tool, days, source, fetchImpl, timezone } = {}) {
+  const target = normalizeMcpUrl(url);
+  const toolName = String(tool || '').trim();
+  const window = Math.max(1, Math.min(90, Number(days) || DEFAULT_DAYS));
+  const tools = await mcpTools(target, token, { fetchImpl });
+  const { wellness, fallback, preferred } = selectWellnessTools(tools, toolName);
+  if (toolName && !preferred && !wellness.length) {
+    throw fail(404, `Strumento MCP non trovato su questo server: ${toolName}.`);
+  }
+  if (!wellness.length && !fallback) {
+    throw fail(422, 'Questo server MCP non espone strumenti di benessere riconoscibili (sonno, HRV, FC a riposo, readiness): scegli un altro server o strumento da Integrazioni.');
+  }
+  const tz = timezone || DEFAULT_TIMEZONE;
+  const src = source || 'mcp';
+  const byDate = new Map();
+  const stats = { skipped: 0, total: 0, shapeKeys: new Set() };
+  const tried = [];
+  const used = [];
+  let lastError = null;
+  let succeeded = 0;
+  // Budget chiamate: più strumenti a data singola = finestra per strumento ridotta.
+  const perDayCount = wellness.filter((def) => {
+    const args = argsForTool(def, window, { timezone: tz });
+    const key = singleDateKey(def);
+    return key && key in args && Object.keys(args).length === 1;
+  }).length;
+  const toolWindow = perDayCount > 1 ? Math.max(7, Math.min(window, Math.floor(MAX_TOOL_CALLS / perDayCount))) : window;
+  const queue = [...wellness];
+  if (fallback && !wellness.length) queue.push(fallback);
+  for (const def of queue) {
+    tried.push(def.name);
+    const out = await callToolWindow(target, token, def, { window: toolWindow, tz, source: src, fetchImpl, byDate, stats });
+    succeeded += out.succeeded;
+    if (out.lastError) lastError = out.lastError;
+    if (out.rowsFound) used.push(def.name);
+  }
+  // Benessere dedicato senza righe: un tentativo col ripiego prima di dichiarare errore.
+  if (!byDate.size && fallback && !tried.includes(fallback.name)) {
+    tried.push(fallback.name);
+    const out = await callToolWindow(target, token, fallback, { window, tz, source: src, fetchImpl, byDate, stats });
+    succeeded += out.succeeded;
+    if (out.lastError) lastError = out.lastError;
+    if (out.rowsFound) used.push(fallback.name);
   }
   const rows = [...byDate.values()].sort((a, b) => String(a.date).localeCompare(String(b.date))).slice(-MAX_ROWS);
   if (!rows.length) {
-    if (lastError && !succeeded) throw lastError;
     // Diagnostica sicura: sole chiavi degli elementi, mai valori personali.
-    const keys = [...shapeKeys].slice(0, 80).join(',').slice(0, 280);
-    logEvent('warn', 'mcp-sync-forma-non-riconosciuta', { tool: toolName, total, keys });
-    throw fail(422, `Lo strumento ${toolName} ha restituito ${total} element${total === 1 ? 'o' : 'i'}, nessuno con una data e almeno un valore di benessere riconoscibile (sonno, HRV, FC a riposo, readiness).`, `chiavi elementi: ${keys}`);
+    const keys = [...stats.shapeKeys].slice(0, 80).join(',').slice(0, 280);
+    logEvent('warn', 'mcp-sync-forma-non-riconosciuta', { tool: tried.join('+'), total: stats.total, keys });
+    if (lastError && !succeeded) {
+      throw fail(lastError.status || 502, `${lastError.message} Strumenti provati: ${tried.join(', ')}.`, lastError.detail);
+    }
+    throw fail(422, `Nessuno strumento di benessere ha restituito un dato riconoscibile (sonno, HRV, FC a riposo, readiness) su ${stats.total} elementi. Strumenti provati: ${tried.join(', ')}. Se il server espone solo statistiche attività (distanza, calorie), collega un server con sonno/HRV o scegli un altro strumento da Integrazioni.`, `chiavi elementi: ${keys}`);
   }
-  return { fetchedAt: new Date().toISOString(), tool: toolName, days: window, args: baseArgs, rows, skipped, total, tools: tools.length };
+  return {
+    fetchedAt: new Date().toISOString(),
+    tool: used[0] || tried[0],
+    toolsUsed: used,
+    triedTools: tried,
+    days: window,
+    rows,
+    skipped: stats.skipped,
+    total: stats.total,
+    tools: tools.length
+  };
 }

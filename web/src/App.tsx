@@ -910,7 +910,7 @@ function McpSourcesCard({ toast, onRefresh }: { toast: (s: string) => void; onRe
   return (
     <article className="card mcp-sources">
       <div className="card-head"><span className="kicker">Server MCP</span><span className={`pill${sources.length ? ' good' : ''}`}>{sources.length ? `${sources.length} collegati` : 'Nessuno'}</span></div>
-      <p className="hint">Collega un server MCP remoto con sonno, HRV, FC a riposo o readiness: il server chiama lo strumento scelto e unisce i giorni ai tuoi dati. I valori già forniti da Intervals.icu non vengono sovrascritti, i campi mancanti sì.</p>
+      <p className="hint">Collega un server MCP remoto con sonno, HRV, FC a riposo o readiness: al sync vengono chiamati gli strumenti di benessere dedicati del server (sonno, HRV, FC, readiness) e i giorni vengono fusi per data. Le statistiche attività (distanza, calorie) non bastano. I valori già forniti da Intervals.icu non vengono sovrascritti, i campi mancanti sì.</p>
       <p className="hint">Serve un server raggiungibile in https. Se usa OAuth 2.1, scegli «Accedi con OAuth»: la pagina di accesso si apre sul server. Il token o la API key servono per i server protetti da chiave.</p>
       {loading ? <p className="empty-mini">Carico le sorgenti…</p> : sources.length ? sources.map((s: Any) => (
         <div className="link-row" key={s.provider}>

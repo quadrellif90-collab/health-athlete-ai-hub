@@ -21,7 +21,7 @@ import { isAuthorizedCronRequest } from './server/cron-security.mjs';
 import { isJsonContentType, isSameOriginRequest, requestOrigin } from './server/http-security.mjs';
 import { withGraphQLContext, setGraphQLAccessToken, withGraphQLAdmin } from './server/nhost-graphql.mjs';
 import { syncIntervals, mergeIntervals, addTombstone, foodLookup, weatherLookup, intervalsActivityStreams, intervalsPushEvent, intervalsDeleteEvent } from './server/providers.mjs';
-import { syncMcpSource, mcpTools, normalizeMcpUrl, mcpProviderId, isMcpProvider, encodeMcpMeta, decodeMcpMeta, providerLabel } from './server/mcp-sources.mjs';
+import { syncMcpSource, mcpTools, selectWellnessTools, normalizeMcpUrl, mcpProviderId, isMcpProvider, encodeMcpMeta, decodeMcpMeta, providerLabel } from './server/mcp-sources.mjs';
 import { discoverMcpOAuth, registerOAuthClient, buildAuthorizeUrl, exchangeOAuthCode, refreshOAuthToken, pkcePair, sealState, openState, serializeTokenBlob, parseTokenBlob, expiresAtFrom, tokenNeedsRefresh } from './server/mcp-oauth.mjs';
 import { buildContext, chatWithProvider, localCoach, validateProviderBase } from './server/llm.mjs';
 import { activityAnalysis, analysisSummary, compareWorkoutSteps, compareActivityInstances, earlierWorkoutInstance, completedIntervalBests, workoutIntervalPerformanceTrend, workoutCompletionConsistency, recentMedianComparison, measuredWorkoutTemplate, withPersonalRecordFlags, bestEffortTables, bestEffortRangeComparison, seasonMedianWorkPower, lowPowerSessionCount, fatigueNote, weeklyLoadBars } from './server/analysis.mjs';
@@ -63,7 +63,7 @@ const RECAP_FROM = process.env.RECAP_FROM || 'Health Athlete AI Hub <onboarding@
 const SESSION_COOKIE = 'hah_session';
 const SESSION_MAX_AGE = SESSION_MAX_AGE_SECONDS;
 const ALLOWED_SCOPES = ['activities', 'wellness', 'nutrition', 'notes', 'chat', 'plans'];
-const APP_VERSION = '0.9.2';
+const APP_VERSION = '0.9.3';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -356,10 +356,15 @@ async function saveMcpCredential(userId, provider, conn, secret) {
     lastError: conn.lastError || null
   });
 }
-/** Strumento MCP più adatto al benessere quando l'utente non ne sceglie uno. */
+/**
+ * Strumento MCP salvato alla connessione: il primo di benessere dedicato
+ * (sonno/HRV/FC/readiness), mai statistiche attività tipo get_stats se esiste
+ * un'alternativa. Al sync la selezione multi-strumento avviene comunque in
+ * syncMcpSource sulla lista completa.
+ */
 function defaultMcpTool(tools) {
-  const preferred = /sleep|health|readiness|recovery|wellness|stats|daily|summary/i;
-  return ((Array.isArray(tools) ? tools : []).find((tool) => preferred.test(tool.name)) || tools?.[0])?.name || null;
+  const { wellness, fallback } = selectWellnessTools(tools);
+  return wellness[0]?.name || fallback?.name || tools?.[0]?.name || null;
 }
 /** Access token valido per la sorgente, rinnovandolo se è OAuth e sta per scadere. */
 async function mcpAccessToken(userId, provider, conn, stored) {
@@ -429,7 +434,7 @@ async function runMcpSync(userId, provider, options = {}) {
       startedAt,
       trigger,
       range,
-      resources: [{ resource: tool, ok: true, imported: data.rows.length, error: null }]
+      resources: [{ resource: (data.toolsUsed?.length ? data.toolsUsed.join('+') : tool), ok: true, imported: data.rows.length, error: null }]
     });
     return { ok: true, runId, status: 'ok', trigger, state: merged, counts, range, rows: data.rows.length, skipped: data.skipped, tool };
   } catch (err) {
