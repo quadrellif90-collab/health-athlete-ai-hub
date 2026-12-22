@@ -4,7 +4,7 @@ Documento per chi riprende il progetto da un computer (o da un altro agente). De
 
 - Repository: `quadrellif90-collab/health-athlete-ai-hub`
 - Branch di lavoro: `health-athlete-ai-hub`
-- Deploy: fuori da FreeMilk (preview de-pubblicato, verificato 2026-12-22); hosting Docker da scegliere (Render/Koyeb), vedi §5 Deploy.
+- Deploy: **online su Render Free** dal 2026-12-22: https://health-athlete-ai-hub.onrender.com (Docker, Francoforte, branch `health-athlete-ai-hub`, auto-deploy a ogni push, spin-down dopo 15 min di inattività). FreeMilk abbandonato (preview de-pubblicato). Nhost resta backend Auth+GraphQL. Vedi §5 Deploy.
 - Stack: Node 22 senza dipendenze + SPA React/Vite/TypeScript + Nhost (GraphQL/Auth) + Docker multi-stage. Tutto free, nessun abbonamento.
 - Lingua dell’interfaccia: italiano. Roadmap: **73 di 76 fatte**, 3 rimaste (elencate sotto).
 
@@ -205,7 +205,7 @@ Il Dockerfile fa: `verify` (check + test) → `web` (install + build) → runtim
 
 ### Deploy
 
-- Hosting Docker (Render con `render.yaml`, oppure Koyeb): usa il `Dockerfile`, branch `health-athlete-ai-hub`, health check `/api/health`, porta da `PORT` iniettata dall'host. Imposta le variabili di `.env.example` come segreti del servizio: obbligatorie `NHOST_SUBDOMAIN` (o URL espliciti), `NHOST_GRAPHQL_ADMIN_SECRET`, `TOKEN_ENCRYPTION_KEY`/`_OVERRIDE` (stessa chiave già usata, altrimenti token cifrati illeggibili) e `APP_URL` = origine HTTPS pubblica. Prima del primo login aggiungi `<APP_URL>/auth/callback` agli URL di redirect consentiti in Nhost Auth. I segreti vanno copiati a mano dal key manager FreeMilk/Nhost nelle env dell'host, mai in chat/repo. Cron notturno/recap in-process: su host free con scale-to-zero serve un ping esterno (es. cron-job.org) su `POST /api/cron` con header `x-cron-key` (`CRON_SECRET` ≥32) nelle finestre 03–05 e domenica 18+ Europe/Rome (container con `TZ=Europe/Rome`).
+- Produzione Render Free (servizio `health-athlete-ai-hub`, Docker da `Dockerfile`, branch `health-athlete-ai-hub`, health check `/api/health`, porta da `PORT` iniettata dall'host, `TZ=Europe/Rome`): env impostate sul servizio — `NHOST_SUBDOMAIN`, `NHOST_REGION=eu-central-1`, `NHOST_GRAPHQL_ADMIN_SECRET` (segreto admin Nhost ruotato il 2026-12-22 perché FreeMilk era offline e i segreti Nhost sono write-only), `TOKEN_ENCRYPTION_KEY`/`CRON_SECRET`/`MCP_TOKEN_SECRET` generati da Render (valori mai in chat/repo), `APP_URL=https://health-athlete-ai-hub.onrender.com`. Nhost Auth: Client URL = dominio Render, redirect consentito `https://health-athlete-ai-hub.onrender.com/auth/callback` (vecchi URL FreeMilk ancora in elenco, innocui). Nuova chiave di cifratura = token provider cifrati vecchi illeggibili: ricollegare Intervals/MCP e reinserire chiavi AI. Cron notturno/recap in-process: con spin-down serve ping esterno (es. cron-job.org) su `POST /api/cron` con header `x-cron-key` nelle finestre 03–05 e domenica 18+ Europe/Rome. Regola di allineamento (Filippo, 2026-12-22): a ogni modifica allineare sempre repo, host, database/auth, env, URL/redirect e documenti, e verificare che tutto sia ok (`/api/health`, `/api/config`) prima di consegnare.
 - GitHub Actions: `.github/workflows/checks.yml` esegue server check/test e build web a ogni push su `health-athlete-ai-hub`/`main` e su pull request.
 
 ### Cosa non committare

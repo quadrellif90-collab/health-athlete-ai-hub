@@ -6,7 +6,7 @@ Prima di modificare codice leggi [docs/HANDOFF.md](docs/HANDOFF.md): contiene st
 
 ## Regole rapide
 
-- **Stack**: Node 22 senza dipendenze per il server (`server.mjs` + moduli puri in `server/`), SPA React + Vite + TypeScript in `web/` (build in `web/dist`), Nhost (GraphQL + Auth), Hasura metadata e migrazioni in `nhost/`, `Dockerfile` multi-stage per hosting Docker (Render/Koyeb).
+- **Stack**: Node 22 senza dipendenze per il server (`server.mjs` + moduli puri in `server/`), SPA React + Vite + TypeScript in `web/` (build in `web/dist`), Nhost (GraphQL + Auth), Hasura metadata e migrazioni in `nhost/`, `Dockerfile` multi-stage; produzione su Render Free (https://health-athlete-ai-hub.onrender.com, branch `health-athlete-ai-hub`).
 - **Non committare segreti**: `.env`, `.env.*` (tranne `.env.example`), chiavi, token. Il browser non deve mai ricevere API key, token provider o segreti cifrati: passano solo dal server.
 - **Logica pura e testata**: i moduli `server/*.mjs` e `web/src/*.mjs` senza I/O hanno test in `tests/` con `node:test`. Aggiungi o aggiorna i test quando cambi quella logica.
 - **UI**: componenti in `web/src/App.tsx`, `web/src/views-extra.tsx`, `web/src/recipes.tsx`, `web/src/recovery.tsx`; stili in `web/src/styles.css`; testi in italiano, apostrofi tipografici `’` dove già usati.
@@ -39,7 +39,7 @@ docker build -t health-athlete-ai-hub .
 docker run --rm -p 8080:8080 health-athlete-ai-hub
 ```
 
-La produzione richiede `TOKEN_ENCRYPTION_KEY_OVERRIDE` o `TOKEN_ENCRYPTION_KEY` (32 byte), `NHOST_GRAPHQL_ADMIN_SECRET` e `APP_URL` HTTPS stabile. Vedi `.env.example`.
+La produzione richiede `TOKEN_ENCRYPTION_KEY_OVERRIDE` o `TOKEN_ENCRYPTION_KEY` (32 byte hex/base64 oppure segreto casuale ≥32 caratteri derivato con SHA-256), `NHOST_GRAPHQL_ADMIN_SECRET` e `APP_URL` HTTPS stabile. Vedi `.env.example`.
 
 ## Cosa resta da fare
 
@@ -51,10 +51,14 @@ Roadmap: 73 di 76 fatte (ex FreeMilk, ora in docs/HANDOFF.md). Restano tre funzi
 
 Non avviarle senza richiesta esplicita dell’utente. Il passaggio di consegne contiene anche i limiti noti e i prossimi passi suggeriti (OAuth reale Garmin/WHOOP, self-hosting MissingMCP, eliminazione account, ecc.).
 
+## Allineamento servizi (regola di Filippo, 2026-12-22)
+
+A ogni modifica allinea sempre ogni servizio collegato — repository/GitHub, host (Render), database/auth (Nhost), variabili d'ambiente, URL/redirect, documentazione (README/HANDOFF) e memoria — e controlla che tutto sia ok prima di consegnare: test e build verdi, deploy verificato dall'esterno (`/api/health`, `/api/config`), nessun documento o impostazione rimasto indietro rispetto al codice. Se un pezzo non è verificabile, dichiaralo esplicitamente invece di darlo per allineato.
+
 ## Verifica prima di consegnare
 
 - `npm run check && npm test`
 - `cd web && npm run build`
 - Se tocchi `server.mjs` o Nhost: verifica anche il flusso con un account vero o due account usa-e-getta, senza usare dati reali.
 - Se tocchi UI: controlla almeno una volta a 390–430 px di larghezza, con tastiera e safe area iOS.
-- Non lasciare il preview rotto: l’ultimo publish di questo repository è riuscito con i controlli e il build web.
+- Non lasciare la produzione rotta: dopo ogni push sul branch `health-athlete-ai-hub` Render redeploya da solo; verifica `/api/health` e `/api/config` su https://health-athlete-ai-hub.onrender.com.
