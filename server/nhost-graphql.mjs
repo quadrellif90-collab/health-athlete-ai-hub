@@ -5,9 +5,9 @@ const requestContext = new AsyncLocalStorage();
 export function graphqlEndpoint() {
   const explicit = (process.env.NHOST_GRAPHQL_URL || '').trim();
   if (explicit) return explicit.replace(/\/+$/, '');
-  const subdomain = (process.env.NHOST_SUBDOMAIN || 'rvjmvzijhcbtxsudsevy').trim();
+  const subdomain = (process.env.NHOST_SUBDOMAIN || 'wdukfxgmwpidufhycjyd').trim();
   const region = (process.env.NHOST_REGION || 'eu-central-1').trim();
-  return `https://${subdomain}.graphql.${region}.nhost.run/v1/graphql`;
+  return `https://${subdomain}.graphql.${region}.nhost.run/v1`;
 }
 
 export function withGraphQLContext(callback) {

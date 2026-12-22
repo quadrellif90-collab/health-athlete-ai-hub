@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { api, loadConfig, demoLogin, exchangeNhostCallback, getToken, setToken, googleLoginUrl, type Config } from './api';
-import { WeekPlanPanel, WorkoutBuilder, AnalysisPanel, StrengthPanel, NutritionPlanPanel, CoachBoard, WeatherCard } from './views-extra';
+import { WeekPlanPanel, WeekReviewPage, WeekArchivePanel, WorkoutBuilder, AnalysisPanel, StrengthPanel, NutritionPlanPanel, CoachBoard, WeatherCard } from './views-extra';
+import { RecipesPanel } from './recipes';
+import { RecoveryPanel } from './recovery';
 
 type Any = Record<string, any>;
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -9,6 +11,19 @@ const addDays = (s: string, n: number) => { const d = new Date(s + 'T12:00:00');
 const fmt = (v: any, digits = 0) => v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? '—' : new Intl.NumberFormat('it-IT', { maximumFractionDigits: digits }).format(Number(v));
 const dateIt = (s: string) => { try { return new Intl.DateTimeFormat('it-IT', { weekday: 'short', day: 'numeric', month: 'short' }).format(new Date(s + 'T12:00:00')); } catch { return s; } };
 const sportOf = (a: Any) => a.sportGroup || a.group || 'Altro';
+const MODE_LABELS: Record<string, string> = { solo: 'Solo', ai: 'Coach AI', coach: 'Coach umano', team: 'Squadra' };
+const modeLabel = (mode: string) => MODE_LABELS[mode] || mode;
+const categoryLabel = (value: any) => ({ WORKOUT: 'Allenamento', RACE_A: 'Gara A', RACE_B: 'Gara B', RACE_C: 'Gara C', SICK: 'Malattia', INJURED: 'Infortunio', HOLIDAY: 'Ferie', NOTE: 'Nota' } as Record<string, string>)[String(value || '').toUpperCase()] || String(value || 'Allenamento');
+function tabKeyNav(event: KeyboardEvent<HTMLDivElement>) {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+  const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+  const current = tabs.indexOf(document.activeElement as HTMLButtonElement);
+  if (current < 0) return;
+  event.preventDefault();
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (current + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+  tabs[next].focus();
+  tabs[next].click();
+}
 
 function wellness(state: Any): Any[] {
   return Array.isArray(state?.intervals?.wellness) ? [...state.intervals.wellness].sort((a, b) => String(a.date).localeCompare(String(b.date))) : [];
@@ -58,11 +73,12 @@ function todayMeals(state: Any) {
   return { meals, kcal: Math.round(t.kcal), protein: Math.round(t.protein), carbs: Math.round(t.carbs), fat: Math.round(t.fat), waterMl: Number(day.waterMl) || 0 };
 }
 function targets(state: Any) {
+  const profile = state?.profile || {};
   const wt = weightOf(state);
-  const weight = wt?.kg ?? (Number(state?.profile?.weightKg) || 75);
-  const height = Number(state?.profile?.heightCm) || 175;
-  const age = new Date().getFullYear() - (Number(state?.profile?.birthYear) || 1990);
-  const bmr = Math.max(900, Math.round(10 * weight + 6.25 * height - 5 * age + 5));
+  const weight = wt?.kg ?? (Number(profile.weightKg) || 75);
+  const height = Number(profile.heightCm) || 175;
+  const age = Math.min(100, Math.max(10, new Date().getFullYear() - (Number(profile.birthYear) || 1990)));
+  const bmr = Math.max(900, Math.round(10 * weight + 6.25 * height - 5 * age + (profile.sex === 'F' ? -161 : 5)));
   const evs = todayEvents(state);
   const load = evs.reduce((s, e) => s + (Number(e.load) || 0), 0);
   const goal = state?.diet?.goal || 'performance';
@@ -136,6 +152,83 @@ function sleepStatus(state: Any) {
   return { avg7: Math.round((rows.reduce((s, x) => s + x, 0) / rows.length) * 10) / 10, n: rows.length };
 }
 
+function parsePaceValue(input: string): number | null {
+  const text = input.trim();
+  if (!text) return null;
+  const match = text.match(/^(\d{1,2}):([0-5]\d)$/);
+  if (!match) return Number.NaN;
+  const seconds = Number(match[1]) * 60 + Number(match[2]);
+  return seconds > 0 ? seconds : Number.NaN;
+}
+
+/** Profilo atleta: dati usati per calorie, potenza, FC e passo. */
+function ProfileCard({ state, save, toast }: { state: Any; save: (s: Any) => Promise<void>; toast: (s: string) => void }) {
+  const profile = state?.profile || {};
+  const [sex, setSex] = useState(profile.sex === 'F' ? 'F' : 'M');
+  const [birthYear, setBirthYear] = useState(String(profile.birthYear || 1990));
+  const [heightCm, setHeightCm] = useState(String(profile.heightCm || 175));
+  const [weightKg, setWeightKg] = useState(String(profile.weightKg || 75));
+  const [ftp, setFtp] = useState(profile.ftp == null ? '' : String(profile.ftp));
+  const [lthr, setLthr] = useState(profile.lthr == null ? '' : String(profile.lthr));
+  const [hrMax, setHrMax] = useState(profile.hrMax == null ? '' : String(profile.hrMax));
+  const [pace, setPace] = useState(() => {
+    const seconds = Number(profile.thresholdPaceSecPerKm);
+    if (!Number.isFinite(seconds) || seconds <= 0) return '';
+    return `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, '0')}`;
+  });
+  const currentYear = new Date().getFullYear();
+  const numberOrNull = (value: string) => {
+    const text = value.trim();
+    if (!text) return null;
+    const number = Number(text);
+    return Number.isFinite(number) ? number : null;
+  };
+  async function saveProfile(e: FormEvent) {
+    e.preventDefault();
+    const year = Number(birthYear);
+    if (!Number.isInteger(year) || year < 1900 || year > currentYear) { toast(`Anno di nascita tra 1900 e ${currentYear}`); return; }
+    const height = numberOrNull(heightCm);
+    if (height == null || height < 100 || height > 250) { toast('Altezza tra 100 e 250 cm'); return; }
+    const weight = numberOrNull(weightKg);
+    if (weight == null || weight < 30 || weight > 250) { toast('Peso tra 30 e 250 kg'); return; }
+    const ftpValue = numberOrNull(ftp);
+    if (ftp.trim() && (ftpValue == null || ftpValue < 50 || ftpValue > 800)) { toast('FTP tra 50 e 800 W'); return; }
+    const lthrValue = numberOrNull(lthr);
+    if (lthr.trim() && (lthrValue == null || lthrValue < 80 || lthrValue > 230)) { toast('LTHR tra 80 e 230 bpm'); return; }
+    const hrMaxValue = numberOrNull(hrMax);
+    if (hrMax.trim() && (hrMaxValue == null || hrMaxValue < 100 || hrMaxValue > 250)) { toast('FC massima tra 100 e 250 bpm'); return; }
+    if (lthrValue != null && hrMaxValue != null && lthrValue > hrMaxValue) { toast('LTHR non può superare la FC massima'); return; }
+    const paceValue = parsePaceValue(pace);
+    if (paceValue !== null && Number.isNaN(paceValue)) { toast('Passo soglia: usa il formato min:sec (es. 4:30)'); return; }
+    const next = { ...state, profile: { ...profile, sex, birthYear: year, heightCm: height, weightKg: weight, ftp: ftpValue, lthr: lthrValue, hrMax: hrMaxValue, thresholdPaceSecPerKm: paceValue } };
+    await save(next);
+    toast('Profilo atleta salvato');
+  }
+  return (
+    <article className="card">
+      <div className="card-head"><span className="kicker">Profilo atleta</span><span className="pill">obiettivi e soglie</span></div>
+      <p className="hint">Altezza, peso e anno di nascita servono per il fabbisogno kcal; FTP, LTHR e passo soglia per i confronti con i target e la stima del carico.</p>
+      <form className="form" onSubmit={saveProfile}>
+        <div className="form-row three">
+          <label>Sesso<select value={sex} onChange={(e) => setSex(e.target.value)}><option value="M">Uomo</option><option value="F">Donna</option></select></label>
+          <label>Anno di nascita<input type="number" inputMode="numeric" min={1900} max={currentYear} value={birthYear} onChange={(e) => setBirthYear(e.target.value)} /></label>
+          <label>Altezza cm<input type="number" inputMode="decimal" min={100} max={250} value={heightCm} onChange={(e) => setHeightCm(e.target.value)} /></label>
+        </div>
+        <div className="form-row">
+          <label>Peso kg<input type="number" inputMode="decimal" step="0.1" min={30} max={250} value={weightKg} onChange={(e) => setWeightKg(e.target.value)} /></label>
+          <label>FTP W<input type="number" inputMode="numeric" min={50} max={800} placeholder="es. 250" value={ftp} onChange={(e) => setFtp(e.target.value)} /></label>
+        </div>
+        <div className="form-row three">
+          <label>FC massima bpm<input type="number" inputMode="numeric" min={100} max={250} placeholder="es. 190" value={hrMax} onChange={(e) => setHrMax(e.target.value)} /></label>
+          <label>LTHR bpm<input type="number" inputMode="numeric" min={80} max={230} placeholder="es. 170" value={lthr} onChange={(e) => setLthr(e.target.value)} /></label>
+          <label>Passo soglia /km<input value={pace} onChange={(e) => setPace(e.target.value)} placeholder="4:30" autoComplete="off" autoCapitalize="off" spellCheck={false} /></label>
+        </div>
+        <div className="row"><button className="btn primary" type="submit">Salva profilo</button><span className="mini">Il peso più recente nelle misure ha precedenza su questo.</span></div>
+      </form>
+    </article>
+  );
+}
+
 function Login({ config, onDemo, onGoogle, error, busy }: { config: Config; onDemo: (r: 'athlete' | 'coach' | 'owner') => void; onGoogle: () => void; error: string; busy: boolean }) {
   return (
     <div className="login-screen">
@@ -147,7 +240,7 @@ function Login({ config, onDemo, onGoogle, error, busy }: { config: Config; onDe
         {config.authUrl && config.backendReady && config.authReady ? (
           <button className="btn primary full" onClick={onGoogle} disabled={busy}>{busy ? 'Apro Google…' : 'Entra con Google'}</button>
         ) : config.authUrl && config.backendReady && !config.authReady ? (
-          <p className="hint" role="status">Accesso sospeso: configura TOKEN_ENCRYPTION_KEY e NHOST_GRAPHQL_ADMIN_SECRET nelle chiavi server, poi ripubblica. La chiave AES deve contenere 32 byte (64 caratteri esadecimali o Base64).</p>
+          <p className="hint" role="status">Accesso sospeso:{!config.encryption?.configured && ' verifica TOKEN_ENCRYPTION_KEY_OVERRIDE (preferita) oppure TOKEN_ENCRYPTION_KEY: usa 64 caratteri esadecimali (32 byte) o Base64 di 32 byte, poi ripubblica.'}{!config.adminReady && ' Configura anche NHOST_GRAPHQL_ADMIN_SECRET.'}</p>
         ) : config.demo ? (
           <div className="demo-roles">
             <button className="role-card" onClick={() => onDemo('athlete')} disabled={busy}><strong>Atleta</strong><span>La tua plancia, il diario, il coach AI o umano.</span></button>
@@ -159,7 +252,7 @@ function Login({ config, onDemo, onGoogle, error, busy }: { config: Config; onDe
         )}
         {config.demo && <p className="hint">Modalità demo locale attiva: tutti i dati sono fittizi e non persistono.</p>}
         {error && <p className="error">{error}</p>}
-        <div className="login-foot"><span>Free</span><span>Nhost Auth</span><span>Google OAuth</span><span>Byok AI</span></div>
+        <div className="login-foot"><span>Gratis</span><span>Nessun abbonamento</span><span>Dati tuoi</span><span>AI BYOK</span></div>
       </div>
     </div>
   );
@@ -170,12 +263,12 @@ function WeekBars({ state }: { state: Any }) {
   const vals = dates.map((d) => activities(state).filter((a) => a.date === d).reduce((s, a) => s + (Number(a.load) || 0), 0));
   const max = Math.max(60, ...vals);
   return (
-    <div className="bars" aria-label="Carico ultimi 7 giorni">
+    <div className="bars" role="list" aria-label="Carico ultimi 7 giorni">
       {dates.map((d, i) => (
-        <div className={`bar-day${d === todayStr() ? ' today' : ''}`} key={d} title={`${dateIt(d)} · carico ${vals[i]}`}>
-          <span className="bar-val">{vals[i] ? fmt(vals[i]) : ''}</span>
-          <div className="bar-track"><span style={{ height: `${vals[i] ? Math.max(6, vals[i] / max * 100) : 0}%` }} /></div>
-          <span className="bar-label">{d.slice(8)}</span>
+        <div className={`bar-day${d === todayStr() ? ' today' : ''}`} key={d} role="listitem" aria-label={`${dateIt(d)}: carico ${vals[i] ? fmt(vals[i]) : 'nessuno'}`} title={`${dateIt(d)} · carico ${vals[i]}`}>
+          <span className="bar-val" aria-hidden="true">{vals[i] ? fmt(vals[i]) : ''}</span>
+          <div className="bar-track" aria-hidden="true"><span style={{ height: `${vals[i] ? Math.max(6, vals[i] / max * 100) : 0}%` }} /></div>
+          <span className="bar-label" aria-hidden="true">{d.slice(8)}</span>
         </div>
       ))}
     </div>
@@ -185,7 +278,8 @@ function WeekBars({ state }: { state: Any }) {
 function TodayView({ state, save, toast, onGoConnect }: { state: Any; save: (s: Any) => Promise<void>; toast: (s: string) => void; onGoConnect: () => void }) {
   const w = latest(state);
   const r = checks(state);
-  const acts = activities(state);
+  const acts = [...activities(state)].sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  const recent7 = acts.filter((a: Any) => String(a.date) >= addDays(todayStr(), -6)).length;
   const evs = todayEvents(state);
   const nut = todayMeals(state);
   const tg = targets(state);
@@ -196,7 +290,7 @@ function TodayView({ state, save, toast, onGoConnect }: { state: Any; save: (s: 
     return (
       <section>
         <div className="view-head"><p className="kicker">OGGI · {dateIt(todayStr())}</p><h1>La tua plancia è vuota.</h1><p>Collega Intervals.icu per portare allenamenti, sonno, wellness e calendario; oppure usa il diario e il coach locale.</p></div>
-        <article className="card empty"><strong>Collega i tuoi servizi</strong><p>Intervals.icu, Open Food Facts e Open-Meteo sono free. Wellness Project e AI + Vitals sono opzionali.</p><button className="btn primary" onClick={onGoConnect}>Vai a Integrazioni</button></article>
+        <article className="card empty"><strong>Collega i tuoi servizi</strong><p>Intervals.icu, Open Food Facts e Open-Meteo sono free. I server MCP (per esempio Garmin) sono opzionali.</p><button className="btn primary" onClick={onGoConnect}>Vai a Integrazioni</button></article>
       </section>
     );
   }
@@ -218,8 +312,8 @@ function TodayView({ state, save, toast, onGoConnect }: { state: Any; save: (s: 
       <div className="grid two">
         <article className="card">
           <div className="card-head"><span className="kicker">Oggi in programma</span><span className="pill">{evs.length ? `${evs.length} eventi` : 'Riposo'}</span></div>
-          {evs.length ? evs.map((e: Any) => <div className="row" key={e.id}><span className="dot" /><div><strong>{e.name}</strong><p>{e.category || 'WORKOUT'}{e.load ? ` · carico ${fmt(e.load)}` : ''}</p></div></div>) : <p className="empty-mini">Nessuna sessione pianificata. Puoi aggiungerla dal calendario Intervals.icu.</p>}
-          <div className="card-head" style={{ marginTop: 16 }}><span className="kicker">Carico settimana</span><span className="mini">{acts.length} attività recenti</span></div>
+          {evs.length ? evs.map((e: Any) => <div className="row" key={e.id}><span className="dot" /><div><strong>{e.name}</strong><p>{categoryLabel(e.category)}{e.load ? ` · carico ${fmt(e.load)}` : ''}</p></div></div>) : <p className="empty-mini">Nessuna sessione pianificata. Aggiungila da Allenamento → Settimana o dal calendario Intervals.icu.</p>}
+          <div className="card-head" style={{ marginTop: 16 }}><span className="kicker">Carico settimana</span><span className="mini">{recent7} attività negli ultimi 7 giorni</span></div>
           <WeekBars state={state} />
         </article>
         <article className="card">
@@ -233,12 +327,12 @@ function TodayView({ state, save, toast, onGoConnect }: { state: Any; save: (s: 
         <article className="card">
           <div className="card-head"><span className="kicker">Forma e peso</span><span className="pill">{wt ? `${fmt(wt.kg, 1)} kg` : '—'}</span></div>
           <div className="metrics"><div><strong>{fmt(r.ctl, 1)}</strong><span>Fitness</span></div><div><strong>{fmt(r.atl, 1)}</strong><span>Fatica</span></div><div><strong style={{ color: r.form >= 0 ? '#2e6f4e' : '#e76f51' }}>{r.form > 0 ? '+' : ''}{fmt(r.form, 1)}</strong><span>Forma</span></div></div>
-          <p className="hint">Trend 14 giorni: sonno, HRV e FC a riposo. I numeri Intervals restano Intervals; le stime sono mie.</p>
+          <p className="hint">Fitness, fatica e forma arrivano da Intervals.icu; sonno, HRV e FC a riposo sono nel Corpo. Le stime restano marcate come tali.</p>
         </article>
       </div>
       <article className="card">
         <div className="card-head"><span className="kicker">Ultime attività</span><span className="mini">{acts.length}</span></div>
-        {acts.slice(0, 6).map((a: Any) => <div className="activity" key={a.id || `${a.date}-${a.name}`}><span className="sport">{sportOf(a).slice(0, 2).toUpperCase()}</span><div><strong>{a.name}</strong><p>{dateIt(a.date)} · {fmt(a.movingMin)} min · {fmt(a.distanceKm, 1)} km · carico {fmt(a.load)}</p></div></div>)}
+        {acts.length ? acts.slice(0, 6).map((a: Any) => <div className="activity" key={a.id || `${a.date}-${a.name}`}><span className="sport">{sportOf(a).slice(0, 2).toUpperCase()}</span><div><strong>{a.name}</strong><p>{dateIt(a.date)} · {fmt(a.movingMin)} min · {fmt(a.distanceKm, 1)} km · carico {fmt(a.load)}</p></div></div>) : <p className="empty-mini">Nessuna attività recente: sincronizza Intervals.icu o registra un allenamento.</p>}
       </article>
     </section>
   );
@@ -246,15 +340,23 @@ function TodayView({ state, save, toast, onGoConnect }: { state: Any; save: (s: 
 
 function TrainingView({ state, save, toast, refresh }: { state: Any; save: (s: Any) => Promise<void>; toast: (s: string) => void; refresh: () => Promise<void> }) {
   const [sub, setSub] = useState('settimana');
-  const acts = activities(state).slice(0, 12);
+  const [reviewFrom, setReviewFrom] = useState('');
+  const [reviewCurrentFrom, setReviewCurrentFrom] = useState('');
+  const [reviewCompareFrom, setReviewCompareFrom] = useState('');
+  const [focusActivity, setFocusActivity] = useState<string | null>(null);
+  function openAnalysis(activityId: string) {
+    setFocusActivity(activityId);
+    setSub('analisi');
+  }
+  const acts = [...activities(state)].sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 12);
   const evs = events(state).filter((e) => e.date >= todayStr()).sort((a, b) => (a.date + (a.startTime || '')).localeCompare(b.date + (b.startTime || ''))).slice(0, 8);
   const sport = new Map<string, number>();
   acts.forEach((a) => sport.set(sportOf(a), (sport.get(sportOf(a)) || 0) + (Number(a.load) || 0)));
   return (
     <section>
       <div className="view-head"><p className="kicker">CARICO, CALENDARIO, ANALISI</p><h1>Allenamento.</h1><p>Tutte le discipline, non solo bici.</p></div>
-      <div className="subtabs" role="tablist" aria-label="Sezioni allenamento">
-        {[['settimana', 'Settimana'], ['builder', 'Builder'], ['analisi', 'Analisi'], ['forza', 'Forza'], ['board', 'Gare e gear']].map(([id, label]) => <button key={id} role="tab" aria-selected={sub === id} className={sub === id ? 'active' : ''} onClick={() => setSub(id)}>{label}</button>)}
+      <div className="subtabs" role="tablist" aria-label="Sezioni allenamento" onKeyDown={tabKeyNav}>
+        {[['settimana', 'Settimana'], ['revisione', 'Revisione'], ['archivio', 'Archivio'], ['builder', 'Builder'], ['analisi', 'Analisi'], ['forza', 'Forza'], ['board', 'Gare e gear']].map(([id, label]) => <button key={id} role="tab" aria-selected={sub === id} tabIndex={sub === id ? 0 : -1} className={sub === id ? 'active' : ''} onClick={() => { setSub(id); window.scrollTo({ top: 0 }); }}>{label}</button>)}
       </div>
       {sub === 'settimana' && <div>
         <div className="grid two">
@@ -265,24 +367,30 @@ function TrainingView({ state, save, toast, refresh }: { state: Any; save: (s: A
           </article>
           <article className="card">
             <div className="card-head"><span className="kicker">Prossimi allenamenti</span><span className="mini">{evs.length}</span></div>
-            {evs.length ? evs.map((e) => <div className="event" key={e.id || `${e.date}-${e.name}`}><strong>{e.name}</strong><span>{dateIt(e.date)} {e.startTime || ''} · {e.category || 'WORKOUT'}{e.load ? ` · carico ${fmt(e.load)}` : ''}</span></div>) : <p className="empty-mini">Niente in calendario nei prossimi giorni.</p>}
+            {evs.length ? evs.map((e) => <div className="event" key={e.id || `${e.date}-${e.name}`}><strong>{e.name}</strong><span>{dateIt(e.date)} {e.startTime || ''} · {categoryLabel(e.category)}{e.load ? ` · carico ${fmt(e.load)}` : ''}</span></div>) : <p className="empty-mini">Niente in calendario nei prossimi giorni.</p>}
           </article>
         </div>
-        <WeekPlanPanel state={state} toast={toast} refresh={refresh} />
+        <WeekPlanPanel state={state} toast={toast} refresh={refresh} defaultFrom={reviewFrom || undefined} currentPeriodStart={reviewCurrentFrom || todayStr()} onFromChange={setReviewFrom} onOpenAnalysis={openAnalysis} />
         <article className="card">
           <div className="card-head"><span className="kicker">Attività recenti</span><span className="mini">{acts.length}</span></div>
           {acts.length ? acts.map((a) => <div className="activity" key={a.id || `${a.date}-${a.name}`}><span className="sport">{sportOf(a).slice(0, 2).toUpperCase()}</span><div><strong>{a.name}</strong><p>{dateIt(a.date)} · {fmt(a.movingMin)} min · {fmt(a.distanceKm, 1)} km · {fmt(a.avgHr)} bpm · carico {fmt(a.load)}</p></div></div>) : <p className="empty-mini">Nessuna attività recente.</p>}
         </article>
       </div>}
+      {sub === 'revisione' && <WeekReviewPage toast={toast} defaultFrom={reviewFrom || undefined} compareFrom={reviewCompareFrom || undefined} currentPeriodStart={reviewCurrentFrom || todayStr()} onFromChange={setReviewFrom} onOpenAnalysis={openAnalysis} />}
+      {sub === 'archivio' && <WeekArchivePanel
+        toast={toast}
+        onOpenPeriod={(from, currentFrom) => { setReviewFrom(from); setReviewCompareFrom(''); setReviewCurrentFrom(currentFrom); setSub('revisione'); window.scrollTo({ top: 0 }); }}
+        onComparePeriods={(from, compareFrom, currentFrom) => { setReviewFrom(from); setReviewCompareFrom(compareFrom); setReviewCurrentFrom(currentFrom); setSub('revisione'); window.scrollTo({ top: 0 }); }}
+      />}
       {sub === 'builder' && <WorkoutBuilder state={state} toast={toast} refresh={refresh} />}
-      {sub === 'analisi' && <AnalysisPanel state={state} toast={toast} refresh={refresh} />}
+      {sub === 'analisi' && <AnalysisPanel state={state} toast={toast} refresh={refresh} focus={focusActivity} onFocusHandled={() => setFocusActivity(null)} />}
       {sub === 'forza' && <StrengthPanel state={state} toast={toast} refresh={refresh} />}
       {sub === 'board' && <CoachBoard state={state} save={save} toast={toast} refresh={refresh} />}
     </section>
   );
 }
 
-function NutritionView({ state, save, toast }: { state: Any; save: (s: Any) => Promise<void>; toast: (s: string) => void }) {
+function NutritionView({ state, save, toast, refresh }: { state: Any; save: (s: Any) => Promise<void>; toast: (s: string) => void; refresh: () => Promise<void> }) {
   const [sub, setSub] = useState('piano');
   const [q, setQ] = useState('');
   const [barcode, setBarcode] = useState('');
@@ -346,10 +454,11 @@ function NutritionView({ state, save, toast }: { state: Any; save: (s: Any) => P
   return (
     <section>
       <div className="view-head"><p className="kicker">CARBURANTE E DIETE</p><h1>Nutrizione.</h1><p>Il cibo segue l’allenamento: più carico, più carboidrati. Obiettivo {fmt(tg.kcal)} kcal{tg.tdee ? ` (stima TDEE ${fmt(tg.tdee)}${tg.checkin ? `, check-in ${tg.checkin > 0 ? '+' : ''}${tg.checkin}` : ''})` : ''}, P {fmt(tg.protein)} g, C {fmt(tg.carbs)} g, G {fmt(tg.fat)} g.{tg.load >= 60 ? ' Giorno duro: più carboidrati.' : ''}</p></div>
-      <div className="subtabs" role="tablist" aria-label="Sezioni nutrizione">
-        {[['piano', 'Piano e gara'], ['diario', 'Diario']].map(([id, label]) => <button key={id} role="tab" aria-selected={sub === id} className={sub === id ? 'active' : ''} onClick={() => setSub(id)}>{label}</button>)}
+      <div className="subtabs" role="tablist" aria-label="Sezioni nutrizione" onKeyDown={tabKeyNav}>
+        {[['piano', 'Piano e gara'], ['diario', 'Diario'], ['ricette', 'Ricette e pasti']].map(([id, label]) => <button key={id} role="tab" aria-selected={sub === id} tabIndex={sub === id ? 0 : -1} className={sub === id ? 'active' : ''} onClick={() => { setSub(id); window.scrollTo({ top: 0 }); }}>{label}</button>)}
       </div>
       {sub === 'piano' && <NutritionPlanPanel state={state} save={save} toast={toast} />}
+      {sub === 'ricette' && <RecipesPanel state={state} toast={toast} refresh={refresh} />}
       {sub === 'diario' && <div>
       <div className="grid two">
         <article className="card">
@@ -362,8 +471,8 @@ function NutritionView({ state, save, toast }: { state: Any; save: (s: Any) => P
         </article>
         <article className="card">
           <div className="card-head"><span className="kicker">Aggiungi cibo</span><span className="mini">Open Food Facts free</span></div>
-          <div className="form-row"><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cerca alimento (es. yogurt greco)" /><input value={barcode} onChange={(e) => setBarcode(e.target.value)} placeholder="Barcode" inputMode="numeric" /></div>
-          <div className="row"><select value={mealType} onChange={(e) => setMealType(e.target.value)}><option value="colazione">Colazione</option><option value="pranzo">Pranzo</option><option value="cena">Cena</option><option value="spuntino">Spuntino</option></select><input value={grams} onChange={(e) => setGrams(e.target.value)} placeholder="Porzione g" inputMode="numeric" style={{ maxWidth: 110 }} /><button className="btn primary" onClick={search} disabled={busy}>{busy ? 'Cerco…' : 'Cerca'}</button></div>
+          <div className="form-row"><input aria-label="Cerca alimento" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cerca alimento (es. yogurt greco)" /><input aria-label="Barcode" value={barcode} onChange={(e) => setBarcode(e.target.value)} placeholder="Barcode" inputMode="numeric" /></div>
+          <div className="row"><select aria-label="Pasto" value={mealType} onChange={(e) => setMealType(e.target.value)}><option value="colazione">Colazione</option><option value="pranzo">Pranzo</option><option value="cena">Cena</option><option value="spuntino">Spuntino</option></select><input aria-label="Porzione in grammi" value={grams} onChange={(e) => setGrams(e.target.value)} placeholder="Porzione g" inputMode="numeric" style={{ maxWidth: 110 }} /><button className="btn primary" onClick={search} disabled={busy}>{busy ? 'Cerco…' : 'Cerca'}</button></div>
           {results.length > 0 && <div className="search-results">{results.slice(0, 8).map((f, i) => <button className="food-result" key={`${f.barcode || f.name}-${i}`} onClick={() => addFood(f)}><strong>{f.name}</strong><span>{f.brand || 'Open Food Facts'} · {fmt(f.kcal)} kcal · P {fmt(f.protein)} C {fmt(f.carbs)} G {fmt(f.fat)}{f.fiber != null ? ` · fibre ${fmt(f.fiber, 1)}` : ''}{f.sodium != null ? ` · sodio ${fmt(f.sodium, 2)}` : ''}</span></button>)}</div>}
           <p className="hint">Per 100 g. Open Food Facts è crowd-sourced: controlla l’etichetta. I cibi personalizzati si salvano nel tuo profilo.</p>
         </article>
@@ -378,7 +487,7 @@ function NutritionView({ state, save, toast }: { state: Any; save: (s: Any) => P
           {ad ? <div>
             <div className="display sm">{fmt(ad.tdee)}<span className="unit">kcal / giorno</span></div>
             <p className="hint">Media assunzioni {fmt(ad.avgIntake)} kcal su {ad.intakeDays} giorni; peso {ad.deltaKg > 0 ? '+' : ''}{fmt(ad.deltaKg, 2)} kg dal {dateIt(ad.from)} al {dateIt(ad.to)} ({ad.samples} pesate). È una stima dai tuoi dati, non un valore clinico.</p>
-            <form onSubmit={saveCheckin} className="form-row"><input value={ck} onChange={(e) => setCk(e.target.value)} placeholder="Correzione kcal (-300…300)" inputMode="numeric" /><button className="btn" type="submit">Salva check-in</button></form>
+            <form onSubmit={saveCheckin} className="form-row"><input aria-label="Correzione kcal" value={ck} onChange={(e) => setCk(e.target.value)} placeholder="Correzione kcal (-300…300)" inputMode="numeric" /><button className="btn" type="submit">Salva check-in</button></form>
             {ad.lastCheck && <p className="hint">Ultimo check-in {dateIt(ad.lastCheck.date)}: {Number(ad.lastCheck.deltaKcal) >= 0 ? '+' : ''}{fmt(ad.lastCheck.deltaKcal)} kcal applicati all’obiettivo.</p>}
           </div> : <p className="empty-mini">Servono almeno 4 giorni di diario e 3 pesate negli ultimi 14 giorni: la stima TDEE compare qui.</p>}
         </article>
@@ -405,16 +514,18 @@ function BodyView({ state, save, toast }: { state: Any; save: (s: Any) => Promis
   const sl = sleepStatus(state);
   async function add(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const fd = new FormData(e.currentTarget);
+    const form = e.currentTarget;
+    const fd = new FormData(form);
     const num = (v: any) => { const s = String(v || '').trim(); const n = Number(s); return s && Number.isFinite(n) ? n : null; };
     const item = { id: Math.random().toString(36).slice(2), date: String(fd.get('date') || todayStr()), weightKg: num(fd.get('weightKg')), waistCm: num(fd.get('waistCm')), chestCm: num(fd.get('chestCm')), notes: String(fd.get('notes') || '') };
     if (item.weightKg == null && item.waistCm == null && item.chestCm == null) { toast('Aggiungi almeno una misura'); return; }
     const next = { ...state, body: { ...(state.body || {}), measurements: [...rows, item] } };
     await save(next);
-    e.currentTarget.reset();
+    form.reset();
     toast('Misura salvata');
   }
   async function del(id: string) {
+    if (!window.confirm('Eliminare questa misura?')) return;
     const next = { ...state, body: { ...(state.body || {}), measurements: rows.filter((r: Any) => r.id !== id) } };
     await save(next);
   }
@@ -433,6 +544,8 @@ function BodyView({ state, save, toast }: { state: Any; save: (s: Any) => Promis
           </form>
         </article>
       </div>
+      <ProfileCard state={state} save={save} toast={toast} />
+      <RecoveryPanel state={state} save={save} toast={toast} />
       <article className="card">
         <div className="card-head"><span className="kicker">Recupero e tendenze</span><span className="mini">ultimi 28 giorni</span></div>
         {hrv ? <div className="metrics"><div><strong>{fmt(hrv.last, 0)} ms</strong><span>HRV oggi</span></div><div><strong style={{ color: hrv.z >= -0.5 ? '#2e6f4e' : '#e76f51' }}>{hrv.z > 0 ? '+' : ''}{fmt(hrv.z, 1)}</strong><span>Z-score</span></div><div><strong>{fmt(hrv.mean, 1)} ± {fmt(hrv.sd, 1)}</strong><span>Baseline {hrv.n} g</span></div></div> : <p className="empty-mini">Servono 7 giorni di HRV: la baseline a 28 giorni compare qui.</p>}
@@ -450,10 +563,15 @@ function ChatPanel({ providers, threads, threadId, setThreadId, messages, setMes
   const [text, setText] = useState('');
   const [providerId, setProviderId] = useState('');
   const [busy, setBusy] = useState(false);
+  const messagesRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!threadId) { setMessages([]); return; }
     api(`/api/chat/threads/${threadId}`).then((d) => setMessages(d.messages || [])).catch(() => setMessages([]));
   }, [threadId]);
+  useEffect(() => {
+    const element = messagesRef.current;
+    if (element) element.scrollTop = element.scrollHeight;
+  }, [messages]);
   async function openThread(id: string) { setThreadId(id); }
   async function newThread() {
     try { const d = await api('/api/chat/threads', { method: 'POST', body: JSON.stringify({ title: 'Coach', providerId: providerId || null }) }); setThreadId(d.thread.id); setMessages([]); await onRefresh(); }
@@ -462,19 +580,27 @@ function ChatPanel({ providers, threads, threadId, setThreadId, messages, setMes
   async function send() {
     if (!text.trim() || busy) return;
     setBusy(true);
+    const msg = text.trim();
+    setText('');
+    let tid = threadId;
+    let optimistic = false;
     try {
-      let tid = threadId;
       if (!tid) {
         const c = await api('/api/chat/threads', { method: 'POST', body: JSON.stringify({ title: 'Coach', providerId: providerId || null }) });
         tid = c.thread.id; setThreadId(tid); await onRefresh();
       }
-      const msg = text.trim(); setText('');
       setMessages([...messages, { id: `local-${Date.now()}`, role: 'user', content: msg }]);
+      optimistic = true;
       const d = await api(`/api/chat/threads/${tid}/messages`, { method: 'POST', body: JSON.stringify({ content: msg, providerId: providerId || null }) });
       setMessages(d.messages || []);
       await onRefresh();
-    } catch (e: any) { toast(e.message || 'Chat non riuscita'); }
-    finally { setBusy(false); }
+    } catch (e: any) {
+      toast(e.message || 'Chat non riuscita');
+      setText((current) => current || msg);
+      if (optimistic && tid) {
+        api(`/api/chat/threads/${tid}`).then((d) => setMessages(d.messages || [])).catch(() => {});
+      }
+    } finally { setBusy(false); }
   }
   return (
     <article className="card">
@@ -482,8 +608,8 @@ function ChatPanel({ providers, threads, threadId, setThreadId, messages, setMes
       <div className="chat-layout">
         <div className="threads">{threads.length ? threads.map((t) => <button key={t.id} className={`thread${threadId === t.id ? ' active' : ''}`} onClick={() => openThread(t.id)}>{t.title}</button>) : <p className="empty-mini">Nessun thread: scrivi la prima domanda.</p>}</div>
         <div className="chat">
-          <div className="messages">{messages.length ? messages.map((m: Any) => <div className={`msg ${m.role}`} key={m.id}><strong>{m.role === 'user' ? 'Tu' : 'Coach'}</strong><p>{m.content}</p></div>) : <p className="empty-mini">Chiedi: “Come sto oggi?”, “Adatta la settimana”, “Cosa mangio prima della soglia?”. Il coach locale funziona senza chiave; con un provider usi la tua API key.</p>}</div>
-          <div className="chat-input"><textarea value={text} onChange={(e) => setText(e.target.value)} rows={2} placeholder="Scrivi al coach…" /><select value={providerId} onChange={(e) => setProviderId(e.target.value)}><option value="">Coach locale</option>{providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select><button className="btn primary" onClick={send} disabled={busy}>{busy ? '…' : 'Invia'}</button></div>
+          <div className="messages" ref={messagesRef} aria-live="polite">{messages.length ? messages.map((m: Any) => <div className={`msg ${m.role}`} key={m.id}><strong>{m.role === 'user' ? 'Tu' : 'Coach'}</strong><p>{m.content}</p></div>) : <p className="empty-mini">Chiedi: “Come sto oggi?”, “Adatta la settimana”, “Cosa mangio prima della soglia?”. Il coach locale funziona senza chiave; con un provider usi la tua API key.</p>}</div>
+          <div className="chat-input"><textarea aria-label="Scrivi al coach" value={text} onChange={(e) => setText(e.target.value)} rows={2} placeholder="Scrivi al coach…" /><select aria-label="Provider del coach" value={providerId} onChange={(e) => setProviderId(e.target.value)}><option value="">Coach locale</option>{providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select><button className="btn primary" onClick={send} disabled={busy}>{busy ? '…' : 'Invia'}</button></div>
         </div>
       </div>
     </article>
@@ -502,10 +628,10 @@ function CoachView({ me, state, onRefresh, toast, threads, setThreads, threadId,
   const [pKey, setPKey] = useState('');
   const [scopeDrafts, setScopeDrafts] = useState<Record<string, string[]>>({});
   useEffect(() => { coachRoster(); }, []);
-  async function saveMode(v: string) { setMode(v); try { await api('/api/profile', { method: 'PATCH', body: JSON.stringify({ mode: v }) }); await onRefresh(); toast(`Modalità: ${v}`); } catch (e: any) { toast(e.message); } }
+  async function saveMode(v: string) { setMode(v); try { await api('/api/profile', { method: 'PATCH', body: JSON.stringify({ mode: v }) }); await onRefresh(); toast(`Modalità: ${modeLabel(v)}`); } catch (e: any) { toast(e.message); } }
   async function inviteCoach() { try { const d = await api('/api/coach/invite', { method: 'POST' }); setInvite(d.link); if (!d.existing) toast('Codice invito creato'); else toast('Hai già un coach attivo'); } catch (e: any) { toast(e.message); } }
   async function acceptCode() { if (!code.trim()) return; try { await api('/api/coach/accept', { method: 'POST', body: JSON.stringify({ code }) }); setCode(''); toast('Coach collegato'); await onRefresh(); } catch (e: any) { toast(e.message); } }
-  async function revoke(id: string) { try { await api(`/api/coach/revoke/${id}`, { method: 'POST' }); toast('Consenso revocato'); await onRefresh(); } catch (e: any) { toast(e.message); } }
+  async function revoke(id: string) { if (!window.confirm('Revocare l’accesso del coach ai tuoi dati?')) return; try { await api(`/api/coach/revoke/${id}`, { method: 'POST' }); toast('Consenso revocato'); await onRefresh(); } catch (e: any) { toast(e.message); } }
   async function consent(linkId: string, scopes: string[]) {
     try {
       await api(`/api/coach/consent/${linkId}`, { method: 'POST', body: JSON.stringify({ scopes }) });
@@ -524,16 +650,18 @@ function CoachView({ me, state, onRefresh, toast, threads, setThreads, threadId,
       toast('Provider salvato'); await onRefresh();
     } catch (e: any) { toast(e.message); }
   }
-  async function delProvider(id: string) { try { await api(`/api/ai/providers/${id}`, { method: 'DELETE' }); toast('Provider rimosso'); await onRefresh(); } catch (e: any) { toast(e.message); } }
+  async function delProvider(id: string) { if (!window.confirm('Rimuovere questo provider AI? La chiave salvata viene eliminata.')) return; try { await api(`/api/ai/providers/${id}`, { method: 'DELETE' }); toast('Provider rimosso'); await onRefresh(); } catch (e: any) { toast(e.message); } }
   const links = me.links || [];
   const scopeLabels: Record<string, string> = { activities: 'Allenamenti', wellness: 'Benessere e corpo', nutrition: 'Nutrizione', notes: 'Regole e note', chat: 'Chat AI', plans: 'Piani' };
+  const linkStatusLabels: Record<string, string> = { pending: 'in attesa', active: 'attivo', revoked: 'revocato' };
+  const providerKindLabels: Record<string, string> = { local: 'Locale', openai: 'OpenAI', anthropic: 'Anthropic', google: 'Google Gemini', groq: 'Groq', openrouter: 'OpenRouter', mistral: 'Mistral' };
   const allScopes = Object.keys(scopeLabels);
   return (
     <section>
       <div className="view-head"><p className="kicker">IL TUO METODO</p><h1>Coach.</h1><p>Scegli come farti seguire: da solo, con il coach AI, con un coach umano o in squadra. Cambia quando vuoi.</p></div>
       <div className="grid two">
         <article className="card">
-          <div className="card-head"><span className="kicker">Modalità</span><span className="pill">{mode}</span></div>
+          <div className="card-head"><span className="kicker">Modalità</span><span className="pill">{modeLabel(mode)}</span></div>
           <div className="mode-grid">{[['solo', 'Solo'], ['ai', 'Coach AI'], ['coach', 'Coach umano'], ['team', 'Squadra']].map(([v, l]) => <button key={v} className={`mode${mode === v ? ' active' : ''}`} onClick={() => saveMode(v)}>{l}</button>)}</div>
           <p className="hint">Puoi cambiare idea: i dati restano nel tuo profilo e decidi tu quali condividere.</p>
           <div className="card-head" style={{ marginTop: 16 }}><span className="kicker">Coach umano</span></div>
@@ -542,21 +670,21 @@ function CoachView({ me, state, onRefresh, toast, threads, setThreads, threadId,
           {links.length > 0 && <div style={{ marginTop: 12 }}>{links.map((l: Any) => {
             const selectedScopes: string[] = scopeDrafts[l.id] ?? l.scopes ?? [];
             return <div className="coach-link" key={l.id}>
-              <div className="coach-link-main"><strong>{l.coach?.displayName || l.coach?.email || (l.status === 'pending' ? 'Invito in attesa' : 'Coach')}</strong><span>{l.status}{l.inviteCode ? ` · ${l.inviteCode}` : ''}</span>
+              <div className="coach-link-main"><strong>{l.coach?.displayName || l.coach?.email || (l.status === 'pending' ? 'Invito in attesa' : 'Coach')}</strong><span>{linkStatusLabels[l.status] || l.status}{l.inviteCode ? ` · ${l.inviteCode}` : ''}</span>
                 {l.status === 'active' && <fieldset className="consent-list"><legend>Ambiti condivisi</legend>{allScopes.map((scope) => <label key={scope}><input type="checkbox" checked={selectedScopes.includes(scope)} onChange={(e) => setScopeDrafts((drafts) => { const current = drafts[l.id] ?? l.scopes ?? []; return { ...drafts, [l.id]: e.target.checked ? [...current, scope] : current.filter((item: string) => item !== scope) }; })} />{scopeLabels[scope]}</label>)}</fieldset>}
               </div>
               {l.status === 'active' && <div className="row"><button className="btn small" onClick={() => consent(l.id, selectedScopes)} disabled={!scopeDrafts[l.id]} aria-label="Salva gli ambiti condivisi">Salva</button><button className="x" onClick={() => revoke(l.id)} aria-label="Revoca accesso al coach">×</button></div>}
             </div>;
           })}</div>}
-          <div className="form-row" style={{ marginTop: 12 }}><input value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="Codice coach" /><button className="btn" onClick={acceptCode}>Accetta codice coach</button></div>
+          <div className="form-row" style={{ marginTop: 12 }}><input aria-label="Codice coach" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="Codice coach" /><button className="btn" onClick={acceptCode}>Accetta codice coach</button></div>
         </article>
         <article className="card">
           <div className="card-head"><span className="kicker">I tuoi coach AI</span><span className="mini">BYOK · free</span></div>
-          {me.aiProviders?.length ? me.aiProviders.map((p: Any) => <div className="link-row" key={p.id}><div><strong>{p.name}</strong><span>{p.kind}{p.model ? ` · ${p.model}` : ''}{p.hasKey ? ' · chiave salvata' : ''}</span></div>{p.kind !== 'local' && <button className="x" onClick={() => delProvider(p.id)}>Rimuovi</button>}</div>) : <p className="empty-mini">Nessun provider: il Coach locale è sempre disponibile, gratis.</p>}
+          {me.aiProviders?.length ? me.aiProviders.map((p: Any) => <div className="link-row" key={p.id}><div><strong>{p.name}</strong><span>{providerKindLabels[p.kind] || p.kind}{p.model ? ` · ${p.model}` : ''}{p.hasKey ? ' · chiave salvata' : ''}</span></div>{p.kind !== 'local' && <button className="btn small" onClick={() => delProvider(p.id)}>Rimuovi</button>}</div>) : <p className="empty-mini">Nessun provider: il Coach locale è sempre disponibile, gratis.</p>}
           <div className="form" style={{ marginTop: 12 }}>
-            <div className="form-row"><input value={pName} onChange={(e) => setPName(e.target.value)} placeholder="Nome (es. Claude)" /><select value={pKind} onChange={(e) => setPKind(e.target.value)}><option value="openai">OpenAI</option><option value="anthropic">Anthropic Claude</option><option value="google">Google Gemini</option><option value="groq">Groq</option><option value="openrouter">OpenRouter</option><option value="mistral">Mistral</option></select></div>
-            <div className="form-row"><input value={pBase} onChange={(e) => setPBase(e.target.value)} placeholder="Base URL ufficiale provider (opzionale)" /><input value={pModel} onChange={(e) => setPModel(e.target.value)} placeholder="Modello (es. claude-3-5-haiku-latest)" /></div>
-            <input type="password" value={pKey} onChange={(e) => setPKey(e.target.value)} placeholder="API key (resta cifrata sul server)" autoComplete="off" />
+            <div className="form-row"><input aria-label="Nome provider" value={pName} onChange={(e) => setPName(e.target.value)} placeholder="Nome (es. Claude)" /><select aria-label="Tipo provider" value={pKind} onChange={(e) => setPKind(e.target.value)}><option value="openai">OpenAI</option><option value="anthropic">Anthropic Claude</option><option value="google">Google Gemini</option><option value="groq">Groq</option><option value="openrouter">OpenRouter</option><option value="mistral">Mistral</option></select></div>
+            <div className="form-row"><input aria-label="Base URL provider" value={pBase} onChange={(e) => setPBase(e.target.value)} placeholder="Base URL ufficiale provider (opzionale)" /><input aria-label="Modello provider" value={pModel} onChange={(e) => setPModel(e.target.value)} placeholder="Modello (es. claude-3-5-haiku-latest)" /></div>
+            <input aria-label="API key del provider" type="password" value={pKey} onChange={(e) => setPKey(e.target.value)} placeholder="API key (resta cifrata sul server)" autoComplete="off" />
             <button className="btn primary" onClick={addProvider}>Salva provider</button>
           </div>
           <p className="hint">Le chiavi restano cifrate e non tornano al browser. Il coach locale non usa chiavi né rete; per sicurezza il server accetta solo gli endpoint ufficiali HTTPS dei provider supportati.</p>
@@ -566,14 +694,217 @@ function CoachView({ me, state, onRefresh, toast, threads, setThreads, threadId,
       <div className="grid two">
         <article className="card">
           <div className="card-head"><span className="kicker">Roster coach</span><button className="btn small" onClick={coachRoster}>Aggiorna</button></div>
-          {roster.length ? roster.map((r: Any) => <div className="link-row" key={r.id}><div><strong>{r.athlete?.displayName || 'Atleta'}</strong><span>{r.scopes?.join(', ') || 'nessuno scope'}</span></div><button className="btn small" onClick={() => openAthlete(r.athleteId)}>Apri</button></div>) : <p className="empty-mini">Nessun atleta collegato. Un atleta ti crea un codice invito e tu lo accetti qui sopra.</p>}
+          {roster.length ? roster.map((r: Any) => <div className="link-row" key={r.id}><div><strong>{r.athlete?.displayName || 'Atleta'}</strong><span>{r.scopes?.map((scope: string) => scopeLabels[scope] || scope).join(', ') || 'nessuno scope'}</span></div><button className="btn small" onClick={() => openAthlete(r.athleteId)}>Apri</button></div>) : <p className="empty-mini">Nessun atleta collegato. Un atleta ti crea un codice invito e tu lo accetti qui sopra.</p>}
         </article>
         <article className="card">
           <div className="card-head"><span className="kicker">Atleta condiviso</span><span className="pill">{coachAthlete ? 'consentito' : '—'}</span></div>
-          {coachAthlete ? <div><strong>{coachAthlete.profile?.displayName || 'Atleta'}</strong><p className="hint">Scope: {coachAthlete.scopes?.join(', ')}</p><p className="hint">Attività: {coachAthlete.state?.intervals?.activities?.length || 0} · wellness: {coachAthlete.state?.intervals?.wellness?.length || 0} · pasti oggi: {coachAthlete.state?.nutrition?.[todayStr()]?.meals?.length || 0}</p></div> : <p className="empty-mini">Apri un atleta dal roster per vedere solo i dati consentiti.</p>}
+          {coachAthlete ? <div><strong>{coachAthlete.profile?.displayName || 'Atleta'}</strong><p className="hint">Ambiti: {coachAthlete.scopes?.map((scope: string) => scopeLabels[scope] || scope).join(', ') || 'nessuno'}</p><p className="hint">Attività: {coachAthlete.state?.intervals?.activities?.length || 0} · wellness: {coachAthlete.state?.intervals?.wellness?.length || 0} · pasti oggi: {coachAthlete.state?.nutrition?.[todayStr()]?.meals?.length || 0}</p></div> : <p className="empty-mini">Apri un atleta dal roster per vedere solo i dati consentiti.</p>}
         </article>
       </div>
     </section>
+  );
+}
+
+function SyncRunsPanel({ toast }: { toast: (s: string) => void }) {
+  const [runs, setRuns] = useState<Any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState('');
+  async function load() {
+    try {
+      const d = await api('/api/connections/sync-runs?limit=12');
+      setRuns(Array.isArray(d.runs) ? d.runs : []);
+    } catch { setRuns([]); }
+    finally { setLoading(false); }
+  }
+  useEffect(() => { void load(); }, []);
+  async function retry(runId: string) {
+    setBusy(runId);
+    try {
+      const d = await api('/api/connections/sync-runs/retry', { method: 'POST', body: JSON.stringify({ runId }) });
+      toast(d.status === 'ok' ? 'Retry completato senza errori' : 'Retry eseguito con errori: vedi la riga');
+      await load();
+    } catch (err: any) { toast(err.message || 'Retry non riuscito'); }
+    finally { setBusy(''); }
+  }
+  const statusLabel: Any = { ok: 'Riuscito', partial: 'Parziale', error: 'Fallito' };
+  return (
+    <article className="card">
+      <div className="card-head"><span className="kicker">Esecuzioni sync</span><span className="mini">{runs.length ? `${runs.length} recenti` : '—'}</span></div>
+      {loading ? <p className="empty-mini">Carico la cronologia…</p>
+        : runs.length ? runs.map((r: Any) => {
+          const when = r.startedAt ? new Date(r.startedAt) : null;
+          const whenText = when && !Number.isNaN(when.getTime())
+            ? new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(when)
+            : '—';
+          const rangeText = r.range?.wellness?.oldest ? `${r.range.wellness.oldest} → ${r.range.wellness.newest}` : '—';
+          const failedResources = (r.resources || []).filter((x: Any) => !x.ok);
+          const c = r.counts || {};
+          return (
+            <div className="link-row" key={r.id}>
+              <div>
+                <strong>{r.providerLabel || r.provider} · {whenText} · {r.trigger === 'scheduled' ? 'automatico' : 'manuale'}</strong>
+                <span>{statusLabel[r.status] || r.status} · intervallo {rangeText}</span>
+                <span>Nuovi: {c.wellness || 0} wellness · {c.activities || 0} attività · {c.events || 0} eventi</span>
+                {!!failedResources.length && <span style={{ color: '#b04a32' }}>{failedResources.map((x: Any) => `${x.resource}: ${x.error}`).join(' · ')}</span>}
+              </div>
+              {r.status !== 'ok' && <button className="btn small" onClick={() => retry(r.id)} disabled={busy === r.id}>{busy === r.id ? 'Ritento…' : 'Ritenta'}</button>}
+            </div>
+          );
+        }) : <p className="empty-mini">Nessuna esecuzione registrata. Collega Intervals.icu o un server MCP e lancia un sync: qui compariranno orari, sorgente, intervallo di date, conteggi ed errori per risorsa.</p>}
+    </article>
+  );
+}
+
+function McpSourcesCard({ toast, onRefresh }: { toast: (s: string) => void; onRefresh: () => Promise<void> }) {
+  const [sources, setSources] = useState<Any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [name, setName] = useState('');
+  const [url, setUrl] = useState('');
+  const [token, setToken] = useState('');
+  const [tools, setTools] = useState<Any[]>([]);
+  const [tool, setTool] = useState('');
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const [reload, setReload] = useState(0);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const outcome = params.get('mcp');
+    if (!outcome) return;
+    if (outcome === 'connected') {
+      toast(`Server MCP collegato${params.get('source') ? `: ${params.get('source')}` : ''}`);
+      setReload((n) => n + 1);
+      void onRefresh();
+    } else if (outcome === 'error') {
+      setError(`Login OAuth non riuscito: ${params.get('reason') || 'motivo non indicato'}`);
+    }
+    params.delete('mcp'); params.delete('source'); params.delete('reason');
+    const query = params.toString();
+    window.history.replaceState({}, '', `${window.location.pathname}${query ? `?${query}` : ''}`);
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    api('/api/connections/mcp')
+      .then((d) => { if (alive) setSources(Array.isArray(d.sources) ? d.sources : []); })
+      .catch(() => { if (alive) setSources([]); })
+      .finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; };
+  }, [reload]);
+
+  async function discover() {
+    setBusy('discover'); setError(''); setTools([]); setTool('');
+    try {
+      const d = await api('/api/connections/mcp/tools', { method: 'POST', body: JSON.stringify({ url, token }) });
+      const found = Array.isArray(d.tools) ? d.tools : [];
+      setTools(found);
+      setTool(found[0]?.name || '');
+      if (!found.length) setError('Il server non espone strumenti.');
+      else toast(`${found.length} strumenti trovati: scegli quello con i dati di sonno e recupero`);
+    } catch (err: any) { setError(err.message || 'Server MCP non raggiungibile'); }
+    finally { setBusy(''); }
+  }
+
+  async function startOAuth() {
+    if (!name.trim() || !url.trim()) { setError('Servono un nome e l’URL del server MCP.'); return; }
+    setBusy('oauth'); setError('');
+    try {
+      const d = await api('/api/connections/mcp/oauth/start', { method: 'POST', body: JSON.stringify({ name, url }) });
+      if (!d.authorizeUrl) throw new Error('Il server MCP non ha restituito la pagina di accesso.');
+      window.location.href = d.authorizeUrl;
+    } catch (err: any) {
+      setError(err.message || 'OAuth non disponibile per questo server');
+      setBusy('');
+    }
+  }
+
+  async function add(e: FormEvent) {
+    e.preventDefault();
+    if (!name.trim() || !url.trim()) { setError('Servono un nome e l’URL del server MCP.'); return; }
+    setBusy('add'); setError('');
+    try {
+      const d = await api('/api/connections/mcp', { method: 'POST', body: JSON.stringify({ name, url, token, tool }) });
+      if (d.status === 'error') setError(d.error || 'Sorgente salvata, ma il primo sync non è riuscito.');
+      else toast(`Sorgente MCP collegata: ${d.rows || 0} giorni di benessere`);
+      setName(''); setUrl(''); setToken(''); setTools([]); setTool('');
+      setReload((n) => n + 1);
+      await onRefresh();
+    } catch (err: any) { setError(err.message || 'Collegamento non riuscito'); }
+    finally { setBusy(''); }
+  }
+
+  async function syncSource(provider: string) {
+    setBusy(provider); setError('');
+    try {
+      const d = await api('/api/connections/mcp/sync', { method: 'POST', body: JSON.stringify({ provider }) });
+      if (d.status === 'error') setError(d.error || 'Sync non riuscito.');
+      else toast(`Sync MCP completato: ${d.rows || 0} giorni, ${d.counts?.wellness?.added ?? 0} nuovi`);
+      setReload((n) => n + 1);
+      await onRefresh();
+    } catch (err: any) { setError(err.message || 'Sync non riuscita'); }
+    finally { setBusy(''); }
+  }
+
+  async function remove(provider: string) {
+    if (!window.confirm('Scollegare questa sorgente MCP? Il token salvato viene eliminato.')) return;
+    setBusy(provider);
+    try {
+      await api(`/api/connections/${encodeURIComponent(provider)}`, { method: 'DELETE' });
+      toast('Sorgente MCP scollegata');
+      setReload((n) => n + 1);
+      await onRefresh();
+    } catch (err: any) { setError(err.message); }
+    finally { setBusy(''); }
+  }
+
+  return (
+    <article className="card mcp-sources">
+      <div className="card-head"><span className="kicker">Server MCP</span><span className={`pill${sources.length ? ' good' : ''}`}>{sources.length ? `${sources.length} collegati` : 'Nessuno'}</span></div>
+      <p className="hint">Collega un server MCP remoto con sonno, HRV, FC a riposo o readiness: il server chiama lo strumento scelto e unisce i giorni ai tuoi dati. I valori già forniti da Intervals.icu non vengono sovrascritti, i campi mancanti sì.</p>
+      <p className="hint">Serve un server raggiungibile in https. Se usa OAuth 2.1, scegli «Accedi con OAuth»: la pagina di accesso si apre sul server. Il token o la API key servono per i server protetti da chiave.</p>
+      {loading ? <p className="empty-mini">Carico le sorgenti…</p> : sources.length ? sources.map((s: Any) => (
+        <div className="link-row" key={s.provider}>
+          <div>
+            <strong>{s.label}</strong>
+            <span>{s.url || '—'}{s.tool ? ` · strumento ${s.tool}` : ''}{s.tools ? ` · ${s.tools} strumenti` : ''}{s.oauth ? ' · OAuth' : ''}</span>
+            <span>{s.status === 'error' ? 'Errore nell’ultimo sync' : 'Collegato'} · ultimo sync {s.lastSyncAt ? dateIt(String(s.lastSyncAt).slice(0, 10)) : '—'}</span>
+            {s.lastError && <span style={{ color: '#b04a32' }}>{s.lastError}</span>}
+          </div>
+          <div className="row">
+            <button className="btn small" onClick={() => syncSource(s.provider)} disabled={!!busy}>{busy === s.provider ? 'Sincronizzo…' : 'Sync ora'}</button>
+            <button className="btn small" onClick={() => remove(s.provider)} disabled={!!busy}>Scollega</button>
+          </div>
+        </div>
+      )) : <p className="empty-mini">Nessun server MCP collegato. Aggiungine uno qui sotto: serve l’URL https del server e, se lo richiede, il suo token.</p>}
+      <form onSubmit={add} className="form">
+        <div className="row">
+          {[
+            { label: 'Garmin', name: 'Garmin', url: 'https://missingmcp.com/garmin/mcp' },
+            { label: 'WHOOP', name: 'WHOOP', url: 'https://missingmcp.com/whoop/mcp' },
+            { label: 'Auto (Škoda)', name: 'Auto', url: 'https://missingmcp.com/car/mcp' }
+          ].map((preset) => (
+            <button key={preset.url} type="button" className="chip" onClick={() => { setName(preset.name); setUrl(preset.url); setTools([]); setTool(''); setError(''); }}>{preset.label}</button>
+          ))}
+        </div>
+        <label>Nome<input value={name} onChange={(e) => setName(e.target.value)} placeholder="Garmin" autoComplete="off" /></label>
+        <label>URL del server MCP<input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://missingmcp.com/garmin/mcp" autoComplete="off" inputMode="url" /></label>
+        <label>Token o API key<input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="Vuoto se il server usa il login OAuth" autoComplete="off" /></label>
+        <div className="row">
+          <button type="button" className="btn primary" onClick={startOAuth} disabled={!!busy || !name.trim() || !url.trim()}>{busy === 'oauth' ? 'Apro il login…' : 'Accedi con OAuth'}</button>
+          <button type="button" className="btn" onClick={discover} disabled={!!busy || !url.trim()}>{busy === 'discover' ? 'Scopro…' : 'Scopri strumenti'}</button>
+          <button type="submit" className="btn" disabled={!!busy || !name.trim() || !url.trim()}>{busy === 'add' ? 'Collego…' : 'Collega con token'}</button>
+        </div>
+        <p className="hint">OAuth per i server che aprono una pagina di accesso (Garmin, WHOOP e Auto sono connettori MissingMCP; l’Auto chiede marchio, API key e VIN durante l’accesso); il token serve per quelli protetti da API key.</p>
+        {!!tools.length && (
+          <label>Strumento per il sync
+            <select value={tool} onChange={(e) => setTool(e.target.value)}>
+              {tools.map((t: Any) => <option key={t.name} value={t.name}>{t.name}{t.description ? ` — ${String(t.description).slice(0, 70)}` : ''}</option>)}
+            </select>
+          </label>
+        )}
+        {error && <p className="hint" style={{ color: '#b04a32' }}>{error}</p>}
+      </form>
+    </article>
   );
 }
 
@@ -581,8 +912,32 @@ function ConnectView({ me, state, setState, onRefresh, toast }: { me: Any; state
   const [athleteId, setAthleteId] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [busy, setBusy] = useState(false);
+  const [alertBusy, setAlertBusy] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [syncReload, setSyncReload] = useState(0);
   const conns = me.connections || [];
   const intervals = conns.find((c: Any) => c.provider === 'intervals');
+  const alertPreferences = {
+    weeklyRecap: state.preferences?.trainingAlerts?.weeklyRecap === true,
+    hardWorkoutReminder: state.preferences?.trainingAlerts?.hardWorkoutReminder === true,
+    lowReadiness: state.preferences?.trainingAlerts?.lowReadiness === true
+  };
+  const recapAttempt = state.trainingAlerts?.weeklyRecap;
+  const recapDate = recapAttempt?.attemptedAt ? new Date(recapAttempt.attemptedAt) : null;
+  const recapWhen = recapDate && !Number.isNaN(recapDate.getTime())
+    ? new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(recapDate)
+    : '';
+  const recapStatus: Any = { sent: 'Inviato', simulated: 'Simulato nel preview', failed: 'Fallito', sending: 'In corso' };
+  async function updateAlertPreference(key: 'weeklyRecap' | 'hardWorkoutReminder' | 'lowReadiness', enabled: boolean) {
+    const preferences = { ...alertPreferences, [key]: enabled };
+    setAlertBusy(true);
+    try {
+      const result = await api('/api/training-alerts/preferences', { method: 'PUT', body: JSON.stringify({ preferences }) });
+      setState(result.state || { ...state, preferences: { ...(state.preferences || {}), trainingAlerts: preferences } });
+      toast(enabled ? 'Consenso agli avvisi attivato' : 'Consenso agli avvisi revocato');
+    } catch (err: any) { toast(err.message || 'Salvataggio preferenze non riuscito'); }
+    finally { setAlertBusy(false); }
+  }
   async function connect(e: FormEvent) {
     e.preventDefault(); setBusy(true);
     try {
@@ -592,24 +947,47 @@ function ConnectView({ me, state, setState, onRefresh, toast }: { me: Any; state
     } catch (err: any) { toast(err.message || 'Connessione non riuscita'); }
     finally { setBusy(false); }
   }
-  async function sync() { setBusy(true); try { const d = await api('/api/connections/intervals/sync', { method: 'POST' }); setState(d.state || state); toast(d.demo ? 'Dati demo già aggiornati' : 'Sync completato'); await onRefresh(); } catch (err: any) { toast(err.message || 'Sync non riuscita'); } finally { setBusy(false); } }
-  async function disconnect() { try { await api('/api/connections/intervals', { method: 'DELETE' }); toast('Intervals.icu scollegato'); await onRefresh(); } catch (err: any) { toast(err.message); } }
+  async function sync(full = false) {
+    setBusy(true);
+    try {
+      const d = await api('/api/connections/intervals/sync', { method: 'POST', body: JSON.stringify({ full }) });
+      setState(d.state || state);
+      const added = d.counts ? Object.values(d.counts).reduce((s: number, x: any) => s + (Number(x?.added) || 0), 0) : 0;
+      toast(d.demo ? 'Dati demo già aggiornati' : d.status === 'ok' ? `Sync completato${added ? `: ${added} novità` : ' (nessuna novità)'}` : 'Sync parziale: vedi gli errori nella cronologia');
+      await onRefresh();
+    } catch (err: any) { toast(err.message || 'Sync non riuscita'); }
+    finally { setBusy(false); setSyncReload((n) => n + 1); }
+  }
+  async function disconnect() { if (!window.confirm('Scollegare Intervals.icu? I dati già sincronizzati restano nel tuo account.')) return; try { await api('/api/connections/intervals', { method: 'DELETE' }); toast('Intervals.icu scollegato'); await onRefresh(); } catch (err: any) { toast(err.message); } }
   async function copyText(t: string, label: string) { try { await navigator.clipboard.writeText(t); toast(label); } catch { toast('Copia non riuscita'); } }
+  async function exportData() {
+    setExporting(true);
+    try {
+      const d = await api('/api/export');
+      const blob = new Blob([JSON.stringify(d.export, null, 2)], { type: 'application/json;charset=utf-8' });
+      const href = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = href; link.download = `health-athlete-dati-${todayStr()}.json`;
+      document.body.appendChild(link); link.click(); link.remove();
+      setTimeout(() => URL.revokeObjectURL(href), 1000);
+      toast('Export dati scaricato');
+    } catch (err: any) { toast(err.message || 'Export non riuscito'); }
+    finally { setExporting(false); }
+  }
   return (
     <section>
       <div className="view-head"><p className="kicker">COLLEGAMENTI E DATI</p><h1>Integrazioni.</h1><p>Ogni utente collega i propri servizi. Token cifrati sul server, mai nel browser. Free.</p></div>
       <div className="grid two">
         <article className="card">
           <div className="card-head"><span className="kicker">Intervals.icu</span><span className={`pill${intervals ? ' good' : ''}`}>{intervals ? 'Collegato' : 'Da collegare'}</span></div>
-          {intervals?.demo ? <p className="hint">Connessione demo: i dati qui sono di esempio. Con la tua API key reale, Intervals.icu porta wellness, attività e calendario.</p> : <form onSubmit={connect} className="form"><label>Athlete ID<input value={athleteId} onChange={(e) => setAthleteId(e.target.value)} placeholder="i123456" autoComplete="off" /></label><label>API key<input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="La tua API key personale" autoComplete="off" /></label><div className="row"><button className="btn primary" type="submit" disabled={busy}>{busy ? 'Sincronizzo…' : 'Collega e sincronizza'}</button>{intervals && <button type="button" className="btn" onClick={sync} disabled={busy}>Sync ora</button>}</div></form>}
+          {intervals?.demo ? <p className="hint">Connessione demo: i dati qui sono di esempio. Con la tua API key reale, Intervals.icu porta wellness, attività e calendario.</p> : <form onSubmit={connect} className="form"><label>Athlete ID<input value={athleteId} onChange={(e) => setAthleteId(e.target.value)} placeholder="i123456" autoComplete="off" /></label><label>API key<input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="La tua API key personale" autoComplete="off" /></label><div className="row"><button className="btn primary" type="submit" disabled={busy}>{busy ? 'Sincronizzo…' : 'Collega e sincronizza'}</button>{intervals && <button type="button" className="btn" onClick={() => sync(false)} disabled={busy}>Sync ora</button>}{intervals && <button type="button" className="btn small" onClick={() => sync(true)} disabled={busy}>Sync completo</button>}</div></form>}
           {intervals && <div className="row" style={{ marginTop: 12 }}><span className="mini">Ultimo sync: {intervals.lastSyncAt ? dateIt(String(intervals.lastSyncAt).slice(0, 10)) : '—'}</span><button className="btn small" onClick={disconnect}>Scollega</button></div>}
         </article>
         <article className="card">
           <div className="card-head"><span className="kicker">Fonti gratuite</span><span className="pill good">Senza chiave</span></div>
           <div className="activity"><span className="sport">OF</span><div><strong>Open Food Facts</strong><p>Ricerca cibo e barcode, macros e micro, Nutri-Score. Chiamato dal server, nessuna chiave.</p></div></div>
           <div className="activity"><span className="sport">OM</span><div><strong>Open-Meteo</strong><p>Meteo, pioggia, vento e qualità dell’aria per uscite e gare. Chiamato dal server, nessuna chiave.</p></div></div>
-          <div className="activity"><span className="sport">WP</span><div><strong>Wellness Project MCP</strong><p>MCP remoto free Basic (OAuth): 85 tool, 15 widget, fonti salute; 3 analisi al giorno. Endpoint: wellnessproject.ai/api/mcp.</p></div></div>
-          <div className="activity"><span className="sport">AV</span><div><strong>AI + Vitals MCP</strong><p>MCP remoto gratis in beta: 1 tool, 7 giorni contro 4 settimane; Apple Health o Oura. Endpoint: aiplusvitals.com/mcp.</p></div></div>
+          <p className="hint">I server MCP si collegano nella scheda qui sotto: URL https, token se richiesto e lo strumento da usare per il sync. Da lì parte il loro sync, con la stessa cronologia di Intervals.icu.</p>
         </article>
         <article className="card">
           <div className="card-head"><span className="kicker">MCP per il coach</span><span className={`pill${me.mcp?.token ? ' good' : ''}`}>{me.mcp?.token ? 'Pronto' : '—'}</span></div>
@@ -620,10 +998,28 @@ function ConnectView({ me, state, setState, onRefresh, toast }: { me: Any; state
           </div> : <p className="empty-mini">Accedi per ottenere URL e token MCP.</p>}
         </article>
       </div>
+      <McpSourcesCard toast={toast} onRefresh={onRefresh} />
+      <article className="card training-alerts">
+        <div className="card-head"><span className="kicker">Avvisi email allenamento</span><span className={`pill${Object.values(alertPreferences).some(Boolean) ? ' good' : ''}`}>{Object.values(alertPreferences).some(Boolean) ? 'Opt-in attivo' : 'Disattivati'}</span></div>
+        <p className="hint">Scegli cosa ricevere via email. Il consenso è revocabile in qualsiasi momento; nessun messaggio viene inviato senza opt-in. Nel preview l’invio è simulato; le email reali richiedono Resend e un URL pubblico di produzione.{me.demo ? ' La demo non invia email reali.' : ''}</p>
+        <fieldset className="alert-options" disabled={alertBusy}>
+          <legend>Le mie notifiche</legend>
+          <label><input type="checkbox" checked={alertPreferences.weeklyRecap} onChange={(e) => updateAlertPreference('weeklyRecap', e.target.checked)} /><span><strong>Recap settimanale</strong><small>Riepilogo delle attività e del carico degli ultimi sette giorni.</small></span></label>
+          <label><input type="checkbox" checked={alertPreferences.hardWorkoutReminder} onChange={(e) => updateAlertPreference('hardWorkoutReminder', e.target.checked)} /><span><strong>Sedute dure imminenti</strong><small>Un promemoria il giorno prima per i workout pianificati con carico ≥ 60.</small></span></label>
+          <label><input type="checkbox" checked={alertPreferences.lowReadiness} onChange={(e) => updateAlertPreference('lowReadiness', e.target.checked)} /><span><strong>Readiness insolitamente bassa</strong><small>Avviso sotto 55, solo con dati recenti; indica se il valore è una stima.</small></span></label>
+        </fieldset>
+        <div className="alert-status" role="status"><strong>Ultimo recap settimanale</strong><span>{recapAttempt ? `${recapStatus[recapAttempt.status] || 'Stato non disponibile'}${recapWhen ? ` · ${recapWhen}` : ''}` : 'Nessun recap inviato finora.'}</span></div>
+      </article>
       <article className="card">
         <div className="card-head"><span className="kicker">Stato connessioni</span><span className="mini">{conns.length}</span></div>
-        {conns.length ? conns.map((c: Any) => <div className="link-row" key={c.id || c.provider}><div><strong>{c.provider}</strong><span>{c.status} · {c.category}{c.lastSyncAt ? ` · ${dateIt(String(c.lastSyncAt).slice(0, 10))}` : ''}</span></div></div>) : <p className="empty-mini">Nessuna connessione. Collega Intervals.icu per iniziare.</p>}
+        {conns.length ? conns.map((c: Any) => <div className="link-row" key={c.id || c.provider}><div><strong>{c.provider === 'intervals' ? 'Intervals.icu' : (c.athleteRef || c.provider)}</strong><span>{c.status === 'connected' ? 'Collegato' : c.status === 'error' ? 'Errore' : c.status} · {c.category === 'recovery' ? 'Recupero' : c.category === 'training' ? 'Allenamento' : c.category}{c.lastSyncAt ? ` · ${dateIt(String(c.lastSyncAt).slice(0, 10))}` : ''}</span>{c.lastError && <span style={{ color: '#b04a32' }}>{c.lastError}</span>}</div></div>) : <p className="empty-mini">Nessuna connessione. Collega Intervals.icu o un server MCP per iniziare.</p>}
         {me.encryption?.ephemeral && <p className="hint" style={{ color: '#c0392b' }}>TOKEN_ENCRYPTION_KEY non impostata: in sviluppo i nuovi token usano una chiave temporanea e si perdono al riavvio. In produzione login e nuove cifrature restano disattivati finché non la imposti.</p>}
+      </article>
+      <SyncRunsPanel key={syncReload} toast={toast} />
+      <article className="card">
+        <div className="card-head"><span className="kicker">I tuoi dati</span><span className="pill">export</span></div>
+        <p className="hint">Scarica in un file JSON tutto ciò che è salvato nel tuo account: profilo, piano, attività, analisi, diario, note ed etichette. I token delle integrazioni restano esclusi.</p>
+        <div className="row"><button className="btn" type="button" onClick={exportData} disabled={exporting}>{exporting ? 'Preparo il file…' : 'Esporta i dati'}</button><span className="mini">JSON · {todayStr()}</span></div>
       </article>
     </section>
   );
@@ -639,10 +1035,10 @@ function TeamView({ me, onRefresh, toast }: { me: Any; onRefresh: () => Promise<
     <section>
       <div className="view-head"><p className="kicker">SQUADRE</p><h1>Team.</h1><p>Inviti, roster, ruoli. Free, senza pagamenti.</p></div>
       <div className="grid two">
-        <article className="card"><div className="card-head"><span className="kicker">Crea squadra</span></div><form onSubmit={create} className="form"><input value={name} onChange={(e) => setName(e.target.value)} placeholder="Nome squadra" /><button className="btn primary">Crea</button></form></article>
-        <article className="card"><div className="card-head"><span className="kicker">Entra con codice</span></div><form onSubmit={join} className="form"><input value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="Codice invito" /><button className="btn">Entra</button></form></article>
+        <article className="card"><div className="card-head"><span className="kicker">Crea squadra</span></div><form onSubmit={create} className="form"><input aria-label="Nome squadra" value={name} onChange={(e) => setName(e.target.value)} placeholder="Nome squadra" /><button className="btn primary">Crea</button></form></article>
+        <article className="card"><div className="card-head"><span className="kicker">Entra con codice</span></div><form onSubmit={join} className="form"><input aria-label="Codice invito squadra" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="Codice invito" /><button className="btn">Entra</button></form></article>
       </div>
-      {teams.length ? teams.map((t: Any) => <article className="card" key={t.id}><div className="card-head"><span className="kicker">{t.name}</span><span className="pill">codice {t.inviteCode}</span></div><p className="hint">{t.members?.length || 0} membri: {(t.members || []).map((m: Any) => `${m.profile?.displayName || 'Atleta'} (${m.role})`).join(', ')}</p></article>) : <article className="card"><p className="empty-mini">Nessuna squadra. Creane una o entra con un codice.</p></article>}
+      {teams.length ? teams.map((t: Any) => <article className="card" key={t.id}><div className="card-head"><span className="kicker">{t.name}</span><span className="pill">codice {t.inviteCode}</span></div><p className="hint">{t.members?.length || 0} membri: {(t.members || []).map((m: Any) => `${m.profile?.displayName || 'Atleta'} (${m.role === 'owner' ? 'proprietario' : 'membro'})`).join(', ')}</p></article>) : <article className="card"><p className="empty-mini">Nessuna squadra. Creane una o entra con un codice.</p></article>}
     </section>
   );
 }
@@ -661,8 +1057,24 @@ export default function App() {
   const [threadId, setThreadId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Any[]>([]);
   const [coachAthlete, setCoachAthlete] = useState<Any>(null);
+  const shellTopRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const node = shellTopRef.current;
+    if (!node) return;
+    const update = () => document.documentElement.style.setProperty('--shell-top-h', `${Math.ceil(node.getBoundingClientRect().height)}px`);
+    update();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', update);
+      return () => { window.removeEventListener('resize', update); document.documentElement.style.removeProperty('--shell-top-h'); };
+    }
+    const observer = new ResizeObserver(update);
+    observer.observe(node);
+    return () => { observer.disconnect(); document.documentElement.style.removeProperty('--shell-top-h'); };
+  }, [me]);
 
   function notify(msg: string) { setToast(msg); window.setTimeout(() => setToast(''), 3200); }
+  function selectTab(id: string) { setTab(id); window.scrollTo({ top: 0 }); }
   async function loadMe() {
     const m = await api('/api/me');
     setMe(m);
@@ -707,9 +1119,10 @@ export default function App() {
     setToken(null); setMe(null); setState({}); setThreads([]); setThreadId(null); setMessages([]); setCoachAthlete(null); setTab('today');
   }
   async function saveState(s: Any) {
+    const previous = state;
     setState(s);
     try { await api('/api/state', { method: 'PUT', body: JSON.stringify({ state: s }) }); }
-    catch (e: any) { notify(e.message || 'Salvataggio non riuscito'); throw e; }
+    catch (e: any) { setState(previous); notify(e.message || 'Salvataggio non riuscito'); throw e; }
   }
   async function refresh() { try { await loadMe(); } catch (e: any) { notify(e.message); } }
 
@@ -721,19 +1134,23 @@ export default function App() {
   const mode = me.profile?.mode || 'solo';
   return (
     <div className="app">
-      <header className="topbar">
-        <div className="brand"><span className="mark">HAH</span><div><strong>Health Athlete</strong><span>AI HUB</span></div></div>
-        <div className="top-right"><span className="pill">{mode}</span><span className="pill">{me.demo ? 'Demo' : 'Nhost'}</span><button className="btn small" onClick={logout}>Esci</button></div>
-      </header>
-      <nav className="tabs" aria-label="Sezioni">{tabs.map(([id, label]) => <button key={id} className={tab === id ? 'active' : ''} onClick={() => setTab(id)}>{label}</button>)}</nav>
+      <div className="shell-top" ref={shellTopRef}>
+        <header className="topbar">
+          <div className="brand"><span className="mark">HAH</span><div><strong>Health Athlete</strong><span>AI HUB</span></div></div>
+          <div className="top-right"><span className="pill">{modeLabel(mode)}</span><span className="pill">{me.demo ? 'Demo' : 'Account'}</span><button className="btn small" onClick={logout}>Esci</button></div>
+        </header>
+        <nav className="tabs" aria-label="Sezioni" role="tablist" onKeyDown={tabKeyNav}>
+          {tabs.map(([id, label]) => <button key={id} id={`tab-${id}`} role="tab" aria-selected={tab === id} aria-controls={`panel-${id}`} tabIndex={tab === id ? 0 : -1} className={tab === id ? 'active' : ''} onClick={() => selectTab(id)}>{label}</button>)}
+        </nav>
+      </div>
       <main className="main">
-        {tab === 'today' && <TodayView state={state} save={saveState} toast={notify} onGoConnect={() => setTab('connect')} />}
-        {tab === 'training' && <TrainingView state={state} save={saveState} toast={notify} refresh={refresh} />}
-        {tab === 'nutrition' && <NutritionView state={state} save={saveState} toast={notify} />}
-        {tab === 'body' && <BodyView state={state} save={saveState} toast={notify} />}
-        {tab === 'coach' && <CoachView me={me} state={state} onRefresh={refresh} toast={notify} threads={threads} setThreads={setThreads} threadId={threadId} setThreadId={setThreadId} messages={messages} setMessages={setMessages} coachAthlete={coachAthlete} setCoachAthlete={setCoachAthlete} />}
-        {tab === 'connect' && <ConnectView me={me} state={state} setState={setState} onRefresh={refresh} toast={notify} />}
-        {tab === 'team' && <TeamView me={me} onRefresh={refresh} toast={notify} />}
+        {tab === 'today' && <div role="tabpanel" id="panel-today" aria-labelledby="tab-today"><TodayView state={state} save={saveState} toast={notify} onGoConnect={() => selectTab('connect')} /></div>}
+        {tab === 'training' && <div role="tabpanel" id="panel-training" aria-labelledby="tab-training"><TrainingView state={state} save={saveState} toast={notify} refresh={refresh} /></div>}
+        {tab === 'nutrition' && <div role="tabpanel" id="panel-nutrition" aria-labelledby="tab-nutrition"><NutritionView state={state} save={saveState} toast={notify} refresh={refresh} /></div>}
+        {tab === 'body' && <div role="tabpanel" id="panel-body" aria-labelledby="tab-body"><BodyView state={state} save={saveState} toast={notify} /></div>}
+        {tab === 'coach' && <div role="tabpanel" id="panel-coach" aria-labelledby="tab-coach"><CoachView me={me} state={state} onRefresh={refresh} toast={notify} threads={threads} setThreads={setThreads} threadId={threadId} setThreadId={setThreadId} messages={messages} setMessages={setMessages} coachAthlete={coachAthlete} setCoachAthlete={setCoachAthlete} /></div>}
+        {tab === 'connect' && <div role="tabpanel" id="panel-connect" aria-labelledby="tab-connect"><ConnectView me={me} state={state} setState={setState} onRefresh={refresh} toast={notify} /></div>}
+        {tab === 'team' && <div role="tabpanel" id="panel-team" aria-labelledby="tab-team"><TeamView me={me} onRefresh={refresh} toast={notify} /></div>}
       </main>
       {toast && <div className="toast" role="status">{toast}</div>}
     </div>

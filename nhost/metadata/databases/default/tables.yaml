@@ -24,13 +24,6 @@
         filter:
           id:
             _eq: X-Hasura-User-Id
-  delete_permissions:
-    - role: user
-      permission:
-        filter:
-          id:
-            _eq: X-Hasura-User-Id
-
 - table:
     name: athlete_profiles
     schema: public
@@ -195,6 +188,102 @@
     - role: user
       permission:
         columns: [id, user_id, date, text, created_at]
+        filter:
+          user_id:
+            _eq: X-Hasura-User-Id
+- table:
+    name: analysis_notes
+    schema: public
+  select_permissions:
+    - role: user
+      permission:
+        columns: [user_id, activity_id, note]
+        filter:
+          user_id:
+            _eq: X-Hasura-User-Id
+  insert_permissions:
+    - role: user
+      permission:
+        check:
+          user_id:
+            _eq: X-Hasura-User-Id
+        set:
+          user_id: X-Hasura-User-Id
+        columns: [activity_id, note]
+  update_permissions:
+    - role: user
+      permission:
+        columns: [note]
+        filter:
+          user_id:
+            _eq: X-Hasura-User-Id
+  delete_permissions:
+    - role: user
+      permission:
+        filter:
+          user_id:
+            _eq: X-Hasura-User-Id
+- table:
+    name: week_notes
+    schema: public
+  select_permissions:
+    - role: user
+      permission:
+        columns: [user_id, period_start, note]
+        filter:
+          user_id:
+            _eq: X-Hasura-User-Id
+  insert_permissions:
+    - role: user
+      permission:
+        check:
+          user_id:
+            _eq: X-Hasura-User-Id
+        set:
+          user_id: X-Hasura-User-Id
+        columns: [period_start, note]
+  update_permissions:
+    - role: user
+      permission:
+        columns: [note]
+        filter:
+          user_id:
+            _eq: X-Hasura-User-Id
+  delete_permissions:
+    - role: user
+      permission:
+        filter:
+          user_id:
+            _eq: X-Hasura-User-Id
+- table:
+    name: week_tags
+    schema: public
+  select_permissions:
+    - role: user
+      permission:
+        columns: [user_id, period_start, tag]
+        filter:
+          user_id:
+            _eq: X-Hasura-User-Id
+  insert_permissions:
+    - role: user
+      permission:
+        check:
+          user_id:
+            _eq: X-Hasura-User-Id
+        set:
+          user_id: X-Hasura-User-Id
+        columns: [period_start, tag]
+  update_permissions:
+    - role: user
+      permission:
+        columns: [tag]
+        filter:
+          user_id:
+            _eq: X-Hasura-User-Id
+  delete_permissions:
+    - role: user
+      permission:
         filter:
           user_id:
             _eq: X-Hasura-User-Id

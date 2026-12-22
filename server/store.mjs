@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { inviteCode } from './security.mjs';
 import { graphQLRequest, graphqlEndpoint } from './nhost-graphql.mjs';
+import { DEFAULT_TRAINING_ALERT_PREFERENCES, normalizeTrainingAlertPreferences } from './training-alerts.mjs';
 
 const DEMO = {
   athlete: '00000000-0000-4000-8000-000000000001',
@@ -32,10 +33,11 @@ export function defaultState() {
   return {
     profile: { name: '', sex: 'M', birthYear: 1990, heightCm: 175, weightKg: 75, hrMax: null, ftp: null, lthr: null, thresholdPaceSecPerKm: null, lt1Watts: null },
     diet: { goal: 'performance', proteinPerKg: 1.8, fatPerKg: 0.9, waterTargetMl: 2500, phase: 'normal', dietStyle: 'onnivoro', caffeinePerDayMg: 0, weeklyWeighIns: 4 },
-    rules: '', nutrition: {}, body: { measurements: [] }, foods: [],
+    rules: '', nutrition: {}, body: { measurements: [] }, foods: [], recipes: [], savedMeals: [], checkins: [],
     intervals: { fetchedAt: null, wellness: [], activities: [], events: [] },
-    preferences: { units: 'metric', weekStart: 'monday' }, workouts: [], analyses: [], gear: [], strength: [],
-    races: [], focuses: [], weather: null, availability: {}, coach: { customRules: [], proposals: [] }
+    preferences: { units: 'metric', weekStart: 'monday', trainingAlerts: { ...DEFAULT_TRAINING_ALERT_PREFERENCES } }, workouts: [], analyses: [], gear: [], strength: [],
+    races: [], focuses: [], weather: null, availability: {}, coach: { customRules: [], proposals: [] },
+    trainingAlerts: { weeklyRecap: null, deliveries: [] }, records: []
   };
 }
 
@@ -78,7 +80,7 @@ function demoState() {
 }
 
 function seedMemory() {
-  mem = { profiles: new Map(), states: new Map(), connections: new Map(), links: new Map(), consents: new Map(), teams: new Map(), members: [], ai: new Map(), threads: new Map(), messages: [], audit: [] };
+  mem = { profiles: new Map(), states: new Map(), connections: new Map(), links: new Map(), consents: new Map(), teams: new Map(), members: [], ai: new Map(), threads: new Map(), analysisNotes: new Map(), weekNotes: new Map(), weekTags: new Map(), messages: [], audit: [] };
   mem.profiles.set(DEMO.athlete, { id: DEMO.athlete, email: 'atleta@demo.local', displayName: 'Siviglino', mode: 'coach', locale: 'it' });
   mem.profiles.set(DEMO.coach, { id: DEMO.coach, email: 'coach@demo.local', displayName: 'Coach Elena', mode: 'coach', locale: 'it' });
   mem.profiles.set(DEMO.owner, { id: DEMO.owner, email: 'owner@demo.local', displayName: 'Riso Cycling Lab', mode: 'team', locale: 'it' });
@@ -146,9 +148,25 @@ export function withDefaults(data) {
   const out = { ...base, ...data };
   out.profile = { ...base.profile, ...(data.profile || {}) }; out.diet = { ...base.diet, ...(data.diet || {}) };
   out.body = { ...base.body, ...(data.body || {}) }; out.intervals = { ...base.intervals, ...(data.intervals || {}) };
-  out.preferences = { ...base.preferences, ...(data.preferences || {}) }; out.coach = { ...base.coach, ...(data.coach || {}) };
+  out.preferences = { ...base.preferences, ...(data.preferences || {}) };
+  out.preferences.trainingAlerts = normalizeTrainingAlertPreferences(data.preferences?.trainingAlerts);
+  out.coach = { ...base.coach, ...(data.coach || {}) };
+  const storedAlerts = data.trainingAlerts && typeof data.trainingAlerts === 'object' ? data.trainingAlerts : {};
+  const recap = storedAlerts.weeklyRecap;
+  out.trainingAlerts = {
+    weeklyRecap: recap && typeof recap === 'object'
+      && /^\d{4}-\d{2}-\d{2}$/.test(String(recap.period || ''))
+      && ['sending', 'sent', 'simulated', 'failed'].includes(recap.status)
+      && typeof recap.attemptedAt === 'string'
+      ? { period: recap.period, status: recap.status, attemptedAt: recap.attemptedAt }
+      : null,
+    deliveries: Array.isArray(storedAlerts.deliveries) ? storedAlerts.deliveries
+      .filter((item) => item && typeof item.key === 'string' && item.key.length <= 120
+        && ['sending', 'sent', 'simulated', 'failed'].includes(item.status) && typeof item.attemptedAt === 'string')
+      .slice(-60) : []
+  };
   out.nutrition = data.nutrition && typeof data.nutrition === 'object' ? data.nutrition : {};
-  for (const key of ['workouts', 'analyses', 'gear', 'strength', 'races', 'focuses']) if (!Array.isArray(out[key])) out[key] = [];
+  for (const key of ['workouts', 'analyses', 'gear', 'strength', 'races', 'focuses', 'recipes', 'savedMeals', 'foods', 'checkins', 'records']) if (!Array.isArray(out[key])) out[key] = [];
   return out;
 }
 
@@ -162,6 +180,107 @@ export async function saveState(userId, data) {
   if (!isGraphQL) { requireMem().states.set(userId, next); return; }
   await graphQLRequest(`mutation($object: user_state_insert_input!) { insert_user_state_one(object: $object, on_conflict: {constraint: user_state_pkey, update_columns: [data]}) { user_id } }`, { object: { data: next } });
 }
+
+export async function listAnalysisNotes(userId, activityIds = null) {
+  const ids = Array.isArray(activityIds) ? [...new Set(activityIds.map((activityId) => String(activityId)))] : null;
+  if (ids?.length === 0) return {};
+  if (!isGraphQL) {
+    const allowed = ids ? new Set(ids) : null;
+    const notes = [...requireMem().analysisNotes.values()]
+      .filter((entry) => entry.userId === userId && (!allowed || allowed.has(entry.activityId)));
+    return Object.fromEntries(notes.map((entry) => [entry.activityId, entry.note]));
+  }
+
+  const data = ids
+    ? await graphQLRequest('query($userId: uuid!, $activityIds: [String!]!) { analysis_notes(where: {user_id: {_eq: $userId}, activity_id: {_in: $activityIds}}) { activity_id note } }', { userId, activityIds: ids })
+    : await graphQLRequest('query($userId: uuid!) { analysis_notes(where: {user_id: {_eq: $userId}}, order_by: {activity_id: asc}) { activity_id note } }', { userId });
+  return Object.fromEntries(rows(data, 'analysis_notes').map((entry) => [entry.activity_id, entry.note]));
+}
+
+export async function saveAnalysisNote(userId, activityId, note) {
+  if (!isGraphQL) {
+    const key = `${userId}\u0000${activityId}`;
+    requireMem().analysisNotes.set(key, { userId, activityId, note });
+    return { activityId, note };
+  }
+  const data = await graphQLRequest(`mutation($object: analysis_notes_insert_input!) { insert_analysis_notes_one(object: $object, on_conflict: {constraint: analysis_notes_pkey, update_columns: [note]}) { activity_id note } }`, {
+    object: { activity_id: activityId, note }
+  });
+  const saved = data.insert_analysis_notes_one;
+  return { activityId: saved.activity_id, note: saved.note };
+}
+
+export async function deleteAnalysisNote(userId, activityId) {
+  if (!isGraphQL) { requireMem().analysisNotes.delete(`${userId}\u0000${activityId}`); return; }
+  await graphQLRequest('mutation($userId: uuid!, $activityId: String!) { delete_analysis_notes(where: {user_id: {_eq: $userId}, activity_id: {_eq: $activityId}}) { affected_rows } }', { userId, activityId });
+}
+
+export async function listWeekNotes(userId, periodStarts = null) {
+  const periods = Array.isArray(periodStarts) ? [...new Set(periodStarts.map((period) => String(period)))] : null;
+  if (periods?.length === 0) return {};
+  if (!isGraphQL) {
+    const allowed = periods ? new Set(periods) : null;
+    const notes = [...requireMem().weekNotes.values()]
+      .filter((entry) => entry.userId === userId && (!allowed || allowed.has(entry.periodStart)));
+    return Object.fromEntries(notes.map((entry) => [entry.periodStart, entry.note]));
+  }
+
+  const data = periods
+    ? await graphQLRequest('query($userId: uuid!, $periodStarts: [date!]!) { week_notes(where: {user_id: {_eq: $userId}, period_start: {_in: $periodStarts}}) { period_start note } }', { userId, periodStarts: periods })
+    : await graphQLRequest('query($userId: uuid!) { week_notes(where: {user_id: {_eq: $userId}}, order_by: {period_start: asc}) { period_start note } }', { userId });
+  return Object.fromEntries(rows(data, 'week_notes').map((entry) => [entry.period_start, entry.note]));
+}
+
+export async function saveWeekNote(userId, periodStart, note) {
+  if (!isGraphQL) {
+    requireMem().weekNotes.set(`${userId}\u0000${periodStart}`, { userId, periodStart, note });
+    return { periodStart, note };
+  }
+  const data = await graphQLRequest(`mutation($object: week_notes_insert_input!) { insert_week_notes_one(object: $object, on_conflict: {constraint: week_notes_pkey, update_columns: [note]}) { period_start note } }`, {
+    object: { period_start: periodStart, note }
+  });
+  const saved = data.insert_week_notes_one;
+  return { periodStart: saved.period_start, note: saved.note };
+}
+
+export async function deleteWeekNote(userId, periodStart) {
+  if (!isGraphQL) { requireMem().weekNotes.delete(`${userId}\u0000${periodStart}`); return; }
+  await graphQLRequest('mutation($userId: uuid!, $periodStart: date!) { delete_week_notes(where: {user_id: {_eq: $userId}, period_start: {_eq: $periodStart}}) { affected_rows } }', { userId, periodStart });
+}
+
+export async function listWeekTags(userId, periodStarts = null) {
+  const periods = Array.isArray(periodStarts) ? [...new Set(periodStarts.map((period) => String(period)))] : null;
+  if (periods?.length === 0) return {};
+  if (!isGraphQL) {
+    const allowed = periods ? new Set(periods) : null;
+    const tags = [...requireMem().weekTags.values()]
+      .filter((entry) => entry.userId === userId && (!allowed || allowed.has(entry.periodStart)));
+    return Object.fromEntries(tags.map((entry) => [entry.periodStart, entry.tag]));
+  }
+
+  const data = periods
+    ? await graphQLRequest('query($userId: uuid!, $periodStarts: [date!]!) { week_tags(where: {user_id: {_eq: $userId}, period_start: {_in: $periodStarts}}) { period_start tag } }', { userId, periodStarts: periods })
+    : await graphQLRequest('query($userId: uuid!) { week_tags(where: {user_id: {_eq: $userId}}, order_by: {period_start: asc}) { period_start tag } }', { userId });
+  return Object.fromEntries(rows(data, 'week_tags').map((entry) => [entry.period_start, entry.tag]));
+}
+
+export async function saveWeekTag(userId, periodStart, tag) {
+  if (!isGraphQL) {
+    requireMem().weekTags.set(`${userId}\u0000${periodStart}`, { userId, periodStart, tag });
+    return { periodStart, tag };
+  }
+  const data = await graphQLRequest(`mutation($object: week_tags_insert_input!) { insert_week_tags_one(object: $object, on_conflict: {constraint: week_tags_pkey, update_columns: [tag]}) { period_start tag } }`, {
+    object: { period_start: periodStart, tag }
+  });
+  const saved = data.insert_week_tags_one;
+  return { periodStart: saved.period_start, tag: saved.tag };
+}
+
+export async function deleteWeekTag(userId, periodStart) {
+  if (!isGraphQL) { requireMem().weekTags.delete(`${userId}\u0000${periodStart}`); return; }
+  await graphQLRequest('mutation($userId: uuid!, $periodStart: date!) { delete_week_tags(where: {user_id: {_eq: $userId}, period_start: {_eq: $periodStart}}) { affected_rows } }', { userId, periodStart });
+}
+
 export async function updateProfile(userId, patch) {
   if (!isGraphQL) {
     const m = requireMem(); const p = m.profiles.get(userId) || { id: userId, displayName: 'Atleta', mode: 'solo', locale: 'it' };
@@ -209,16 +328,64 @@ export async function deleteConnection(userId, provider) {
   if (!isGraphQL) { requireMem().connections.delete(`${userId}:${provider}`); return; }
   await graphQLRequest('mutation($userId: uuid!, $provider: String!) { delete_integration_connections(where: {user_id: {_eq: $userId}, provider: {_eq: $provider}}) { affected_rows } }', { userId, provider });
 }
-export async function addSyncRun(userId, provider, status, counts, error) {
-  if (!isGraphQL) return;
+function syncRunCounts(counts, extra) {
+  const out = { ...(counts || {}) };
+  if (extra.trigger) out.trigger = extra.trigger;
+  if (extra.range) out.range = extra.range;
+  if (Array.isArray(extra.resources) && extra.resources.length) out.resources = extra.resources;
+  return out;
+}
+export async function addSyncRun(userId, provider, status, counts, error, extra = {}) {
+  if (!isGraphQL) return null;
   try {
-    await graphQLRequest('mutation($object: sync_runs_insert_input!) { insert_sync_runs_one(object: $object) { id } }', { object: { user_id: userId, provider, status, finished_at: iso(), error: error || null, counts: counts || {} } }, { admin: true });
-  } catch { /* ignore */ }
+    const data = await graphQLRequest('mutation($object: sync_runs_insert_input!) { insert_sync_runs_one(object: $object) { id } }', {
+      object: {
+        user_id: userId,
+        provider,
+        status,
+        started_at: extra.startedAt || iso(),
+        finished_at: iso(),
+        error: error || null,
+        counts: syncRunCounts(counts, extra)
+      }
+    }, { admin: true });
+    return data?.insert_sync_runs_one?.id || null;
+  } catch { return null; }
+}
+export async function listSyncRuns(userId, limit = 12) {
+  if (!isGraphQL) return [];
+  const capped = Math.max(1, Math.min(50, Number(limit) || 12));
+  const data = await graphQLRequest('query($userId: uuid!, $limit: Int!) { sync_runs(where: {user_id: {_eq: $userId}}, order_by: {started_at: desc}, limit: $limit) { id provider status started_at finished_at error counts } }', { userId, limit: capped }, { admin: true });
+  return rows(data, 'sync_runs').map((r) => {
+    const counts = r.counts && typeof r.counts === 'object' ? r.counts : {};
+    return {
+      id: r.id,
+      provider: r.provider,
+      status: r.status,
+      startedAt: r.started_at,
+      finishedAt: r.finished_at,
+      error: r.error,
+      trigger: counts.trigger || 'manual',
+      range: counts.range || null,
+      resources: Array.isArray(counts.resources) ? counts.resources : null,
+      counts: {
+        wellness: Number(counts.wellness) || 0,
+        activities: Number(counts.activities) || 0,
+        events: Number(counts.events) || 0
+      }
+    };
+  });
 }
 export async function listIntervalsConnections() {
   if (!isGraphQL) return [...requireMem().connections.values()].filter((c) => c.provider === 'intervals' && !c.demo).map((c) => ({ ...c }));
   const data = await graphQLRequest('query { integration_connections(where: {provider: {_eq: "intervals"}}) { id user_id provider athlete_ref encrypted_secret status last_sync_at } }', {}, { admin: true });
   return rows(data, 'integration_connections').map((x) => ({ id: x.id, userId: x.user_id, provider: x.provider, athleteRef: x.athlete_ref, encryptedSecret: x.encrypted_secret, status: x.status, lastSyncAt: x.last_sync_at }));
+}
+/** Tutte le sorgenti MCP collegate, per il sync notturno. */
+export async function listMcpConnections() {
+  if (!isGraphQL) return [...requireMem().connections.values()].filter((c) => String(c.provider || '').startsWith('mcp:') && !c.demo).map((c) => ({ ...c }));
+  const data = await graphQLRequest('query { integration_connections(where: {provider: {_like: "mcp:%"}}) { id user_id provider athlete_ref scopes status } }', {}, { admin: true });
+  return rows(data, 'integration_connections').map((x) => ({ id: x.id, userId: x.user_id, provider: x.provider, athleteRef: x.athlete_ref, scopes: x.scopes || [], status: x.status }));
 }
 export async function listProfiles() {
   if (!isGraphQL) return [...requireMem().profiles.values()].map((p) => ({ ...p }));
@@ -416,7 +583,10 @@ export async function audit(actorId, action, resource, resourceId, meta) {
 }
 export async function exportUser(userId) {
   const me = await getMe(userId); const state = await getState(userId);
-  return { exportedAt: iso(), user: me.user, profile: me.profile, state, connections: me.connections, links: me.links, teams: me.teams, aiProviders: me.aiProviders };
+  const analysisNotes = await listAnalysisNotes(userId);
+  const weekNotes = await listWeekNotes(userId);
+  const weekTags = await listWeekTags(userId);
+  return { exportedAt: iso(), user: me.user, profile: me.profile, state, analysisNotes, weekNotes, weekTags, connections: me.connections, links: me.links, teams: me.teams, aiProviders: me.aiProviders };
 }
 export async function demoLogin(role) {
   const r = ['athlete', 'coach', 'owner'].includes(role) ? role : 'athlete'; const uid = DEMO[r];

@@ -1,4 +1,40 @@
+import { recoveryTrends, latestCheckin, SUBJECTIVE, SOURCE_LABELS, sourceKind } from './recovery.mjs';
+
 const fmt = (v, d = 0) => v === null || v === undefined || !Number.isFinite(Number(v)) ? 'n/d' : new Intl.NumberFormat('it-IT', { maximumFractionDigits: d }).format(Number(v));
+
+function recoveryText(state) {
+  const checkins = Array.isArray(state?.checkins) ? state.checkins : [];
+  const last = latestCheckin(checkins);
+  const lines = [];
+  if (last) {
+    const parts = SUBJECTIVE.flatMap(({ key, label, options }) => {
+      const score = Number(last[key]);
+      if (!Number.isInteger(score) || score < 1 || score > 5) return [];
+      return [`${label} ${options[score - 1].toLowerCase()} (${score}/5)`];
+    });
+    const scale = SUBJECTIVE.map(({ label, options }) => `${label.toLowerCase()} 1=${options[0].toLowerCase()}, 5=${options[4].toLowerCase()}`).join('; ');
+    lines.push(`Check-in manuale ${last.date}: ${parts.join(', ') || 'nessuna voce valida'}. Scala 1–5: ${scale}. Valori soggettivi dell’atleta, non misure.`);
+  } else {
+    lines.push('Check-in soggettivo: nessuno registrato.');
+  }
+  const trends = recoveryTrends(state?.intervals?.wellness || []);
+  for (const metric of Object.values(trends.metrics)) {
+    const parts = trends.windows.map((w) => {
+      const cell = metric.windows[w];
+      return cell.n ? `${w}g ${fmt(cell.avg, metric.digits)} ${metric.unit} (${cell.sourceLabel})` : `${w}g n/d`;
+    });
+    lines.push(`${metric.label}: ${parts.join(', ')}.`);
+  }
+  return lines.join(' ');
+}
+function wellnessValue(wellness, key, unit, digits = 0) {
+  const value = wellness?.[key];
+  if (value === null || value === undefined || value === '' || !Number.isFinite(Number(value))) return 'n/d';
+  const kind = wellness.estimated === true ? 'estimate' : sourceKind(wellness.source);
+  const label = SOURCE_LABELS[kind] || SOURCE_LABELS.unknown;
+  const source = kind === 'measured' && wellness.source ? `${label} · ${wellness.source}` : label;
+  return `${fmt(value, digits)} ${unit} (${source})`;
+}
 const today = () => new Date().toISOString().slice(0, 10);
 const dayOffset = (d) => { const x = new Date(); x.setDate(x.getDate() + d); return x.toISOString().slice(0, 10); };
 
@@ -79,16 +115,18 @@ export function buildContext(state, name) {
     rules: state.rules || '',
     diet: state.diet || {}
   };
-  const sleep = b.sleepHours != null ? fmt(b.sleepHours, 1) + ' h' : 'n/d';
+  const recovery = recoveryText(state);
+  b.recovery = recovery;
   b.summary = [
     `Atleta: ${b.name}. Data: ${b.today}.`,
-    `Pronto: ${r.score}/100 (${r.source === 'intervals' ? 'Intervals' : 'stima plancia'}). Sonno ${sleep}, HRV ${b.hrv != null ? fmt(b.hrv) + ' ms' : 'n/d'}, FC riposo ${b.restingHr != null ? fmt(b.restingHr) + ' bpm' : 'n/d'}.`,
+    `Pronto: ${r.score}/100 (${r.source === 'intervals' ? 'Intervals' : 'stima plancia'}). Sonno ${wellnessValue(w, 'sleepHours', 'h', 1)}, HRV ${wellnessValue(w, 'hrv', 'ms')}, FC a riposo ${wellnessValue(w, 'restingHr', 'bpm')}.`,
     `Forma: fitness ${fmt(r.ctl, 1)}, fatica ${fmt(r.atl, 1)}, forma ${r.form > 0 ? '+' : ''}${fmt(r.form, 1)}.`,
     `Ultimi 7 giorni: carico ${b.load7}, ${fmt(b.min7)} min, ${fmt(b.km7, 1)} km; per sport: ${b.sportText}.`,
     `Oggi in programma: ${b.sessionText}.`,
     `Prossimi 7 giorni: ${b.upcoming}.`,
     `Nutrizione oggi: ${b.nutrition.kcal} kcal, P ${b.nutrition.protein} g, C ${b.nutrition.carbs} g, G ${b.nutrition.fat} g, acqua ${b.nutrition.waterMl} ml; pasti registrati ${b.nutrition.count}.`,
     `Peso: ${b.weightKg != null ? fmt(b.weightKg, 1) + ' kg' : 'n/d'}.`,
+    `Recupero: ${recovery}`,
     `Regole di coaching: ${b.rules ? b.rules.replace(/\s+/g, ' ').slice(0, 700) : '(nessuna)'}.`
   ].join(' ');
   return b;
@@ -100,6 +138,7 @@ export function localCoach(ctx) {
   lines.push(`Check-in del ${ctx.today} per ${ctx.name}.`);
   lines.push(`Pronto stimato ${r.score}/100: ${r.score >= 80 ? 'puoi spingere' : r.score >= 65 ? 'buon giorno per lavorare' : r.score >= 50 ? 'tieni la seduta controllata' : 'meglio scaricare o Z2'}.`);
   lines.push(`Sonno ${ctx.sleepHours != null ? fmt(ctx.sleepHours, 1) + ' h' : 'non disponibile'}, HRV ${ctx.hrv != null ? fmt(ctx.hrv) + ' ms' : 'n/d'}, FC a riposo ${ctx.restingHr != null ? fmt(ctx.restingHr) + ' bpm' : 'n/d'}.`);
+  if (ctx.recovery) lines.push(`Recupero: ${ctx.recovery}`);
   lines.push(`Oggi: ${ctx.sessionText}.`);
   if (ctx.upcoming && ctx.upcoming !== 'niente in calendario') lines.push(`Prossimi 7 giorni: ${ctx.upcoming}.`);
   if (ctx.rules) lines.push(`Rispetto le tue regole: ${ctx.rules.replace(/\s+/g, ' ').slice(0, 240)}...`);

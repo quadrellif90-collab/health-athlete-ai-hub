@@ -26,22 +26,22 @@ export function databaseUrl() {
 }
 
 function configuredKey() {
-  const raw = (process.env.TOKEN_ENCRYPTION_KEY || '').trim();
+  const raw = (process.env.TOKEN_ENCRYPTION_KEY_OVERRIDE || process.env.TOKEN_ENCRYPTION_KEY || '').trim();
   if (!raw) return null;
   if (/^[a-f0-9]{64}$/i.test(raw)) return Buffer.from(raw, 'hex');
   const buf = Buffer.from(raw, 'base64');
   if (buf.length === 32 && buf.toString('base64').replace(/=+$/, '') === raw.replace(/=+$/, '')) return buf;
-  throw new Error('TOKEN_ENCRYPTION_KEY must encode exactly 32 bytes.');
+  throw new Error('TOKEN_ENCRYPTION_KEY_OVERRIDE or TOKEN_ENCRYPTION_KEY must encode exactly 32 bytes.');
 }
 
 function loadKey() {
   if (key) return key;
   const configured = configuredKey();
   if (configured) { key = configured; return key; }
-  if (process.env.NODE_ENV === 'production') throw new Error('TOKEN_ENCRYPTION_KEY is required in production.');
+  if (process.env.NODE_ENV === 'production') throw new Error('TOKEN_ENCRYPTION_KEY_OVERRIDE or TOKEN_ENCRYPTION_KEY is required in production.');
   key = crypto.randomBytes(32);
   ephemeral = true;
-  console.warn('[security] TOKEN_ENCRYPTION_KEY non impostata: chiave effimera, i token si perdono al riavvio.');
+  console.warn('[security] Chiave di cifratura non impostata: chiave effimera, i token si perdono al riavvio.');
   return key;
 }
 
@@ -51,10 +51,23 @@ function legacyDatabaseKey() {
 }
 
 export function encryptionStatus() {
+  const override = (process.env.TOKEN_ENCRYPTION_KEY_OVERRIDE || '').trim();
+  const base = (process.env.TOKEN_ENCRYPTION_KEY || '').trim();
+  const source = override ? 'override' : (base ? 'base' : 'none');
   try {
     if (configuredKey()) return { ephemeral: false, configured: true };
-  } catch { return { ephemeral: false, configured: false }; }
-  return { ephemeral: true, configured: false };
+  } catch {
+    const raw = override || base;
+    const detail = {
+      length: raw.length,
+      hex64: /^[a-f0-9]{64}$/i.test(raw),
+      base64Bytes: Buffer.from(raw, 'base64').length,
+      hasNonAscii: /[^\x20-\x7e]/.test(raw),
+      hasWhitespace: /\s/.test(raw)
+    };
+    return { ephemeral: false, configured: false, problem: 'format', source, detail };
+  }
+  return { ephemeral: true, configured: false, problem: 'missing', source };
 }
 
 export function encryptSecret(value) {

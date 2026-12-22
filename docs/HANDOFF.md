@@ -1,0 +1,230 @@
+# Passaggio di consegne — Health Athlete AI Hub
+
+Documento per chi riprende il progetto da un computer (o da un altro agente). Descrive com’è pensata l’app, cosa è già fatto, cosa resta, come si verifica e quali vincoli non rompere.
+
+- Repository: `quadrellif90-collab/health-athlete-ai-hub`
+- Branch di lavoro: `health-athlete-ai-hub`
+- Preview FreeMilk: <https://siviglino-cycling-xcwd--preview.freemilk.app>
+- Stack: Node 22 senza dipendenze + SPA React/Vite/TypeScript + Nhost (GraphQL/Auth) + Docker multi-stage. Tutto free, nessun abbonamento.
+- Lingua dell’interfaccia: italiano. La roadmap è custodita nell’app FreeMilk: **73 di 76 fatte**, 3 rimaste (elencate sotto).
+
+---
+
+## 1. Cos’è e come è pensata
+
+Plancia multiutente per atleta, coach umano, squadra e coach AI. Il principio è: **i dati personali restano dell’atleta**; il server non è un deposito di segreti in chiaro e il browser non vede mai chiavi o token dei provider.
+
+Moduli dell’app (tab in alto):
+
+1. **Oggi** — readiness, sonno/HRV/FC a riposo, meteo (Open-Meteo), eventi di oggi, carico ultimi 7 giorni, bilancio kcal/macro, forma e peso.
+2. **Allenamento** — *Settimana* (piano contro fatto, carico per sport, prossimi workout, filtri sessioni, regole del coach, nuova proposta, nuovo evento), *Revisione* (pagina propria della settimana con grafici a 4 settimane, confronto, note, etichette, salto all’analisi), *Archivio* (ultime 12 settimane più altre a pagine, filtri tag/note/date/ricerca, confronto tra due periodi, esportazioni CSV), *Builder* (passi, ripetute, target %FTP/%LTHR/passo/RPE, stima carico senza salvare, libreria, duplicati, anteprima push e approvazione), *Analisi* (curva potenza, CP/W′, VO2max, previsioni Riegel, confronto a intervalli, timeline interattiva degli stream, ripetizioni, confronto con esecuzioni precedenti, best effort, record personali, note, grafici mensili/settimanali, esportazioni CSV), *Forza* (registro serie, volume, progressione, e1RM), *Gare e gear* (gare A/B/C, disponibilità settimanale, componenti e tagliandi).
+3. **Nutrizione** — *Piano e gara* (piano pasti ricalcolato, fueling attorno alla seduta, strategia gara, aderenza, filtri dieta, focus), *Diario* (target, ricerca Open Food Facts/barcode con fallback alla libreria interna, pasti, acqua, TDEE adattivo, check-in kcal), *Ricette e pasti* (ricette con ingredienti e porzioni, macro per porzione, pasti salvati dal diario, aggiunta al diario lato server).
+4. **Corpo** — peso e misure, **profilo atleta** (sesso, anno di nascita, altezza, peso, FTP, FC max, LTHR, passo soglia), recupero con check-in giornaliero (fatica, indolenza, stress, umore), trend 7/28/42 giorni con fonte per cella, HRV baseline 28 giorni, sonno 7 giorni, trend peso EMA.
+5. **Coach** — modalità (solo, Coach AI, coach umano, squadra), inviti e consensi per scope, roster, provider AI BYOK, chat con thread e messaggi.
+6. **Integrazioni** — Intervals.icu (API key cifrata, sync incrementale, cronologia e retry), server MCP (Garmin/WHOOP/Auto di MissingMCP o altri, con OAuth 2.1 o token), fonti gratuite, MCP per il coach in FreeMilk (endpoint `/mcp` read-only), avvisi email opt-in, stato connessioni, esportazione dati JSON.
+7. **Squadra** — crea squadra, entra con codice, membri e ruoli.
+
+### Scelte di prodotto già prese
+
+- **Nessuna stima spacciata per misura**: i valori misurati dagli stream Intervals restano misurati; le stime (readiness, VO2max, TDEE, carico) sono marcate come tali. Valori mancanti = “non disponibile”, mai inventati.
+- **Il carico è la metrica di compliance**: lo stato delle sedute è stimato da durata e carico; la compliance confronta carico svolto e pianificato.
+- **Un solo posto per i segreti**: API key Intervals, token MCP, chiavi AI e token OAuth sono cifrati AES-256-GCM sul server; il browser riceve solo stato pubblico.
+- **Nhost è l’identità**: Google OAuth via Nhost Auth con PKCE; sessione dell’app in cookie cifrato `hah_session` (HttpOnly, SameSite=Lax, Secure in produzione). Dopo il login il server scambia il codice PKCE con Nhost, verifica l’utente e apre la sessione.
+- **Hasura owner-only**: ogni tabella personale ha filtri per `user_id`/JWT; il ruolo `user` non legge le colonne dei segreti cifrati. Il server usa `NHOST_GRAPHQL_ADMIN_SECRET` solo per coach/team, job, MCP e per leggere/scrivere le credenziali con filtro esplicito sull’utente. Il segreto admin non arriva al browser.
+- **Tutto free**: Open Food Facts, Open-Meteo, Intervals.icu (API key dell’utente), coach locale senza chiavi, BYOK per i provider AI (solo endpoint ufficiali HTTPS), Nhost free, Resend opzionale.
+
+---
+
+## 2. Architettura e mappa del codice
+
+```
+server.mjs                      HTTP, sessione, route /api, /mcp, cron, static
+server/
+  store.mjs                     persistenza (memoria per demo, GraphQL Nhost), stato utente
+  nhost-graphql.mjs             client GraphQL, contesto utente/admin
+  security.mjs                  cifratura AES-256-GCM token
+  http-security.mjs             stessa origine, Content-Type JSON, origin
+  cron-security.mjs             header x-cron-key
+  providers.mjs                 Intervals.icu (sync, merge, push, delete), cibo, meteo
+  mcp-sources.mjs               client MCP Streamable HTTP, normalizzazione wellness
+  mcp-oauth.mjs                 OAuth 2.1: discovery, registrazione, PKCE, refresh
+  analysis.mjs                  stream, best effort, CP/W′, VO2max, confronti
+  analysis-notes.mjs            note personali per attività
+  planning.mjs                  builder, carico, push, piano/fatto, gear, regole
+  fueling.mjs                   piano pasti, fueling, gara, aderenza, focus
+  strength.mjs                  serie, volume, progressione, e1RM
+  recipes.mjs                   ricette e pasti salvati
+  recovery.mjs                  check-in e trend recupero
+  training-alerts.mjs           preferenze e candidati avvisi email
+  week-archive.mjs              archivio settimane a pagine
+  week-notes.mjs / week-tags.mjs note ed etichette settimanali
+web/src/
+  App.tsx                       shell, viste Oggi/Allenamento/Nutrizione/Corpo/Coach/Integrazioni/Squadra
+  views-extra.tsx               Settimana, Revisione, Archivio, Builder, Analisi, Forza, Gare/gear, Piano nutrizione, Meteo
+  recipes.tsx                   Ricette e pasti
+  recovery.tsx                  Check-in recupero
+  styles.css                    design system (chalk/paper/ink/moss/volt, raggi 12–24px)
+  api.ts                        fetch, config, login demo, PKCE Google, callback Nhost
+  *.mjs                         logica pura testata (settimane, date, report CSV, ecc.)
+web/public/                     manifest PWA, service worker, icona SVG
+nhost/migrations/default/       3 migrazioni: note analisi, note settimana, etichette settimana
+nhost/metadata/                 permessi Hasura owner-only
+tests/                          node:test su moduli puri; nessun test HTTP/E2E
+.github/workflows/checks.yml    CI: check + test server, build web
+Dockerfile                      verify (check+test) → web build → runtime
+```
+
+### Flusso dati
+
+1. **Login**: il browser apre Google via Nhost PKCE → `/auth/callback` → `POST /api/auth/callback` → cookie di sessione cifrato.
+2. **Stato**: `/api/state` restituisce l’intero stato personale dell’utente (profilo atleta, diario, piano, note, tag, analisi, misurazioni, ecc.) salvato in `user_state`. Le modifiche passano da `PUT /api/state` (il server non fa merge parziale: il client invia lo stato completo; in caso di errore il client ripristina lo stato precedente).
+3. **Intervals.icu**: `POST /api/connections/intervals` cifra l’API key, esegue il sync completo, salva la connessione. I sync successivi sono incrementali (partono da `lastSyncAt − 21 giorni`), idempotenti per ID e registrati in `sync_runs` con stato, intervallo, conteggi ed errori per risorsa. `POST /api/connections/sync-runs/retry` ritenta l’intervallo originale.
+4. **Server MCP**: in Integrazioni si aggiunge nome, URL https e token, oppure si usa **Accedi con OAuth**. OAuth fa discovery RFC 9728/8414, registrazione dinamica RFC 7591, PKCE S256; lo state è sigillato AES-GCM, legato all’utente e scade in 15 minuti. Il token (access + refresh + client) resta cifrato nella connessione; il sync rinnova il token e riprova una volta su 401. I giorni wellness vengono normalizzati e uniti senza sovrascrivere i campi già forniti da Intervals.icu (`fieldsSource` per campo). Le esecuzioni finiscono nella stessa cronologia e nello stesso retry.
+5. **Cron**: sync notturno 03–05, recap settimanale domenica sera, avvisi per sedute dure di domani e readiness bassa. Tutto rispetta l’opt-in esplicito; l’outbox del preview simula e non chiama Resend. `POST /api/cron` richiede solo header `x-cron-key`; GET e segreti in URL sono rifiutati.
+6. **MCP in uscita (per il coach in FreeMilk)**: `POST /mcp` Streamable HTTP, JSON-RPC, read-only, token per utente con header `Authorization: Bearer` o `X-API-Key`; 8 strumenti (`get_today`, `get_week`, `get_activities`, `get_nutrition`, `get_plan`, `get_week_plan`, `get_analysis`, `get_strength`).
+
+### MissingMCP (Garmin/WHOOP/Auto)
+
+- Il connettore è un gateway esterno (`https://missingmcp.com/<connettore>/mcp`), non codice nel nostro server. Funziona con OAuth 2.1; l’app scopre i metadati, registra il client e sigilla lo state.
+- **Non dipende da FreeMilk**: l’URL è un campo della sorgente; si può self-hostare `https://github.com/VelkyVenik/missingmcp` su un host sempre attivo e incollare `https://tuo-dominio/<connettore>/mcp` in Integrazioni senza toccare il codice (`GATEWAY_SECRET`, worker Python per utente e SQLite lato gateway).
+- Limiti noti: Garmin via MissingMCP usa il login dell’app Garmin (non ufficiale, contro i ToS); WHOOP ha un tetto di membri sul gateway; Auto è in beta e chiede marchio/API key MyŠkoda/VIN.
+
+---
+
+## 3. Ultimo giro UI/UX e funzionalità (fatto)
+
+Questo passaggio ha chiuso i seguenti problemi. Non reintrodurli:
+
+### Layout, PWA, mobile
+
+- Header + tab ora stanno in un unico contenitore sticky (`.shell-top`) con `padding-top: env(safe-area-inset-top)`; l’altezza viene misurata con `ResizeObserver` e scritta in `--shell-top-h` (`App.tsx`), quindi `.week-page-head` si ferma sotto l’header anche quando i tab vanno a capo o c’è la notch.
+- Aggiunti `padding-bottom` e `bottom` con `env(safe-area-inset-bottom)` per app e toast.
+- Niente zoom iOS: tutti i campi form a 16px; overflow orizzontale dei form gestito (`min-width: 0`, `max-width: 100%`); `.form-row.three` e `.form-row.four` diventano a 2 colonne sotto 540px.
+- Brand compatto sotto 430px (via “AI HUB”); CTA e controlli principali con area tocco ≥ 44px (`.btn`, settimana, modalità, tab); `.x` 36px; `.session-open` 36px; chip/etichette 36px; toggle note 44px.
+- Tabelle larghe (confronto periodo, best effort potenza/passo, trend recupero) dentro `.table-scroll.wide` con scorrimento orizzontale.
+- Testi lunghi mandano a capo (`overflow-wrap: anywhere`) nelle righe attività/meal/link/note.
+- Manifest: `color-scheme: light`, `format-detection: telephone=no`; service worker v2: cache del guscio aggiornata anche sulle navigazioni riuscite; asset `/assets/*` con cache immutabile; asset mancanti 404 (non più `index.html` servito come JS).
+- `/api/config` e chiamate API: messaggio italiano se la rete manca; callback Nhost con messaggio dedicato.
+
+### Navigazione e accessibilità
+
+- Tab principali e subtab: `role="tablist"`, frecce/Home/End (`tabKeyNav`), roving `tabIndex`, `aria-selected`, `aria-controls` verso i pannelli principali con `role="tabpanel"`.
+- Grafico timeline: focusabile, frecce per spostare il cursore, Home/End/Esc; readout `aria-live`.
+- Grafici a barre di Oggi, settimanali, mensili con `role="list"`/`listitem` ed etichette accessibili; elementi visivi `aria-hidden`.
+- Etichette italiane per tutti i campi senza label (ricerca cibo, barcode, grammi, check-in, codici coach, provider AI, chat, squadra, ecc.).
+- Conferme native su azioni distruttive: evento calendario, misura, revoca coach, provider AI, scollegamento Intervals/MCP, ricetta, pasto salvato, sessione forza, gear, gara.
+- Cambio tab/subtab: scroll in cima; apertura settimana dall’archivio: scroll in cima; apertura analisi: `scrollIntoView` con margine sotto l’header e rispetto di `prefers-reduced-motion`.
+
+### Bug funzionali corretti
+
+- `WeekPlanPanel` non faceva più doppio caricamento all’avvio; ora eredita `currentPeriodStart`, quindi una settimana passata aperta dalla revisione è davvero in sola lettura e il pulsante “Successiva” è coerente.
+- “Proponi settimana” manda `from`/`to` del periodo che stai guardando (prima propose la settimana corrente anche da una passata).
+- `BodyView` non chiama più `e.currentTarget.reset()` dopo un `await` (in React `currentTarget` è null dopo il dispatch) e il form resta compilato se il salvataggio fallisce.
+- Salvataggio stato: in caso di errore lo stato UI torna al valore precedente e l’avviso è mostrato; niente più successi finti.
+- **Builder**: “Stima carico” ora chiama `/api/workouts` con `preview: true` e **non salva più una “Bozza” in libreria**; l’approvazione push usa esattamente la richiesta che hai visto in anteprima (anche per una seduta caricata dalla libreria), quindi non scrive più il workout del builder al posto di quello scelto.
+- **Ricette e pasti**: l’aggiunta al diario usa il refresh dello stato dal server dopo che il server ha già salvato la voce (niente doppio salvataggio né doppie voci in caso di errore).
+- **Profilo atleta**: nuova scheda in Corpo per sesso, anno di nascita, altezza, peso, FTP, FC max, LTHR e passo soglia; il BMR ora usa il sesso (M: +5, F: −161) e l’età è limitata; i confronti con i target e la stima carico usano finalmente i valori dell’atleta. Il peso più recente nelle misure ha precedenza.
+- **Chat**: scroll automatico ai nuovi messaggi, testo ripristinato e messaggi ricaricati se l’invio fallisce.
+- **Errori**: pannelli Settimana, Revisione, Analisi e Piano nutrizione mostrano alert con “Riprova” e mantengono il contenuto precedente invece di restare su “Carico…” per sempre; i retry riprovano la settimana giusta (`failedFrom`).
+- **Archivio**: conteggio durante il caricamento non è più un finto “12 settimane”; intervallo date invertito segnalato; la ricerca dichiara che copre le settimane caricate.
+- **Impostazioni italiane**: categorie eventi (`Allenamento`, `Gara A/B/C`, `Malattia`, `Infortunio`, `Ferie`, `Nota`), ruoli squadra, stati link coach, scope, tipo provider, fonte connessioni, sport gare; etichette settimana con “×” per rimuovere.
+- **Export dati**: nuova scheda in Integrazioni che scarica `/api/export` in JSON (senza token delle integrazioni).
+- **Garmin/strength**: corretto il testo che prometteva l’import forza via MCP: il log forza è manuale.
+- **McpSourcesCard**: il testo non dice più che OAuth non è supportato; il callback OAuth aggiorna anche lo stato wellness.
+- **Sicurezza OAuth**: lo state sigillato include l’ID utente e il callback verifica che coincida; in caso contrario `mcp=error&reason=user`.
+
+---
+
+## 4. Roadmap rimanente
+
+Stato in FreeMilk: **73/76 fatte**. Restano questi tre ticket (implementare solo se l’utente li chiede):
+
+### 1. Ripartire il carico settimanale per sport
+
+Estendi la revisione settimanale esistente con un riepilogo compatto pianificato/svolto raggruppato per sport, usando solo i valori già presenti nelle righe pianificate del periodo, negli actual abbinati e nelle attività non pianificate. Raggruppa le etichette sport mancanti in “Altro”; lascia i carichi non disponibili come non disponibili e dai a ogni valore mostrato un’etichetta accessibile. Nessuna nuova schermata.
+
+### 2. Impostare un obiettivo settimanale di sessioni
+
+Permetti a ogni atleta di impostare e salvare nel proprio account un numero target di sessioni completate a settimana. Mostra i progressi completate/target nella revisione settimanale e nell’archivio, derivati dai riepiloghi di sessione esistenti; se non c’è un obiettivo, lascia l’interfaccia attuale invariata. Non modificare workout pianificati né compliance.
+
+### 3. Confrontare recupero e carico settimanale
+
+Nella comparazione tra due periodi già esistente, mostra la durata del sonno e l’HRV registrati per entrambi i periodi accanto ai carichi. Etichetta ogni misura con la sua fonte, mantieni i valori non disponibili come non disponibili e non stimare i dati mancanti.
+
+---
+
+## 5. Come lavorare sul PC
+
+### Setup
+
+```bash
+git clone https://github.com/quadrellif90-collab/health-athlete-ai-hub.git
+cd health-athlete-ai-hub
+git switch health-athlete-ai-hub
+npm install
+cd web && npm install && cd ..
+```
+
+Node 22 è richiesto (`package.json` engines). Il server non ha dipendenze npm; il pacchetto web ha React/Vite/TypeScript.
+
+### Verifica
+
+```bash
+npm run check
+npm test
+cd web && npm run build && cd ..
+```
+
+Sono gli stessi comandi del Docker `verify` e della CI GitHub. Non c’è ancora una suite E2E browser: se ne aggiungi una, usa Playwright sul PC (non nel preview FreeMilk, che è un browser privato in-app) e non richiedere credenziali reali.
+
+### Sviluppo locale
+
+- Con Nhost: copia `.env.example` in `.env`, compila `NHOST_*`, `NHOST_GRAPHQL_ADMIN_SECRET`, `TOKEN_ENCRYPTION_KEY` (obbligatoria in produzione anche in locale se vuoi testare i token), `APP_URL`.
+- Demo senza Nhost: `NODE_ENV=development DEMO_MODE=true npm start` (assicurati che `NHOST_*` non siano nel guscio). La demo usa memoria e dati fittizi; si entra come Atleta/Coach/Squadra.
+- UI: `cd web && npm run dev` per Vite; il server `npm start` serve `web/dist`, quindi per il flusso completo ricorda `npm run build` in `web/`.
+
+### Docker
+
+```bash
+docker build -t health-athlete-ai-hub .
+docker run --rm -p 8080:8080 --env-file .env health-athlete-ai-hub
+```
+
+Il Dockerfile fa: `verify` (check + test) → `web` (install + build) → runtime Node 22 slim con `server/`, `nhost/` e `web/dist`. La porta è `8080`; il server ascolta su `0.0.0.0`.
+
+### Deploy
+
+- FreeMilk/Render: usa il `Dockerfile`; imposta le variabili in `.env.example` come segreti del servizio. In produzione `TOKEN_ENCRYPTION_KEY_OVERRIDE` o `TOKEN_ENCRYPTION_KEY` è obbligatoria; `APP_URL` deve corrispondere all’origine HTTPS pubblica (la preview FreeMilk `…--preview.freemilk.app` funziona, ma per un host custom aggiorna `APP_URL`).
+- GitHub Actions: `.github/workflows/checks.yml` esegue server check/test e build web a ogni push su `health-athlete-ai-hub`/`main` e su pull request.
+
+### Cosa non committare
+
+`.env`, `.env.*` (tranne `.env.example`), chiavi, PEM, token, `web/node_modules`, `web/dist`. Non mettere segreti nei documenti. Il file `.env.example` contiene solo nomi e valori di esempio.
+
+---
+
+## 6. Limiti noti e prossimi passi suggeriti
+
+1. **OAuth reale non ancora provato fino in fondo**: in questo ambiente sono stati verificati discovery, registrazione dinamica, pagina di consenso (`GET /garmin/oauth/authorize` risponde “Connect Garmin — MissingMCP”) e una registrazione di prova; non sono stati provati scambio codice, refresh e primo sync con credenziali Garmin/WHOOP reali. Fallo dal PC con un account di prova, controllando che torni `?mcp=connected` e che il primo sync aggiunga giorni wellness.
+2. **Callback e `APP_URL`**: la callback OAuth è `APP_URL/api/connections/mcp/oauth/callback`. Sul preview funziona finché l’origine resta quella; su host custom imposta `APP_URL` prima di avviare il login, altrimenti il redirect usa l’origine sbagliata e lo scambio codice fallisce.
+3. **Segreti stabili**: `MCP_TOKEN_SECRET` (se assente, la chiave di cifratura) firma i token MCP e sigilla lo state OAuth. Cambiarlo invalida i token MCP già copiati e i login OAuth in corso. In produzione la chiave di cifratura è obbligatoria, quindi il caso “chiave casuale a ogni avvio” resta solo in sviluppo.
+4. **MissingMCP è un servizio di terzi**: `missingmcp.com` è gestito da una persona sola. Se cade, Garmin/WHOOP/Auto si fermano; l’app non ne dipende per il resto. Per non dipendere da lui, self-hosta `VelkyVenik/missingmcp` e cambia l’URL in Integrazioni. I termini Garmin sul login via gateway sono un rischio da tenere presente.
+5. **Tool MCP per sorgenti OAuth**: alla fine del login il server sceglie lo strumento con `defaultMcpTool` (preferisce nomi con sleep/health/readiness/recovery/wellness/stats/daily/summary). Non c’è ancora un selettore per cambiarlo dopo il collegamento OAuth: per cambiarlo bisogna ricollegare. Migliorabile con un `PATCH /api/connections/mcp/:provider/tool`.
+6. **Forza da Garmin**: non è importata via MCP; il log è manuale. Se serve, estendere `server/mcp-sources.mjs` per normalizzare le serie dello strumento `get_strength`/equivalente e salvarle in `state.strength`.
+7. **Eliminazione account**: `DELETE /api/account` risponde 501 con spiegazione (“Nhost non espone un endpoint documentato per eliminare l’identità Auth”). Se serve, usare l’Admin API di Nhost per eliminare l’utente e cancellare `user_state` con il segreto admin.
+8. **Notifiche push**: gli avvisi sono email opt-in via Resend; nel preview sono simulati. Non ci sono notifiche push del browser.
+9. **Nhost**: le migrazioni e i metadata sono nel repo; prima di usare dati reali su un progetto Nhost nuovo verifica di averli applicati e che le tabelle siano esposte in GraphQL con i filtri owner-only. I segreti admin restano solo lato server.
+10. **Test**: la logica pura è coperta; manca una suite browser/E2E e test HTTP delle route. Aggiungili sul PC se vuoi bloccare le regressioni UI.
+11. **Wellness Project / AI + Vitals**: compaiono tra i provider liberi nella configurazione, ma non hanno una scheda di collegamento dedicata; oggi la fonte reale è Intervals.icu più le sorgenti MCP.
+
+---
+
+## 7. Dove guardare per continuare
+
+- Stato, roadmap e decisioni: questo file + [README.md](../README.md).
+- API e variabili: [README.md](../README.md#api).
+- UI e design system: `web/src/styles.css`, `web/src/App.tsx`, `web/src/views-extra.tsx`.
+- Logica testata: `server/*.mjs` e `web/src/*.mjs` con i test corrispondenti in `tests/`.
+- Nhost: `nhost/migrations/default/` e `nhost/metadata/databases/default/tables.yaml`.
+- CI: `.github/workflows/checks.yml`.
+- Piano di prodotto e privacy: `docs/plans/freemilk-first-product-plan.md`, `docs/plans/pre-personal-data-security.plan.md`.

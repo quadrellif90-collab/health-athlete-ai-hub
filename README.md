@@ -21,13 +21,15 @@ Plancia multiutente per atleta, coach e squadre: Google OAuth via Nhost, integra
 ## Architettura
 
 - **App**: Node 22 senza dipendenze (`server.mjs`) + SPA React/Vite in `web/` (build in `web/dist`, servita dal server). `Dockerfile` per FreeMilk/Render.
-- **Database e auth**: Nhost (free) — GraphQL + Auth (Google OAuth, PKCE). Schema versionato in `nhost/migrations/default/` e permessi Hasura in `nhost/metadata/`; migrazioni e metadata vanno applicati a Nhost prima del deploy. Verifica live: le tabelle applicative esistono nel database, ma non sono ancora esposte nel GraphQL API; non inserire dati personali finché metadata e permessi non sono verificati.
+- **Database e auth**: Nhost (free) — GraphQL + Auth (Google OAuth, PKCE). Schema versionato in `nhost/migrations/default/` e permessi Hasura in `nhost/metadata/`; le 22 tabelle applicative sono state riconciliate con la migrazione e i metadata importati con esito consistente. Filtri e preset owner-only sono verificati: con due account usa-e-getta nessuno dei due legge, modifica o elimina righe dell'altro, e un filtro esplicito sull'ID altrui restituisce un insieme vuoto. L'endpoint GraphQL di Nhost è `https://<subdomain>.graphql.<region>.nhost.run/v1` (senza suffisso `/graphql`).
 - **Accesso ai dati**: le richieste personali usano il JWT Nhost dell'utente e i filtri `X-Hasura-User-Id`. Il server usa `NHOST_GRAPHQL_ADMIN_SECRET` solo lato server per flussi privilegiati (coach/team, job, MCP) e per leggere o scrivere credenziali provider cifrate con filtro esplicito sull'utente. Nessun accesso PostgreSQL diretto all'avvio o nelle API.
-- **Cifratura**: in produzione `TOKEN_ENCRYPTION_KEY` è obbligatoria e deve codificare 32 byte (64 caratteri esadecimali o Base64). I dati cifrati con la precedente derivazione dalla URL DB restano leggibili durante la transizione; le nuove cifrature usano solo la chiave dedicata.
+- **Cifratura**: in produzione è richiesta una chiave `TOKEN_ENCRYPTION_KEY_OVERRIDE` o `TOKEN_ENCRYPTION_KEY` di 32 byte (64 caratteri esadecimali o Base64); se entrambe sono impostate, prevale l’override. I dati cifrati con la precedente derivazione dalla URL DB restano leggibili durante la transizione; le nuove cifrature usano la chiave dedicata configurata.
 - **Sessione**: dopo il login Google il server scambia il codice PKCE con Nhost, verifica l'utente e salva la sessione in un cookie `hah_session` cifrato AES-256-GCM, HttpOnly, SameSite=Lax.
-- **Integrazioni personali**: ogni utente collega le proprie (Intervals.icu con API key cifrata sul server; Open Food Facts e Open-Meteo senza chiave). Le API key non tornano mai al browser.
+- **Integrazioni personali**: ogni utente collega le proprie (Intervals.icu con API key cifrata sul server; server MCP remoti con token cifrato; Open Food Facts e Open-Meteo senza chiave). Le API key non tornano mai al browser.
 - **Coach AI**: locale (regole, zero chiavi) o BYOK (OpenAI, Anthropic, Google Gemini, Groq, OpenRouter, Mistral — solo endpoint ufficiali HTTPS).
-- **Automazioni**: sync notturno in-process (03–05) e recap settimanale domenica sera via Resend (se `RESEND_API_KEY`); endpoint `POST /api/cron` per cron esterni, autenticato solo dall’header `x-cron-key` con il valore di `CRON_SECRET`. Le richieste GET e le chiavi in URL sono rifiutate.
+- **Automazioni**: sync notturno in-process (03–05), recap settimanale domenica sera e avvisi per workout duri di domani/readiness bassa. Recap e avvisi si inviano solo con opt-in esplicito, revocabile in Integrazioni; il consenso è disattivato di default. Nel preview l’outbox è simulata e non chiama Resend; gli invii reali richiedono un host runtime HTTPS non-preview e `RESEND_API_KEY` (per host custom, `APP_URL` deve corrispondere). Lo stato dell’ultimo recap è visibile in Integrazioni. `POST /api/cron` è autenticato dall’header `x-cron-key` con il valore di `CRON_SECRET`; le richieste GET e le chiavi in URL sono rifiutate.
+- **Sorgenti MCP in sync**: ogni utente può collegare server MCP remoti (per esempio il gateway MissingMCP per Garmin) indicando URL https e lo strumento da usare. Due modi di accesso: **OAuth 2.1** con discovery automatica (RFC 9728/8414), registrazione dinamica del client (RFC 7591) e PKCE S256 — la pagina di accesso si apre sul server, il token resta cifrato lato server e si rinnova da solo con il refresh token; oppure **token/API key** per i server senza login interattivo. Il server fa `initialize`, `tools/list` e `tools/call`, normalizza i giorni restituiti (sonno, qualità, HRV, FC a riposo, readiness, peso, passi, stress) e li unisce al wellness: un campo già fornito da Intervals.icu non viene sovrascritto, uno mancante sì (`fieldsSource` per campo). Un valore fuori scala o in unità ambigue resta mancante, mai stimato. Le esecuzioni finiscono nella stessa cronologia di `sync_runs` con provider, intervallo, conteggi ed errori; il sync notturno copre anche le sorgenti MCP e il retry riparte dal provider giusto.
+- **Sync Intervals.icu**: ogni esecuzione è registrata in `sync_runs` con inizio, fine, stato (`ok`/`partial`/`error`), tipo (`manual`/`scheduled`), intervallo di date, conteggi delle novità per risorsa (wellness, attività, eventi) ed errori per singola risorsa. Il sync è incrementale: riparte da `last_sync_at` meno 21 giorni di margine, così non riscarica tutta la storia; il merge è idempotente per identificativo, quindi ripetere un sync non crea duplicati. Un'esecuzione fallita o parziale si può ritentare dalla stessa cronologia e riusa l'intervallo originale. Le credenziali del provider restano solo lato server, cifrate.
 - **MCP**: `POST /mcp` (Streamable HTTP, JSON-RPC) read-only per il coach in FreeMilk: strumenti `get_today`, `get_week`, `get_activities`, `get_nutrition`, `get_plan`, `get_week_plan`, `get_analysis`, `get_strength`. Token per utente mostrato in Integrazioni; header `Authorization: Bearer <token>` o `X-API-Key`.
 - **Logica pura e testata** (`server/`): `analysis.mjs` (stream, best effort, CP/W′, decoupling, VO2max, Riegel), `planning.mjs` (builder, carico, push, piano/fatto, gear, regole del coach), `fueling.mjs` (pasti, fueling, gara, aderenza, focus), `strength.mjs` (serie, volume, progressione). Test in `tests/` con `node:test`; CI in `.github/workflows/checks.yml`.
 
@@ -35,16 +37,18 @@ Plancia multiutente per atleta, coach e squadre: Google OAuth via Nhost, integra
 
 | Nome | Serve per |
 |---|---|
-| `NHOST_SUBDOMAIN` / `NHOST_REGION` | URL Nhost Auth e GraphQL (default `rvjmvzijhcbtxsudsevy` / `eu-central-1`) |
+| `NHOST_SUBDOMAIN` / `NHOST_REGION` | URL Nhost Auth e GraphQL (default `wdukfxgmwpidufhycjyd` / `eu-central-1`) |
 | `NHOST_GRAPHQL_URL` | Endpoint GraphQL completo, opzionale se si usano subdomain e regione |
 | `NHOST_GRAPHQL_ADMIN_SECRET` | Segreto server-only Nhost, necessario per operazioni coach/team, processi di sistema e gestione server-side delle credenziali provider cifrate; mai esposto al browser |
 | `TOKEN_ENCRYPTION_KEY` | Obbligatoria in produzione: chiave AES-256-GCM di 32 byte, in hex (64 caratteri) o Base64; mantiene la cifratura dei token |
+| `TOKEN_ENCRYPTION_KEY_OVERRIDE` (opzionale) | Chiave sostitutiva prioritaria quando il valore `TOKEN_ENCRYPTION_KEY` esistente non può essere aggiornato; stesso formato e va mantenuta stabile |
+| `MCP_TOKEN_SECRET` (opzionale) | Firma i token MCP e sigilla lo state OAuth; se assente usa `TOKEN_ENCRYPTION_KEY_OVERRIDE`/`TOKEN_ENCRYPTION_KEY`. Va mantenuto stabile: cambiarlo invalida i token MCP e i login OAuth in corso |
 | `DATABASE_URL` / `NHOST_DB_URL` | Non usate per connessioni runtime; mantenerne almeno una temporaneamente solo per decifrare i segreti legacy cifrati dalla vecchia URL DB |
-| `RESEND_API_KEY` (opzionale) | Recap settimanale via Resend |
+| `RESEND_API_KEY` (opzionale) | Recap e avvisi di allenamento via Resend, per gli utenti che hanno attivato i relativi opt-in |
 | `CRON_SECRET` (opzionale, necessario per cron esterni) | Segreto casuale di almeno 32 byte, ricevuto solo nell’header `x-cron-key` per `POST /api/cron`; mai nella URL |
 | `RECAP_FROM` (opzionale) | Mittente del recap (default `onboarding@resend.dev`) |
 | `SENTRY_DSN` (opzionale) | Errori client inviati a Sentry via `/api/client-error` |
-| `APP_URL` (opzionale) | URL pubblico per link e MCP |
+| `APP_URL` (opzionale) | URL pubblico per link/MCP; per host custom deve corrispondere all’origine HTTPS usata per gli invii reali |
 
 ## API
 
@@ -53,9 +57,10 @@ Tutte sotto `/api`; sessione richiesta tranne `/api/health`, `/api/config` e `/a
 - `GET /api/health`, `GET /api/config`
 - `POST /api/auth/callback`, `POST /api/auth/logout`
 - `GET /api/me`, `PATCH /api/profile`
-- `GET|PUT /api/state`
-- `GET /api/connections`, `POST /api/connections/intervals`, `POST /api/connections/intervals/sync`, `DELETE /api/connections/:provider`
-- `GET|POST /api/workouts`, `DELETE /api/workouts/:id`
+- `GET|PUT /api/state`, `PUT /api/training-alerts/preferences` (consensi email per recap, workout duri e readiness)
+- `GET /api/connections`, `POST /api/connections/intervals`, `POST /api/connections/intervals/sync` (incrementale; `{full:true}` per l'intero intervallo), `GET /api/connections/sync-runs`, `POST /api/connections/sync-runs/retry` (entrambi con alias `…/intervals/sync-runs`), `DELETE /api/connections/:provider`
+- `GET /api/connections/mcp`, `POST /api/connections/mcp/tools` (scopre gli strumenti senza salvare), `POST /api/connections/mcp` (collega URL e token, poi sincronizza), `POST /api/connections/mcp/sync`, `POST /api/connections/mcp/oauth/start` (restituisce l’URL di consenso), `GET /api/connections/mcp/oauth/callback`
+- `GET|POST /api/workouts` (`preview: true` per stimare il carico senza salvare in libreria), `DELETE /api/workouts/:id`
 - `POST /api/plan/push` (anteprima senza `approved`, scrittura con `approved: true`), `POST /api/plan/event`, `DELETE /api/plan/event/:id`
 - `GET /api/plan/week`, `POST /api/plan/propose`
 - `POST /api/analyze`, `GET /api/analysis`
@@ -65,6 +70,7 @@ Tutte sotto `/api`; sessione richiesta tranne `/api/health`, `/api/config` e `/a
 - `GET|POST /api/focus`
 - `GET|POST /api/races`, `DELETE /api/races/:id`, `PUT /api/availability`
 - `GET /api/foods/search?q=&barcode=`, `GET /api/foods/library`, `GET /api/weather?lat=&lon=`
+- `GET|POST /api/recipes`, `PATCH|DELETE /api/recipes/:id`, `POST /api/recipes/:id/add` (porzioni nel diario), `GET|POST /api/saved-meals`, `DELETE /api/saved-meals/:id`, `POST /api/saved-meals/:id/add`
 - `GET|POST /api/ai/providers`, `DELETE /api/ai/providers/:id`
 - `GET|POST /api/chat/threads`, `GET|POST /api/chat/threads/:id/messages`
 - `GET /api/coach/links`, `POST /api/coach/invite`, `POST /api/coach/accept`, `GET /api/coach/roster`, `POST /api/coach/consent/:linkId`, `POST /api/coach/revoke/:linkId`, `GET /api/coach/athlete/:id`
@@ -84,10 +90,10 @@ Tutte sotto `/api`; sessione richiesta tranne `/api/health`, `/api/config` e `/a
 
 1. **Oggi** — readiness, sonno/HRV/FC, meteo, eventi di oggi, carico 7 giorni, bilancio kcal/macro, forma/peso.
 2. **Allenamento** — schede: *Settimana* (carico per sport, prossimi workout, piano contro fatto, regole del coach, nuovo evento), *Builder* (passi, ripetute, target, stima carico, libreria, anteprima e push), *Analisi* (curva potenza, CP/W′, VO2max, previsioni, dettaglio per attività), *Forza* (registro serie, volume, progressione, e1RM), *Gare e gear* (gare A/B/C, disponibilità settimanale, componenti e tagliandi).
-3. **Nutrizione** — schede: *Piano e gara* (piano pasti ricalcolato, fueling attorno alla seduta, consigli, strategia gara, aderenza, filtri dieta, focus plan) e *Diario* (target, ricerca Open Food Facts/barcode con fallback alla libreria interna, pasti, acqua, TDEE adattivo, check-in).
+3. **Nutrizione** — schede: *Piano e gara* (piano pasti ricalcolato, fueling attorno alla seduta, consigli, strategia gara, aderenza, filtri dieta, focus plan), *Diario* (target, ricerca Open Food Facts/barcode con fallback alla libreria interna, pasti, acqua, TDEE adattivo, check-in) e *Ricette e pasti* (ricette con ingredienti e porzioni, macro per porzione, pasti salvati dal diario, aggiunta di una porzione direttamente al diario preservando la fonte del cibo).
 4. **Corpo** — peso, misure (vita, torace), recupero (baseline HRV, sonno, trend EMA).
 5. **Coach** — modalità (solo/AI/umano/squadra), inviti e consensi, roster, provider AI, chat.
-6. **Integrazioni** — Intervals.icu, fonti gratuite, MCP per il coach, stato connessioni.
+6. **Integrazioni** — Intervals.icu, server MCP con sync e cronologia, fonti gratuite, MCP per il coach, stato connessioni.
 7. **Squadra** — crea squadra, entra con codice, membri e ruoli.
 
 ## Sviluppo
@@ -96,6 +102,8 @@ Tutte sotto `/api`; sessione richiesta tranne `/api/health`, `/api/config` e `/a
 
 ## Documenti
 
+- [AGENTS.md](AGENTS.md) — guida rapida per agenti e sviluppatori
+- [docs/HANDOFF.md](docs/HANDOFF.md) — passaggio di consegne: stato, roadmap, come portare avanti
 - [docs/GAP-MERCATO.md](docs/GAP-MERCATO.md) — gap rimanenti rispetto al top del mercato
 - [docs/PIANO-GAP.md](docs/PIANO-GAP.md) — gap e prossime fette
 - [docs/MCP-FREE-OPZIONI.md](docs/MCP-FREE-OPZIONI.md) — opzioni MCP/integrazioni gratuite

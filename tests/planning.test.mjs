@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildWorkout, workoutLibrary, estimateLoad, toIntervalsEvent, planVsActual, weekPlanVsActual, gearStatus, checkWeek, proposeWeek, formatPace, normalizeStep, COACH_RULES } from '../server/planning.mjs';
+import { buildWorkout, workoutLibrary, estimateLoad, toIntervalsEvent, planVsActual, weekPlanVsActual, gearStatus, checkWeek, proposeWeek, formatPace, normalizeStep, plannedWorkoutForActivity, COACH_RULES } from '../server/planning.mjs';
 
 const profile = { ftp: 280, hrMax: 190, lthr: 170, thresholdPaceSecPerKm: 270 };
 
@@ -77,15 +77,30 @@ test('planVsActual segnala la deriva aerobica', () => {
 
 test('weekPlanVsActual confronta pianificato e svolto', () => {
   const events = [
-    { date: '2026-03-02', name: 'Soglia', movingMin: 80, load: 80, sportGroup: 'Bici' },
-    { date: '2026-03-04', name: 'Lungo', movingMin: 180, load: 120, sportGroup: 'Bici' }
+    { date: '2026-03-02', name: 'Soglia', movingMin: 80, load: 80, sportGroup: 'Bici', type: 'Ride' },
+    { date: '2026-03-04', name: 'Lungo', movingMin: 180, load: 120, sportGroup: 'Bici', type: 'Ride' }
   ];
-  const acts = [{ date: '2026-03-02', name: 'Soglia', movingMin: 80, load: 85, sportGroup: 'Bici', id: 'a1' }];
+  const acts = [{ date: '2026-03-02', name: 'Soglia', movingMin: 80, load: 85, sportGroup: 'Bici', type: 'Ride', id: 'a1' }];
   const w = weekPlanVsActual(events, acts, [], '2026-03-02', '2026-03-08');
   assert.equal(w.rows.length, 2);
   assert.equal(w.plannedLoad, 200);
   assert.equal(w.actualLoad, 85);
+  assert.equal(w.rows[0].planned.sportGroup, 'Bici');
+  assert.equal(w.rows[0].actual.type, 'Ride');
   assert.equal(w.rows[1].status, 'missed');
+});
+
+test('weekPlanVsActual espone l’attività e se ha un’analisi da aprire', () => {
+  const events = [{ date: '2026-03-02', name: 'Soglia', movingMin: 80, load: 80, sportGroup: 'Bici', type: 'Ride' }];
+  const acts = [
+    { date: '2026-03-02', name: 'Soglia', movingMin: 80, load: 85, sportGroup: 'Bici', type: 'Ride', id: 'a1' },
+    { date: '2026-03-05', name: 'Giro libero', movingMin: 60, load: 40, sportGroup: 'Bici', type: 'Ride', id: 'a2' }
+  ];
+  const w = weekPlanVsActual(events, acts, [{ activityId: 'a1' }], '2026-03-02', '2026-03-08');
+
+  assert.equal(w.rows[0].actual.id, 'a1');
+  assert.equal(w.rows[0].analyzed, true);
+  assert.deepEqual(w.unplanned.map((a) => [a.id, a.analyzed]), [['a2', false]]);
 });
 
 test('gearStatus somma i km e segnala il tagliando', () => {
@@ -135,4 +150,38 @@ test('le regole del coach hanno etichette leggibili', () => {
     assert.ok(r.label.length > 3);
     assert.ok(r.detail.length > 10);
   }
+});
+
+
+test('plannedWorkoutForActivity abbina solo il workout dello stesso giorno e sport', () => {
+  const steps = [{ kind: 'work', durationMin: 10, repeat: 1 }];
+  const events = [
+    { id: 'bike', date: '2026-04-02', category: 'WORKOUT', type: 'Ride', sportGroup: 'Bici', name: 'Soglia', plannedSteps: steps },
+    { id: 'run', date: '2026-04-02', category: 'WORKOUT', type: 'Run', sportGroup: 'Corsa', name: 'Tempo' }
+  ];
+  const match = plannedWorkoutForActivity(events, [], { date: '2026-04-02', type: 'Ride', sportGroup: 'Bici', name: 'Soglia' });
+  assert.equal(match.event.id, 'bike');
+  assert.deepEqual(match.steps, steps);
+  assert.equal(plannedWorkoutForActivity(events, [], { date: '2026-04-03', type: 'Ride', sportGroup: 'Bici' }), null);
+  assert.equal(plannedWorkoutForActivity(events, [], { date: '2026-04-02', type: 'Ride', sportGroup: 'Bici' })?.event.id, 'bike');
+});
+
+test('plannedWorkoutForActivity recupera i passi dalle sedute salvate legacy', () => {
+  const steps = [{ kind: 'warmup', durationMin: 10, target: { kind: 'hr', from: 60, to: 70 } }];
+  const result = plannedWorkoutForActivity(
+    [{ date: '2026-04-02', category: 'WORKOUT', type: 'Ride', name: 'Fondo', description: 'Riscaldamento' }],
+    [{ id: 'saved-1', type: 'Ride', name: 'Fondo', steps }],
+    { date: '2026-04-02', type: 'Ride', sportGroup: 'Bici' }
+  );
+  assert.equal(result.event.name, 'Fondo');
+  assert.deepEqual(result.steps, steps);
+});
+
+test('plannedWorkoutForActivity sceglie il workout omonimo con orario più vicino', () => {
+  const events = [
+    { id: 'later', date: '2026-04-02', startTime: '12:00', category: 'WORKOUT', type: 'Ride', name: 'Fondo', plannedSteps: [{ label: 'più tardi' }] },
+    { id: 'nearest', date: '2026-04-02', startTime: '08:30', category: 'WORKOUT', type: 'Ride', name: 'Fondo', plannedSteps: [{ label: 'più vicino' }] }
+  ];
+  const result = plannedWorkoutForActivity(events, [], { date: '2026-04-02', time: '08:40', type: 'Ride', name: 'Fondo' });
+  assert.equal(result.event.id, 'nearest');
 });

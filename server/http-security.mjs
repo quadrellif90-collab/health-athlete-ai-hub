@@ -17,12 +17,23 @@ export function requestOrigin(req, appUrl = '') {
   return originOf(`${proto}://${host}`);
 }
 
+function forwardedOrigin(req) {
+  const host = String(req.headers?.['x-forwarded-host'] || '').trim();
+  const proto = String(req.headers?.['x-forwarded-proto'] || '').trim().toLowerCase();
+  if (!host || /[\s,/?#@\\]/.test(host) || !['http', 'https'].includes(proto)) return null;
+  return originOf(`${proto}://${host}`);
+}
+
 export function isSameOriginRequest(req, appUrl = '') {
   const expected = requestOrigin(req, appUrl);
   if (!expected) return false;
   const origin = String(req.headers?.origin || '').trim();
-  if (origin) return originOf(origin) === expected;
-  return String(req.headers?.['sec-fetch-site'] || '').trim().toLowerCase() === 'same-origin';
+  const fetchSite = String(req.headers?.['sec-fetch-site'] || '').trim().toLowerCase();
+  if (origin) {
+    if (originOf(origin) === expected) return true;
+    return fetchSite === 'same-origin' && originOf(origin) === forwardedOrigin(req);
+  }
+  return fetchSite === 'same-origin';
 }
 
 export function isJsonContentType(req) {

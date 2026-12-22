@@ -106,12 +106,15 @@ function normEvent(e) {
   };
 }
 
+const isIsoDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
+
 export async function syncIntervals(athleteId, apiKey, options = {}) {
   const today = isoDate();
-  const days = Math.max(7, Math.min(120, Number(options.days) || 30));
+  const days = Math.max(7, Math.min(400, Number(options.days) || 30));
+  const oldest = isIsoDate(options.oldest) ? String(options.oldest) : addDays(today, -days);
   const range = {
-    wellness: { oldest: addDays(today, -days), newest: today },
-    activities: { oldest: addDays(today, -days), newest: today },
+    wellness: { oldest, newest: today },
+    activities: { oldest, newest: today },
     events: { oldest: addDays(today, -7), newest: addDays(today, 21) }
   };
   const results = await Promise.allSettled([
@@ -121,7 +124,17 @@ export async function syncIntervals(athleteId, apiKey, options = {}) {
   ]);
   const labels = ['wellness', 'activities', 'events'];
   const errors = [];
-  results.forEach((r, i) => { if (r.status === 'rejected') errors.push(`${labels[i]}: ${r.reason?.message || r.reason}`); });
+  const resources = {};
+  results.forEach((r, i) => {
+    if (r.status === 'rejected') {
+      const message = String(r.reason?.message || r.reason || 'Errore sconosciuto');
+      errors.push(`${labels[i]}: ${message}`);
+      resources[labels[i]] = { ok: false, imported: 0, error: message };
+    } else {
+      const list = Array.isArray(r.value) ? r.value : [];
+      resources[labels[i]] = { ok: true, imported: list.length, error: null };
+    }
+  });
   if (results.every((r) => r.status === 'rejected')) {
     const first = results.find((r) => r.status === 'rejected')?.reason;
     const err = new Error(errors.join('; ')); err.status = first?.status; throw err;
@@ -129,7 +142,7 @@ export async function syncIntervals(athleteId, apiKey, options = {}) {
   const wellness = (results[0].status === 'fulfilled' && Array.isArray(results[0].value) ? results[0].value : []).map(normWellness).filter(Boolean);
   const activities = (results[1].status === 'fulfilled' && Array.isArray(results[1].value) ? results[1].value : []).map(normActivity).filter(Boolean);
   const events = (results[2].status === 'fulfilled' && Array.isArray(results[2].value) ? results[2].value : []).map(normEvent).filter(Boolean);
-  return { fetchedAt: new Date().toISOString(), range, wellness, activities, events, errors };
+  return { fetchedAt: new Date().toISOString(), range, incremental: isIsoDate(options.oldest), wellness, activities, events, errors, resources };
 }
 
 export async function intervalsActivity(athleteId, apiKey, activityId) {
@@ -174,21 +187,73 @@ export async function intervalsDeleteEvent(athleteId, apiKey, eventId) {
   return { ok: true };
 }
 
+const WELLNESS_FIELDS = ['sleepHours', 'sleepQuality', 'hrv', 'restingHr', 'weightKg', 'steps', 'stress', 'mood', 'fatigue', 'soreness', 'readiness', 'ctl', 'atl', 'notes'];
+
+/** Fonte di un singolo campo: le righe nuove la portano in fieldsSource, quelle vecchie in source. */
+function fieldSource(row, field) {
+  const owner = row?.fieldsSource?.[field];
+  return owner || row?.source || null;
+}
+
+/**
+ * Unisce un giorno di benessere: un valore mancante non cancella quello noto e una sorgente
+ * non sovrascrive i campi già forniti da un'altra (un server MCP completa, non rimpiazza).
+ */
+function mergeWellnessRow(existing, incoming) {
+  const incomingSource = incoming?.source || null;
+  if (!existing) {
+    const fieldsSource = {};
+    WELLNESS_FIELDS.forEach((field) => {
+      if (incoming[field] !== null && incoming[field] !== undefined && incoming[field] !== '') fieldsSource[field] = incomingSource;
+    });
+    return { ...incoming, fieldsSource };
+  }
+  const out = { ...existing };
+  const fieldsSource = { ...(existing.fieldsSource || {}) };
+  WELLNESS_FIELDS.forEach((field) => {
+    const value = incoming[field];
+    if (value === null || value === undefined || value === '') return;
+    const owner = fieldSource(out, field);
+    const known = out[field] !== null && out[field] !== undefined && out[field] !== '';
+    if (known && owner && incomingSource && owner !== incomingSource) return;
+    out[field] = value;
+    if (incomingSource) fieldsSource[field] = incomingSource;
+  });
+  out.fieldsSource = fieldsSource;
+  return out;
+}
+
 export async function mergeIntervals(state, data) {
   const iv = state.intervals || { fetchedAt: null, wellness: [], activities: [], events: [] };
-  const wMap = new Map((iv.wellness || []).map((w) => [w.date, w]));
-  data.wellness.forEach((w) => wMap.set(w.date, { ...(wMap.get(w.date) || {}), ...w }));
-  const aMap = new Map((iv.activities || []).map((a) => [`${a.source || 'x'}:${a.sourceId || a.id}`, a]));
-  data.activities.forEach((a) => aMap.set(`${a.source}:${a.sourceId}`, a));
-  const eMap = new Map((iv.events || []).map((e) => [`${e.source || 'x'}:${e.sourceId || e.id}`, e]));
-  data.events.forEach((e) => eMap.set(`${e.source}:${e.sourceId}`, e));
+  const counts = {};
+  const keyOf = (x, kind) => (kind === 'wellness'
+    ? String(x.date)
+    : `${x.source || 'x'}:${x.sourceId || x.id}`);
+  const mergeList = (existing, incoming, kind, dateKey, mergeRow) => {
+    const map = new Map((existing || []).map((x) => [keyOf(x, kind), x]));
+    let added = 0;
+    let updated = 0;
+    (incoming || []).forEach((x) => {
+      const k = keyOf(x, kind);
+      if (map.has(k)) updated += 1; else added += 1;
+      const previous = map.get(k);
+      map.set(k, mergeRow ? mergeRow(previous, x) : { ...(previous || {}), ...x });
+    });
+    counts[kind] = { fetched: (incoming || []).length, added, updated, total: map.size };
+    const list = [...map.values()];
+    list.sort(dateKey);
+    return list;
+  };
+  const wellnessList = mergeList(iv.wellness, data.wellness, 'wellness', (a, b) => String(a.date).localeCompare(String(b.date)), mergeWellnessRow);
+  const activityList = mergeList(iv.activities, data.activities, 'activities', (a, b) => (String(b.date) + String(b.time || '')).localeCompare(String(a.date) + String(a.time || '')));
+  const eventList = mergeList(iv.events, data.events, 'events', (a, b) => (String(a.date) + String(a.startTime || '')).localeCompare(String(b.date) + String(b.startTime || '')));
   state.intervals = {
     fetchedAt: data.fetchedAt,
-    wellness: [...wMap.values()].sort((a, b) => String(a.date).localeCompare(String(b.date))),
-    activities: [...aMap.values()].sort((a, b) => (String(b.date) + String(b.time || '')).localeCompare(String(a.date) + String(a.time || ''))),
-    events: [...eMap.values()].sort((a, b) => (String(a.date) + String(a.startTime || '')).localeCompare(String(b.date) + String(b.startTime || '')))
+    wellness: wellnessList,
+    activities: activityList,
+    events: eventList
   };
-  return state;
+  return { state, counts };
 }
 
 function productToFood(p) {

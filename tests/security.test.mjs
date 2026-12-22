@@ -7,7 +7,7 @@ const imports = `import { encryptionStatus, encryptSecret, decryptSecret } from 
 
 function evaluate(env, code) {
   const childEnv = { ...process.env };
-  for (const name of ['TOKEN_ENCRYPTION_KEY', 'DATABASE_URL', 'NHOST_DB_URL', 'NODE_ENV']) delete childEnv[name];
+  for (const name of ['TOKEN_ENCRYPTION_KEY', 'TOKEN_ENCRYPTION_KEY_OVERRIDE', 'DATABASE_URL', 'NHOST_DB_URL', 'NODE_ENV']) delete childEnv[name];
   return execFileSync(process.execPath, ['--input-type=module', '-e', `${imports}\n${code}`], {
     env: { ...childEnv, ...env },
     encoding: 'utf8'
@@ -53,6 +53,23 @@ test('in produzione la chiave dedicata è obbligatoria, ma i cifrati legacy rest
 test('una chiave esplicita malformata non abilita una chiave di ripiego', () => {
   const dbUrl = 'postgres://' + 'postgres' + ':' + 'sample-pass' + '@db.example.test:5432/nhost';
   const out = JSON.parse(evaluate({ NODE_ENV: 'production', DATABASE_URL: dbUrl, TOKEN_ENCRYPTION_KEY: 'invalid-key' }, `
+    console.log(JSON.stringify({ status: encryptionStatus(), writeBlocked: (() => { try { encryptSecret('x'); return false; } catch { return true; } })() }));
+  `));
+  assert.equal(out.status.configured, false);
+  assert.equal(out.writeBlocked, true);
+});
+
+test('la chiave sostitutiva prevale su quella originale non valida', () => {
+  const out = JSON.parse(evaluate({ NODE_ENV: 'production', TOKEN_ENCRYPTION_KEY: 'invalid-key', TOKEN_ENCRYPTION_KEY_OVERRIDE: 'b'.repeat(64) }, `
+    const ciphertext = encryptSecret('replacement-key');
+    console.log(JSON.stringify({ status: encryptionStatus(), plaintext: decryptSecret(ciphertext) }));
+  `));
+  assert.deepEqual(out.status, { ephemeral: false, configured: true });
+  assert.equal(out.plaintext, 'replacement-key');
+});
+
+test('una chiave sostitutiva malformata blocca la cifratura invece di ripiegare', () => {
+  const out = JSON.parse(evaluate({ NODE_ENV: 'production', TOKEN_ENCRYPTION_KEY: 'a'.repeat(64), TOKEN_ENCRYPTION_KEY_OVERRIDE: 'invalid-key' }, `
     console.log(JSON.stringify({ status: encryptionStatus(), writeBlocked: (() => { try { encryptSecret('x'); return false; } catch { return true; } })() }));
   `));
   assert.equal(out.status.configured, false);

@@ -1,31 +1,968 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api } from './api';
+import { analysisDatePreset } from './analysis-date-presets.mjs';
+import { workoutProvenance } from './workout-provenance.mjs';
+import { addWeeks } from './week-navigation.mjs';
+import { summarizeWeek, weekComparisonChanges, weekComparisonLoadChart } from './week-comparison.mjs';
+import { weekLoadTrend } from './week-load-trend.mjs';
+import { weekYearAgoComparison, yearAgoStart } from './week-year-ago.mjs';
+import { weeklyReportCsv, weekArchiveCsv, weekArchiveNotesCsv, weekComparisonCsv } from './week-report.mjs';
+import { weekNoteSummary } from './week-note-summary.mjs';
+import { WEEK_TAGS, weekTag, weekTagLabel } from './week-tags.mjs';
+import { filterWeekArchive, retainVisibleArchiveSelections } from './week-archive-search.mjs';
+import { alignedWeekStart, weekAlignment } from './week-alignment.mjs';
+import { filterWeekSessions, weekSportOptions } from './week-session-filters.mjs';
 
 type Any = Record<string, any>;
 const pad = (n: number) => String(n).padStart(2, '0');
 const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 const fmt = (v: any, digits = 0) => v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? '—' : new Intl.NumberFormat('it-IT', { maximumFractionDigits: digits }).format(Number(v));
 const dateIt = (s: string) => { try { return new Intl.DateTimeFormat('it-IT', { weekday: 'short', day: 'numeric', month: 'short' }).format(new Date(`${s}T12:00:00`)); } catch { return s; } };
+const fullDateIt = (s: string) => { try { return new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(`${s}T12:00:00`)); } catch { return s || '—'; } };
+function archivePeriodLabel(from: string, to: string) {
+  try {
+    const dayMonth = (value: string) => new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short' }).format(new Date(`${value}T12:00:00`));
+    const sameYear = from.slice(0, 4) === to.slice(0, 4);
+    return `${dayMonth(from)}${sameYear ? '' : ` ${from.slice(0, 4)}`} – ${dayMonth(to)} ${to.slice(0, 4)}`;
+  } catch { return `${from || '—'} – ${to || '—'}`; }
+}
 const clock = (sec: any) => { const s = Math.round(Number(sec) || 0); const h = Math.floor(s / 3600); const m = Math.floor((s % 3600) / 60); const r = s % 60; return h > 0 ? `${h}:${pad(m)}:${pad(r)}` : `${m}:${pad(r)}`; };
+const categoryLabel = (value: any) => ({ WORKOUT: 'Allenamento', RACE_A: 'Gara A', RACE_B: 'Gara B', RACE_C: 'Gara C', SICK: 'Malattia', INJURED: 'Infortunio', HOLIDAY: 'Ferie', NOTE: 'Nota' } as Record<string, string>)[String(value || '').toUpperCase()] || String(value || 'Allenamento');
+const sportTypeLabel = (value: any) => ({ Ride: 'Bici', Run: 'Corsa', Swim: 'Nuoto', WeightTraining: 'Forza' } as Record<string, string>)[String(value || '')] || String(value || '');
+function workoutTargetText(target: Any) {
+  if (!target?.kind) return 'Nessun target';
+  const from = target.from;
+  const to = target.to;
+  const range = from != null && to != null && Number(from) !== Number(to) ? `${from}–${to}` : from ?? to ?? '—';
+  if (target.kind === 'power') return `${range}% FTP`;
+  if (target.kind === 'hr') return `${range}% LTHR`;
+  if (target.kind === 'pace') return `${from != null ? clock(from) : '—'}${to != null && Number(to) !== Number(from) ? `–${clock(to)}` : ''}/km`;
+  if (target.kind === 'rpe') return `RPE ${range}`;
+  return 'Nessun target';
+}
+function comparisonMeasure(label: string, value: any, unit: string, delta: any, digits = 0) {
+  if (value == null) return `${label}: —`;
+  const difference = delta == null ? '' : ` (Δ ${Number(delta) > 0 ? '+' : ''}${fmt(delta, digits)} ${unit} vs target)`;
+  return `${label}: ${fmt(value, digits)} ${unit}${difference}`;
+}
+function comparisonPace(value: any, delta: any) {
+  if (value == null) return 'Passo: —';
+  const difference = delta == null ? '' : ` (Δ ${Number(delta) > 0 ? '+' : ''}${fmt(delta)} s/km vs target)`;
+  return `Passo: ${clock(value)}/km${difference}`;
+}
+function comparisonOptional(label: string, value: any, unit: string, digits = 0) {
+  return value == null ? `${label}: non disponibile` : `${label}: ${fmt(value, digits)} ${unit}`;
+}
+const csvCell = (value: any) => {
+  const text = value === null || value === undefined ? '' : String(value);
+  return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+};
+/** CSV del confronto a intervalli: solo valori già calcolati e mostrati nel dettaglio. */
+function comparisonCsv(session: Any, options: { includeIntervals?: boolean } = {}) {
+  const comparison = session?.stepComparison;
+  const intervals: Any[] = comparison?.intervals || [];
+  const units = comparison?.units || {};
+  const lines: string[] = [
+    `# Attività: ${session?.date || ''} · ${session?.name || ''}`,
+    `# Workout: ${comparison?.workoutName || ''}`,
+    `# Piano: ${comparison?.source?.planned || 'workout pianificato'} · Misure: ${comparison?.source?.actual || 'stream Intervals'}`,
+    `# Deriva aerobica (%): ${comparison?.decoupling?.pct ?? ''}`
+  ];
+  if (options.includeIntervals === false) {
+    const summary = comparison?.workSummary || null;
+    lines.push(['riepilogo', 'valore'].join(','));
+    if (summary) {
+      lines.push(['tempo_lavoro_sec', summary.workTimeSec ?? ''].map(csvCell).join(','));
+      lines.push(['intervalli_con_registrazione', summary.workCount ?? ''].map(csvCell).join(','));
+      lines.push(['potenza_media_W', summary.avgPower ?? ''].map(csvCell).join(','));
+      lines.push(['fc_media_bpm', summary.avgHr ?? ''].map(csvCell).join(','));
+      lines.push(['passo_medio_s_km', summary.avgPaceSecPerKm ?? ''].map(csvCell).join(','));
+      lines.push(['deriva_pct', summary.decoupling?.pct ?? ''].map(csvCell).join(','));
+    } else {
+      lines.push(['riepilogo seduta', 'non disponibile'].map(csvCell).join(','));
+    }
+  } else {
+    lines.push(['indice', 'tipo', 'etichetta', 'durata_sec', 'copertura_pct', 'stato', 'target', 'potenza_W', 'passo_s_km', 'fc_bpm', 'cadenza', 'velocita_km_h', 'delta_potenza_W', 'delta_passo_s_km', 'delta_fc_bpm'].join(','));
+    for (const step of intervals) {
+      const actual = step.actual || {};
+      const diff = step.differences || {};
+      lines.push([
+        step.index, step.kind, step.label, step.durationSec, step.coveragePct, step.status,
+        workoutTargetText(step.target),
+        actual.avgPower ?? '', actual.avgPaceSecPerKm ?? '', actual.avgHr ?? '',
+        actual.avgCadence ?? '', actual.avgSpeedKmh ?? '',
+        diff.powerW ?? '', diff.paceSecPerKm ?? '', diff.hrBpm ?? ''
+      ].map(csvCell).join(','));
+    }
+  }
+  lines.push(`# Unità cadenza: ${units.cadence || 'rpm'} · velocità: ${units.speed || 'km/h'}`);
+  return lines.join('\n');
+}
+function downloadCsv(filename: string, text: string) {
+  const blob = new Blob([text], { type: 'text/csv;charset=utf-8' });
+  const href = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = href; link.download = filename;
+  document.body.appendChild(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(href), 1000);
+}
+const REPETITION_COLUMNS: Record<string, { label: string; unit: string; digits: number; pace?: boolean }> = {
+  power: { label: 'Potenza', unit: 'W', digits: 0 },
+  pace: { label: 'Passo', unit: '/km', digits: 0, pace: true },
+  hr: { label: 'FC', unit: 'bpm', digits: 0 }
+};
+const REPETITION_FIELDS: Record<string, string> = { power: 'avgPower', pace: 'avgPaceSecPerKm', hr: 'avgHr' };
+const REPETITION_DELTAS: Record<string, string> = { power: 'powerW', pace: 'paceSecPerKm', hr: 'hrBpm' };
+
+const INSTANCE_COLUMNS: Record<string, { label: string; unit: string; digits: number; pace?: boolean }> = {
+  power: { label: 'Potenza', unit: 'W', digits: 0 },
+  pace: { label: 'Passo', unit: '/km', digits: 0, pace: true },
+  hr: { label: 'FC', unit: 'bpm', digits: 0 }
+};
+const INSTANCE_FIELDS: Record<string, string> = { power: 'avgPower', pace: 'avgPaceSecPerKm', hr: 'avgHr' };
+const INSTANCE_CHANGES: Record<string, string> = { power: 'powerW', pace: 'paceSecPerKm', hr: 'hrBpm' };
+
+/** Confronto in una riga con la mediana delle ultime 4 attività simili. */
+function RecentMedianLine({ recent, currentPower, currentDecoupling, label }: { recent: Any; currentPower: any; currentDecoupling: any; label: string }) {
+  const parts: string[] = [];
+  if (recent.powerW !== null) parts.push(`potenza media ${Number(recent.powerW) > 0 ? '+' : ''}${fmt(recent.powerW, 1)} W (${fmt(recent.powerCurrent, 1)} contro mediana ${fmt(recent.powerMedian, 1)} W)`);
+  if (recent.decouplingPct !== null) parts.push(`deriva ${Number(recent.decouplingPct) > 0 ? '+' : ''}${fmt(recent.decouplingPct, 1)} punti (${fmt(currentDecoupling, 1)}% contro ${fmt(recent.decouplingMedian, 1)}%)`);
+  if (!parts.length) return null;
+  return (
+    <p className="hint recent-median">Come questa uscita rispetto alle tue recenti {label} (mediana di {recent.compared?.length || 0} attività simili, stream Intervals): {parts.join(' · ')}.</p>
+  );
+}
+/** CSV delle sintesi di carico mensile e settimanale e della potenza misurata. */
+function summaryChartsCsv(monthlyLoad: Any[], weeks: Any[], loadWeeks: Any[]) {
+  const lines: string[] = ['# Fonte: analisi stream Intervals', '# Carico mensile dalle sole attività analizzate'];
+  lines.push(['mese', 'carico', 'attivita'].join(','));
+  for (const m of monthlyLoad) lines.push([m.month, m.load ?? '', m.activities ?? ''].map(csvCell).join(','));
+  if (loadWeeks.length) {
+    lines.push('');
+    lines.push('# Carico registrato e attività analizzate per settimana');
+    lines.push(['settimana', 'carico', 'attivita'].join(','));
+    for (const w of loadWeeks) lines.push([w.week, w.load ?? '', w.activities ?? ''].map(csvCell).join(','));
+  }
+  if (weeks.length) {
+    lines.push('');
+    lines.push('# Potenza media di lavoro misurata negli stream Intervals, per settimana');
+    lines.push(['settimana', 'potenza_media_W', 'attivita'].join(','));
+    for (const w of weeks) lines.push([w.week, w.avgPower ?? '', w.activities ?? ''].map(csvCell).join(','));
+  }
+  return lines.join('\n');
+}
+/** Carico totale registrato e attività analizzate per settimana, fino a 12 settimane. */
+function WeeklyLoadChart({ weeks }: { weeks: Any[] }) {
+  if (!weeks.length) return null;
+  const max = Math.max(...weeks.map((week) => Number(week.load) || 0), 1);
+  return (
+    <section className="weekly-load" aria-label="Carico di allenamento e attività per settimana">
+      <div className="card-head"><span className="kicker">Carico settimanale</span><span className="mini">{weeks.length} settimane</span></div>
+      <ol className="bars small weekly-load-bars" role="list">
+        {weeks.map((week: Any) => {
+          const load = Number(week.load) || 0;
+          const activities = Number(week.activities) || 0;
+          const label = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'numeric' }).format(new Date(`${week.week}T12:00:00`));
+          return <li className="bar-day" key={week.week} role="listitem" aria-label={`Settimana del ${label}: carico ${fmt(load)}, ${activities} attività analizzate`} title={`${week.week}: carico ${fmt(load)}, ${activities} attività analizzate`}>
+            <span className="bar-val" aria-hidden="true">{fmt(load)}</span>
+            <div className="bar-track" aria-hidden="true"><span style={{ height: `${load ? Math.max(6, Math.min(100, (load / max) * 100)) : 0}%` }} /></div>
+            <span className="bar-label" aria-hidden="true">{label}</span>
+            <span className="weekly-load-count" aria-hidden="true">{activities}</span>
+          </li>;
+        })}
+      </ol>
+      <p className="hint">Carico registrato e numero di attività analizzate con carico disponibile; nessuna stima. La selezione date limita le attività incluse.</p>
+    </section>
+  );
+}
+/** Andamento di 12 settimane della potenza media di lavoro misurata. */
+function WeeklyPowerTrend({ weeks }: { weeks: Any[] }) {
+  const values = weeks.map((w: Any) => (w.avgPower == null ? null : Number(w.avgPower)));
+  const valid = values.filter((v): v is number => v !== null && Number.isFinite(v));
+  if (!valid.length) return null;
+  const W = 320;
+  const H = 72;
+  let min = Math.min(...valid);
+  let max = Math.max(...valid);
+  if (max - min < 1) { max += 5; min -= 5; }
+  const pad = (max - min) * 0.12;
+  min -= pad;
+  max += pad;
+  const x = (i: number) => (weeks.length > 1 ? (i / (weeks.length - 1)) * W : W / 2);
+  const y = (v: number) => H - ((v - min) / (max - min)) * H;
+  const byIndex = new Map<number, { x: number; y: number; value: number; week: string }>();
+  values.forEach((v, i) => { if (v !== null) byIndex.set(i, { x: x(i), y: y(v), value: v, week: weeks[i].week }); });
+  const segments: { x1: number; y1: number; x2: number; y2: number; key: string }[] = [];
+  for (let i = 1; i < weeks.length; i++) {
+    const a = byIndex.get(i - 1);
+    const b = byIndex.get(i);
+    if (a && b) segments.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y, key: `seg-${i}` });
+  }
+  const dots = [...byIndex.values()];
+  return (
+    <div className="power-trend">
+      <div className="card-head"><span className="kicker">Potenza media di lavoro · 12 settimane</span><span className="mini">stream Intervals</span></div>
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Potenza media di lavoro misurata nelle ultime 12 settimane" preserveAspectRatio="none">
+        {segments.map((s) => <line key={s.key} className="trend-segment" x1={s.x1} y1={s.y1} x2={s.x2} y2={s.y2} vectorEffect="non-scaling-stroke" />)}
+        {dots.map((p) => <circle key={p.week} className="trend-dot" cx={p.x} cy={p.y} r={2.2}><title>{p.week}: {fmt(p.value, 1)} W</title></circle>)}
+      </svg>
+      <p className="hint">{fmt(min)}–{fmt(max)} W · {dots.length} settimane con misure · solo attività analizzate con stream.</p>
+    </div>
+  );
+}
+/** Riga: tempo di lavoro misurato contro il totale previsto dal piano. */
+function WorkTimeLine({ summary, source }: { summary: Any; source?: string }) {
+  if (!summary || summary.plannedWorkMin == null) return null;
+  const measured = Number(summary.measuredWorkMin) || 0;
+  const planned = Number(summary.plannedWorkMin) || 0;
+  const diff = measured - planned;
+  const text = summary.reachedPlanned
+    ? `${clock(summary.workTimeSec)} di lavoro misurati sui ${planned}′ previsti: obiettivo raggiunto${diff > 0 ? ` (+${diff}′)` : ''}.`
+    : `${clock(summary.workTimeSec)} di lavoro misurati sui ${planned}′ previsti: sotto il previsto di ${Math.abs(diff)}′.`;
+  return <p className={`hint work-time${summary.reachedPlanned ? ' reached' : ''}`}>{text} Misure: {source || 'stream Intervals'}.</p>;
+}
+/** Best effort del periodo scelto contro quelli fuori dal periodo. */
+function RangeComparison({ comparison }: { comparison: Any }) {
+  if (!comparison) return null;
+  const power: Any[] = Array.isArray(comparison.power) ? comparison.power : [];
+  const pace: Any[] = Array.isArray(comparison.pace) ? comparison.pace : [];
+  if (!power.length && !pace.length) return null;
+  const changeText = (value: any, unit: string, digits = 1) => (value == null
+    ? 'non confrontabile'
+    : `${Number(value) > 0 ? '+' : ''}${fmt(value, digits)} ${unit}`);
+  const pctText = (value: any) => (value == null ? '—' : `${Number(value) > 0 ? '+' : ''}${fmt(value, 1)}%`);
+  const tone = (value: any, invert: boolean) => (value == null ? '' : (Number(value) > 0) !== invert ? 'up' : Number(value) === 0 ? '' : 'down');
+  return (
+    <section className="range-comparison" aria-label="Confronto dei best effort dentro e fuori il periodo scelto">
+      <div className="card-head"><span className="kicker">Periodo contro resto dello storico</span><span className="pill">stream Intervals</span></div>
+      <p className="hint">Valori misurati: miglior risultato nel periodo scelto e migliore fuori dal periodo.</p>
+      {power.length ? <div className="table-scroll wide"><table className="data">
+        <thead><tr><th>Potenza</th><th>Nel periodo</th><th>Fuori</th><th>Δ</th><th>Δ%</th></tr></thead>
+        <tbody>
+          {power.map((row: Any) => (
+            <tr key={`rp-${row.seconds}`}>
+              <td>{row.seconds >= 3600 ? `${row.seconds / 3600} h` : `${row.seconds / 60}′`}</td>
+              <td>{row.inRange == null ? '—' : `${fmt(row.inRange)} W`}</td>
+              <td>{row.outRange == null ? '—' : `${fmt(row.outRange)} W`}</td>
+              <td className={tone(row.change, false)}>{changeText(row.change, 'W')}</td>
+              <td className={tone(row.change, false)}>{pctText(row.changePct)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table></div> : null}
+      {pace.length ? <div className="table-scroll wide"><table className="data">
+        <thead><tr><th>Distanza</th><th>Nel periodo</th><th>Fuori</th><th>Δ</th><th>Δ%</th></tr></thead>
+        <tbody>
+          {pace.map((row: Any) => (
+            <tr key={`rd-${row.distance}`}>
+              <td>{row.distance >= 1000 ? `${(row.distance / 1000).toFixed(row.distance % 1000 === 0 ? 0 : 1)} km` : `${row.distance} m`}</td>
+              <td>{row.inRange == null ? '—' : clock(row.inRange)}</td>
+              <td>{row.outRange == null ? '—' : clock(row.outRange)}</td>
+              <td className={tone(row.change, true)}>{changeText(row.change, 's', 0)}</td>
+              <td className={tone(row.change, true)}>{pctText(row.changePct)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table></div> : null}
+      <p className="hint">Per la potenza un Δ positivo è un miglioramento; per il passo un Δ negativo è più veloce.</p>
+    </section>
+  );
+}
+/** Riepilogo della seduta: totali dei soli intervalli di lavoro. */
+function WorkSummary({ summary, units }: { summary: Any; units: Any }) {
+  const cadenceUnit = units?.cadence || 'rpm';
+  const rows: [string, string][] = [
+    ['Tempo di lavoro misurato', clock(summary.workTimeSec)],
+    ['Intervalli di lavoro con registrazione', String(summary.workCount)],
+    ['Potenza media', summary.avgPower == null ? 'non disponibile' : `${fmt(summary.avgPower, 1)} W`],
+    ['FC media', summary.avgHr == null ? 'non disponibile' : `${fmt(summary.avgHr, 1)} bpm`],
+    ['Passo medio', summary.avgPaceSecPerKm == null ? 'non disponibile' : `${clock(summary.avgPaceSecPerKm)}/km`],
+    ['Cadenza media', summary.avgCadence == null ? 'non disponibile' : `${fmt(summary.avgCadence)} ${cadenceUnit}`],
+    ['Deriva aerobica', summary.decoupling ? `${fmt(summary.decoupling.pct, 1)}%` : 'non calcolabile con gli stream disponibili']
+  ];
+  return (
+    <section className="work-summary" aria-label="Riepilogo della seduta sui soli intervalli di lavoro">
+      <p className="hint">Totali dei soli intervalli di lavoro; riscaldamento, recuperi e defaticamento esclusi. Misure: {summary.source || 'stream Intervals'}.</p>
+      <table className="data">
+        <tbody>
+          {rows.map(([label, value]) => <tr key={label}><th>{label}</th><td>{value}</td></tr>)}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+/** Confronto con la precedente esecuzione dello stesso workout pianificato. */
+function EarlierInstance({ instance }: { instance: Any }) {
+  const metrics: string[] = Array.isArray(instance.metrics) ? instance.metrics : [];
+  if (!metrics.length && !instance.decoupling) return null;
+  return (
+    <section className="earlier-instance" aria-label="Confronto con la precedente esecuzione dello stesso workout">
+      <div className="card-head">
+        <span className="kicker">Stesso workout · esecuzione precedente</span>
+        <span className="pill">{dateIt(instance.date)}</span>
+      </div>
+      <p className="hint">{instance.name ? `${instance.name} · ` : ''}misure: {instance.source?.earlier || 'stream Intervals'}, confrontate solo dove presenti in entrambe le attività.</p>
+      {!instance.aligned ? <p className="hint">Numero di intervalli diverso: confronto limitato ai primi {instance.intervals.length}.</p> : null}
+      {metrics.length ? <table className="data instance-table">
+        <thead><tr><th>#</th>{metrics.map((metric) => <th key={metric}>{INSTANCE_COLUMNS[metric].label}<span className="th-sub">ora · prima</span></th>)}</tr></thead>
+        <tbody>
+          {instance.intervals.map((row: Any) => (
+            <tr key={row.index}>
+              <td>{row.index}</td>
+              {metrics.map((metric) => {
+                const column = INSTANCE_COLUMNS[metric];
+                const field = INSTANCE_FIELDS[metric];
+                const current = row.current?.[field];
+                const earlier = row.earlier?.[field];
+                const change = row.changes?.[INSTANCE_CHANGES[metric]];
+                const format = (value: any) => column.pace ? `${clock(value)}${column.unit}` : `${fmt(value, column.digits)} ${column.unit}`;
+                return <td key={metric}>
+                  {current == null || earlier == null
+                    ? <span className="unavailable">non disponibile in entrambe</span>
+                    : <>
+                      <span className="mono">{format(current)}</span>
+                      <span className="instance-before">{format(earlier)}</span>
+                      <span className={`repetition-delta ${Number(change) === 0 ? 'flat' : (Number(change) > 0) !== !!column.pace ? 'down' : 'up'}`}>{Number(change) > 0 ? '+' : ''}{column.pace ? `${fmt(change)} s/km` : `${fmt(change, column.digits)} ${column.unit}`}</span>
+                    </>}
+                </td>;
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table> : <p className="hint">Nessuna metrica misurata in entrambe le attività.</p>}
+      <p className="hint">{instance.decoupling
+        ? `Deriva aerobica: ${fmt(instance.decoupling.currentPct, 1)}% ora contro ${fmt(instance.decoupling.earlierPct, 1)}% prima (Δ ${Number(instance.decoupling.changePct) > 0 ? '+' : ''}${fmt(instance.decoupling.changePct, 1)}%).`
+        : 'Deriva aerobica non confrontabile: manca la FC o la potenza/passo necessari in una delle due attività.'}</p>
+    </section>
+  );
+}
+function WorkoutCompletionConsistency({ summary }: { summary: Any }) {
+  const statuses = [
+    { key: 'completed', label: 'Completati' },
+    { key: 'partial', label: 'Parziali' },
+    { key: 'missed', label: 'Mancati' }
+  ];
+  return (
+    <section className="completion-consistency" aria-label="Riepilogo del completamento degli intervalli di lavoro">
+      <div className="card-head">
+        <span className="kicker">Costanza · {summary.workoutName}</span>
+        <span className="pill">n={summary.sampleSize} sedute</span>
+      </div>
+      <p className="hint">Esiti sui {summary.totalWorkIntervals} intervalli di lavoro pianificati nelle ultime otto esecuzioni con confronto. Le sedute senza confronto sono escluse, non considerate mancate.</p>
+      <div className="completion-consistency-counts">
+        {statuses.map(({ key, label }) => (
+          <div className={`completion-consistency-state ${key}`} key={key}>
+            <span>{label}</span>
+            <strong>{fmt(summary.counts?.[key]?.count)} <span>{fmt(summary.counts?.[key]?.percentage, 1)}%</span></strong>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+/** Confronto rapido dei soli lavori completati con i best storici dello stesso workout. */
+function CompletedIntervalBests({ comparison }: { comparison: Any }) {
+  const sourceLabel = (source: Any) => [
+    source?.date ? dateIt(source.date) : 'data non disponibile',
+    source?.name || (source?.activityId ? `attività ${source.activityId}` : 'attività'),
+    source?.source || 'stream Intervals'
+  ].join(' · ');
+  const metricCell = (metric: Any, kind: 'power' | 'pace') => {
+    if (!metric) return <span className="unavailable">nessuna coppia misurata</span>;
+    const format = (value: any) => kind === 'pace' ? `${clock(value)}/km` : `${fmt(value, 1)} W`;
+    const delta = kind === 'pace' ? `${fmt(metric.delta)} s/km` : `${fmt(metric.delta, 1)} W`;
+    return <>
+      <span className="mono">Ora {format(metric.current)}</span>
+      <span className="completed-best-source">{sourceLabel(comparison.currentSource)}</span>
+      <span className="mono">Best {format(metric.best)}</span>
+      <span className="completed-best-source">{sourceLabel(metric.bestSource)}</span>
+      <span className="completed-best-delta">Δ {Number(metric.delta) > 0 ? '+' : ''}{delta} vs best</span>
+    </>;
+  };
+  return (
+    <section className="completed-best-efforts" aria-label="Best effort misurati negli intervalli di lavoro completati">
+      <div className="card-head"><span className="kicker">Best effort · lavoro completato</span><span className="pill">stream Intervals</span></div>
+      <p className="hint">Solo intervalli di lavoro completati. Per ogni riga, il best di potenza e il passo più veloce provengono da altre esecuzioni dello stesso workout; i valori sono misure degli stream.</p>
+      <div className="completed-best-scroll"><table className="data completed-best-table">
+        <thead><tr><th>Intervallo</th><th>Potenza</th><th>Passo</th></tr></thead>
+        <tbody>{comparison.intervals.map((row: Any) => (
+          <tr key={row.index}>
+            <td>{row.index}. {row.label || 'Lavoro'}</td>
+            <td>{metricCell(row.power, 'power')}</td>
+            <td>{metricCell(row.pace, 'pace')}</td>
+          </tr>
+        ))}</tbody>
+      </table></div>
+    </section>
+  );
+}
+function intervalTrendValue(metric: 'power' | 'pace', value: number) {
+  return metric === 'pace' ? `${clock(value)}/km` : `${fmt(value, 0)} W`;
+}
+
+function IntervalTrendChart({ points, metric, label }: { points: Any[]; metric: 'power' | 'pace'; label: string }) {
+  const measured = points.flatMap((point, index) => {
+    const value = point?.[metric];
+    return value == null || !Number.isFinite(Number(value)) || (metric === 'pace' && Number(value) <= 0)
+      ? []
+      : [{ point, index, value: Number(value) }];
+  });
+  if (!measured.length) return null;
+
+  const min = Math.min(...measured.map((entry) => entry.value));
+  const max = Math.max(...measured.map((entry) => entry.value));
+  const xStart = 24;
+  const xEnd = 336;
+  const yTop = 20;
+  const yBottom = 98;
+  const chartPoints = measured.map((entry) => ({
+    ...entry,
+    x: points.length < 2 ? (xStart + xEnd) / 2 : xStart + (entry.index / (points.length - 1)) * (xEnd - xStart),
+    y: max === min ? (yTop + yBottom) / 2 : yBottom - ((entry.value - min) / (max - min)) * (yBottom - yTop)
+  }));
+  const path = chartPoints.map((entry, index) => `${index ? 'L' : 'M'} ${entry.x} ${entry.y}`).join(' ');
+  const range = min === max ? intervalTrendValue(metric, min) : `${intervalTrendValue(metric, min)}–${intervalTrendValue(metric, max)}`;
+
+  return (
+    <figure className="interval-trend-chart">
+      <figcaption><span>{label}</span><span>{range}</span></figcaption>
+      <svg viewBox="0 0 360 128" role="img" aria-label={`${label}, ${range}, su ${measured.length} misurazioni disponibili`}>
+        <line className="interval-trend-axis" x1={xStart} y1="108" x2={xEnd} y2="108" />
+        {chartPoints.length > 1 ? <path className={`interval-trend-line ${metric}`} d={path} /> : null}
+        {chartPoints.map((entry) => <g key={`${entry.point.activityId}-${entry.index}`}>
+          <circle className={`interval-trend-dot ${metric}`} cx={entry.x} cy={entry.y} r="4">
+            <title>{`${entry.point.date} · ${entry.point.name || entry.point.activityId} · ${intervalTrendValue(metric, entry.value)}`}</title>
+          </circle>
+          <text className="interval-trend-index" x={entry.x} y="123">{entry.index + 1}</text>
+        </g>)}
+      </svg>
+    </figure>
+  );
+}
+
+function IntervalPerformanceTrend({ trend }: { trend: Any }) {
+  const intervals: Any[] = Array.isArray(trend?.intervals) ? trend.intervals : [];
+  const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
+  const selected = intervals.find((interval) => Number(interval.index) === selectedIndex) || intervals[0];
+  if (!selected) return null;
+  const points: Any[] = Array.isArray(selected.points) ? selected.points : [];
+  const label = `${selected.index}. ${selected.label || 'Lavoro'}`;
+
+  return (
+    <section className="interval-performance-trend" aria-label="Andamento misurato dell’intervallo nel tempo">
+      <div className="card-head"><span className="kicker">Andamento intervallo · {trend.workoutName}</span><span className="pill">stream Intervals</span></div>
+      <p className="hint">Fino a otto esecuzioni analizzate dello stesso workout, ordinate per data. Sono mostrate solo le medie presenti negli stream.</p>
+      <label className="interval-trend-picker">
+        Intervallo di lavoro
+        <select aria-label="Seleziona intervallo di lavoro per andamento" value={selected.index} onChange={(event) => setSelectedIndex(Number(event.target.value))}>
+          {intervals.map((interval) => <option key={interval.index} value={interval.index}>{interval.index}. {interval.label || 'Lavoro'}</option>)}
+        </select>
+      </label>
+      <IntervalTrendChart points={points} metric="power" label="Potenza media · W" />
+      <IntervalTrendChart points={points} metric="pace" label="Passo medio · min/km" />
+      <ol className="interval-trend-points" aria-label={`Esecuzioni dell’intervallo ${label}`}>
+        {points.map((point, index) => (
+          <li className="interval-trend-point" key={point.activityId}>
+            <span className="interval-trend-point-index">{index + 1}</span>
+            <div>
+              <strong>{point.date ? fullDateIt(point.date) : 'Data non disponibile'} · {point.name || `Attività ${point.activityId}`}</strong>
+              <span>{point.power == null ? null : `Potenza ${fmt(point.power, 0)} W`}{point.power != null && point.pace != null ? ' · ' : ''}{point.pace == null ? null : `Passo ${clock(point.pace)}/km`} · {point.source || 'stream Intervals'}</span>
+            </div>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+/** Ripetizioni dello stesso intervallo a confronto, con la variazione dalla prima. */
+function RepetitionGroups({ groups }: { groups: Any[] }) {
+  return (
+    <div className="repetition-groups">
+      {groups.map((group: Any, index: number) => (
+        <div className="repetition-group" key={`${group.label}-${index}`}>
+          <div className="repetition-head">
+            <strong>{group.label}</strong>
+            <span>{group.rows.length} ripetizioni · target {workoutTargetText(group.target)}</span>
+          </div>
+          <table className="data repetition-table">
+            <thead><tr><th>#</th>{group.metrics.map((metric: string) => <th key={metric}>{REPETITION_COLUMNS[metric].label}</th>)}</tr></thead>
+            <tbody>
+              {group.rows.map((row: Any) => (
+                <tr key={row.intervalIndex}>
+                  <td>{row.repetition}</td>
+                  {group.metrics.map((metric: string) => {
+                    const column = REPETITION_COLUMNS[metric];
+                    const value = row.actual?.[REPETITION_FIELDS[metric]];
+                    const delta = row.changeFromFirst?.[REPETITION_DELTAS[metric]];
+                    const worse = Number(delta) === 0 ? 'flat' : (Number(delta) > 0) !== !!column.pace ? 'down' : 'up';
+                    return <td key={metric}>
+                      {value == null ? <span className="unavailable">non disponibile</span> : <>
+                        <span className="mono">{column.pace ? `${clock(value)}${column.unit}` : `${fmt(value, column.digits)} ${column.unit}`}</span>
+                        {row.changeFromFirst === null
+                          ? <span className="repetition-delta baseline">riferimento</span>
+                          : delta == null
+                            ? null
+                            : <span className={`repetition-delta ${worse}`}>{Number(delta) > 0 ? '+' : ''}{column.pace ? `${fmt(delta)} s/km` : `${fmt(delta, column.digits)} ${column.unit}`}</span>}
+                      </>}
+                    </td>;
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ))}
+      <p className="hint">Variazione calcolata sulla prima ripetizione, dagli stessi stream Intervals.</p>
+    </div>
+  );
+}
+const TIMELINE_LABELS: Record<string, string> = { power: 'Potenza (W)', pace: 'Passo (s/km)', hr: 'FC (bpm)' };
+const TIMELINE_VALUES: Record<string, string> = { power: 'power', pace: 'paceSecPerKm', hr: 'hr' };
+const TIMELINE_CHANNELS_KEY = 'hah.timelineChannels';
+function readTimelineChoice(): string[] {
+  try {
+    const raw = localStorage.getItem(TIMELINE_CHANNELS_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    return Array.isArray(parsed) ? parsed.filter((key) => typeof key === 'string') : [];
+  } catch { return []; }
+}
+function writeTimelineChoice(channels: string[]) {
+  try { localStorage.setItem(TIMELINE_CHANNELS_KEY, JSON.stringify(channels)); } catch { /* storage non disponibile */ }
+}
+
+/** Grafico degli stream registrati con le fasce di target pianificato sopra. */
+function WorkoutTimeline({ comparison }: { comparison: Any }) {
+  const timeline = comparison?.timeline;
+  const duration = Number(timeline?.durationSec) || 0;
+  const available: string[] = Array.isArray(timeline?.series) ? timeline.series : [];
+  const [cursor, setCursor] = useState<number | null>(null);
+  const [choice, setChoice] = useState<string[]>(readTimelineChoice);
+  if (!timeline?.points?.length || !available.length || duration <= 0) return null;
+  const saved = choice.filter((key) => available.includes(key));
+  const series = saved.length ? saved : available;
+  const toggle = (key: string) => {
+    const next = series.includes(key) && series.length > 1 ? series.filter((item) => item !== key) : [...new Set([...series, key])];
+    const ordered = available.filter((item) => next.includes(item));
+    setChoice(ordered); writeTimelineChoice(ordered);
+  };
+  const intervals: Any[] = comparison?.intervals || [];
+  const W = 320;
+  const H = 72;
+  const points: Any[] = timeline.points;
+  const pick = (event: Any) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (!rect.width) return;
+    const ratio = Math.max(0, Math.min(1, (Number(event.clientX) - rect.left) / rect.width));
+    setCursor(Math.round(ratio * duration));
+  };
+  const nearest = cursor === null
+    ? null
+    : points.reduce((best: Any, point: Any) => (Math.abs(point.t - cursor) < Math.abs(best.t - cursor) ? point : best), points[0]);
+  const active = cursor === null ? null : intervals.find((step: Any) => cursor >= step.startSec && cursor < step.endSec) || null;
+  const readout = (key: string) => {
+    const value = nearest?.[TIMELINE_VALUES[key]];
+    if (value == null) return 'non disponibile';
+    if (key === 'pace') return `${clock(value)}/km`;
+    if (key === 'power') return `${fmt(value, 1)} W`;
+    return `${fmt(value, 1)} bpm`;
+  };
+  return (
+    <div className="workout-timeline">
+      {available.length > 1 ? <div className="comparison-views">
+        {available.map((key) => (
+          <button
+            key={key}
+            className={`chip ${series.includes(key) ? 'active' : ''}`}
+            aria-pressed={series.includes(key)}
+            onClick={() => toggle(key)}
+          >{TIMELINE_LABELS[key] || key}</button>
+        ))}
+      </div> : null}
+      {series.map((key) => {
+        const value = (point: Any) => point[TIMELINE_VALUES[key]];
+        const bands = intervals
+          .map((step) => ({ step, band: step.chartTarget }))
+          .filter((row) => row.band && row.band.series === key);
+        const values = [...points.map(value).filter((v: any) => v != null), ...bands.flatMap((row) => [row.band.low, row.band.high])] as number[];
+        if (!values.length) return null;
+        let min = Math.min(...values);
+        let max = Math.max(...values);
+        if (max - min < 1) { max += 5; min -= 5; }
+        const pad = (max - min) * 0.1;
+        min -= pad;
+        max += pad;
+        const x = (sec: number) => Math.max(0, Math.min(W, (Number(sec) / duration) * W));
+        const y = (v: number) => key === 'pace'
+          ? ((v - min) / (max - min)) * H
+          : H - ((v - min) / (max - min)) * H;
+        let started = false;
+        const path = points.reduce((acc: string, point: Any) => {
+          const v = value(point);
+          if (v == null) return acc;
+          const command = started ? 'L' : 'M';
+          started = true;
+          return `${acc} ${command}${x(point.t).toFixed(1)},${y(Number(v)).toFixed(1)}`;
+        }, '').trim();
+        const activePoint = nearest && nearest[TIMELINE_VALUES[key]] != null ? nearest : null;
+        return (
+          <figure className="timeline-series" key={key}>
+            <figcaption>
+              <strong>{TIMELINE_LABELS[key] || key}</strong>
+              <span>{bands.length ? `fasce target su ${bands[0].band.baseline}` : 'nessun target pianificato per questo canale'}</span>
+            </figcaption>
+            <svg
+              viewBox={`0 0 ${W} ${H}`}
+              role="img"
+              tabIndex={0}
+              aria-label={`${TIMELINE_LABELS[key] || key}: stream registrato con fasce di target pianificato; tocca o usa le frecce per i valori`}
+              preserveAspectRatio="none"
+              onPointerDown={pick}
+              onPointerMove={(event) => { if (event.pointerType === 'mouse' || event.buttons) pick(event); }}
+              onPointerLeave={(event) => { if (event.pointerType === 'mouse') setCursor(null); }}
+              onKeyDown={(event) => {
+                const step = Math.max(1, Math.round(duration / 100));
+                if (event.key === 'ArrowLeft') { event.preventDefault(); setCursor((current) => Math.max(0, (current ?? duration) - step)); }
+                else if (event.key === 'ArrowRight') { event.preventDefault(); setCursor((current) => Math.min(duration, (current ?? 0) + step)); }
+                else if (event.key === 'Home') { event.preventDefault(); setCursor(0); }
+                else if (event.key === 'End') { event.preventDefault(); setCursor(duration); }
+                else if (event.key === 'Escape') setCursor(null);
+              }}
+            >
+              {bands.map(({ step, band }) => (
+                <rect
+                  key={`b${step.index}`}
+                  className={`timeline-band${active && active.index === step.index ? ' active' : ''}`}
+                  x={x(step.startSec)}
+                  y={y(Math.max(band.low, band.high))}
+                  width={Math.max(0, x(step.endSec) - x(step.startSec))}
+                  height={Math.max(1, Math.abs(y(band.low) - y(band.high)))}
+                />
+              ))}
+              {intervals.map((step) => (
+                <line key={`l${step.index}`} className={`timeline-boundary${active && active.index === step.index ? ' active' : ''}`} x1={x(step.startSec)} x2={x(step.startSec)} y1={0} y2={H} />
+              ))}
+              <path className="timeline-line" d={path} vectorEffect="non-scaling-stroke" fill="none" />
+              {cursor !== null ? <line className="timeline-cursor" x1={x(cursor)} x2={x(cursor)} y1={0} y2={H} vectorEffect="non-scaling-stroke" /> : null}
+              {activePoint ? <circle className="timeline-point" cx={x(activePoint.t)} cy={y(Number(activePoint[TIMELINE_VALUES[key]]))} r={3} /> : null}
+            </svg>
+            <p className="hint">Scala {fmt(min)} – {fmt(max)}. Linea e tacche verticali dai confini degli intervalli pianificati.</p>
+          </figure>
+        );
+      })}
+      {cursor !== null ? (
+        <div className="timeline-readout" aria-live="polite">
+          <strong>{clock(cursor)}</strong>
+          <span>{active ? `· ${active.index}. ${active.label}` : '· nessun intervallo'}</span>
+          <span>{series.map((key) => `${(TIMELINE_LABELS[key] || key).split(' ')[0]} ${readout(key)}`).join(' · ')}</span>
+        </div>
+      ) : (
+        <p className="hint">Tocca il grafico o usa le frecce quando è selezionato per leggere i valori misurati a quel punto.</p>
+      )}
+      <p className="hint">Linea: valore misurato negli stream Intervals. Fasce: intervallo previsto dal piano, non una misura.</p>
+    </div>
+  );
+}
 
 /* ---------------- Allenamento: settimana, piano vs fatto ---------------- */
 
-export function WeekPlanPanel({ state, toast, refresh }: { state: Any; toast: (s: string) => void; refresh: () => Promise<void> }) {
+const WEEK_ALIGNMENT_KEY = 'hah.weekAlignment';
+function readWeekAlignment(): string {
+  try { return weekAlignment(localStorage.getItem(WEEK_ALIGNMENT_KEY) || ''); } catch { return 'start'; }
+}
+function writeWeekAlignment(value: string) {
+  try { localStorage.setItem(WEEK_ALIGNMENT_KEY, weekAlignment(value)); } catch { /* storage non disponibile */ }
+}
+/** I quattro periodi dei grafici, allineati al lunedì o al giorno del periodo selezionato. */
+async function fetchTrendWeeks(base: string, mode: string, current?: Any): Promise<Any[]> {
+  const start = alignedWeekStart(base, mode);
+  const starts = [0, 1, 2, 3].map((offset) => addWeeks(start, -offset));
+  const payloads = await Promise.all(starts.map((periodStart) => (current && String(current.from || '') === periodStart
+    ? Promise.resolve(current)
+    : api(`/api/plan/week?days=7&from=${encodeURIComponent(periodStart)}`).catch(() => null))));
+  return payloads
+    .map((payload, index) => payload || { from: starts[index], comparison: null })
+    .reverse();
+}
+
+/** Quattro periodi dei grafici e confronto con lo stesso periodo di un anno prima. */
+async function fetchTrendData(base: string, mode: string, current?: Any): Promise<{ weeks: Any[]; yearAgo: Any }> {
+  const weeks = await fetchTrendWeeks(base, mode, current);
+  const selected = weekLoadTrend(weeks).periods.slice(-1)[0] || null;
+  const from = yearAgoStart(String(selected?.from || ''));
+  const payload = from ? await api(`/api/plan/week?days=7&from=${encodeURIComponent(from)}`).catch(() => null) : null;
+  return { weeks, yearAgo: weekYearAgoComparison(selected, payload) };
+}
+
+/** Attività apribile nell'analisi: solo se ha un'analisi salvata. */
+function sessionAnalysisTarget(row: Any, onOpenAnalysis?: (activityId: string) => void): string {
+  if (!onOpenAnalysis) return '';
+  const activityId = row?.actual?.id ?? row?.actual?.activityId ?? row?.activityId;
+  if (activityId == null || !row?.analyzed) return '';
+  return String(activityId);
+}
+
+/** Carico pianificato e svolto del periodo selezionato e dei tre precedenti. */
+function WeekLoadTrend({ trend, loading, alignment, onAlignment, alignmentBusy, yearAgo }: { trend: Any; loading: boolean; alignment?: string; onAlignment?: (value: string) => void; alignmentBusy?: boolean; yearAgo?: Any }) {
+  const periods: Any[] = Array.isArray(trend?.periods) ? trend.periods : [];
+  const maxLoad = Number(trend?.maxLoad) || 0;
+  const maxSessions = Number(trend?.maxSessions) || 0;
+  const barHeight = (value: any, max: number) => {
+    const amount = Number(value);
+    if (value == null || !Number.isFinite(amount) || amount <= 0 || max <= 0) return '0%';
+    return `${Math.max(6, Math.min(100, (amount / max) * 100))}%`;
+  };
+  const periodLabel = (from: string) => {
+    if (!from) return 'Periodo';
+    try { return new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short' }).format(new Date(`${from}T12:00:00`)); }
+    catch { return from; }
+  };
+  const hasData = Boolean(trend?.hasData);
+  const hasSessions = Boolean(trend?.hasSessions);
+  const hasSessionData = Boolean(trend?.hasSessionData);
+  const hasSessionGaps = Boolean(trend?.hasSessionGaps);
+  const average = trend?.average || {};
+  const selected = periods.length ? periods[periods.length - 1] : null;
+  const signed = (value: any) => (value == null || !Number.isFinite(Number(value))
+    ? '—'
+    : `${Number(value) > 0 ? '+' : ''}${fmt(value)}`);
+  const withPercent = (delta: any, percent: any) => (percent == null ? signed(delta) : `${signed(delta)}, ${signed(percent)}%`);
+  const averageLabel = average.periods === 1 ? 'alla settimana precedente' : `alle ${fmt(average.periods)} settimane precedenti`;
+  return (
+    <section className="week-load-trend" aria-label="Carico del periodo selezionato e delle tre settimane precedenti">
+      <div className="card-head"><span className="kicker">Carico · quattro settimane</span><span className="mini">Pianificato vs svolto</span></div>
+      {onAlignment ? <div className="week-align" role="group" aria-label="Inizio dei periodi nei grafici">
+        {[['start', 'Come il periodo'], ['monday', 'Da lunedì']].map(([value, label]) => <button
+          key={value}
+          type="button"
+          className={`week-align-chip${weekAlignment(alignment) === value ? ' active' : ''}`}
+          aria-pressed={weekAlignment(alignment) === value}
+          onClick={() => onAlignment(value)}
+          disabled={alignmentBusy}
+        >{label}</button>)}
+      </div> : null}
+      {loading && !hasData ? <p className="empty-mini" role="status">Carico le settimane precedenti…</p>
+        : !hasData ? <p className="empty-mini">Nessun dato di carico per il periodo selezionato e le tre settimane precedenti.</p>
+          : <>
+            <ol className="week-load-trend-bars">
+              {periods.map((period: Any) => (
+                <li
+                  className={period.selected ? 'selected' : undefined}
+                  key={period.key}
+                  aria-label={`${periodLabel(period.from)}: pianificato ${fmt(period.plannedLoad)}, svolto ${fmt(period.actualLoad)}${period.tag ? `, settimana di ${weekTagLabel(period.tag).toLowerCase()}` : ''}${period.selected ? ', settimana selezionata' : ''}`}
+                >
+                  <span className="week-load-trend-values" aria-hidden="true">{fmt(period.plannedLoad)}·{fmt(period.actualLoad)}</span>
+                  <span className="week-load-trend-pair" aria-hidden="true">
+                    <span className="week-load-bar planned" style={{ height: barHeight(period.plannedLoad, maxLoad) }} />
+                    <span className="week-load-bar actual" style={{ height: barHeight(period.actualLoad, maxLoad) }} />
+                  </span>
+                  <span className="week-load-trend-label">{periodLabel(period.from)}</span>
+                  {period.tag ? <span className={`week-load-tag ${period.tag}`} aria-hidden="true">{weekTagLabel(period.tag)}</span> : null}
+                </li>
+              ))}
+            </ol>
+            <p className="week-load-trend-legend">
+              <span className="legend-item planned">pianificato</span>
+              <span className="legend-item actual">svolto</span>
+              <span className="legend-item selected">periodo selezionato</span>
+            </p>
+            {average.available
+              ? <p className="week-load-average">
+                Rispetto {averageLabel}: pianificato <strong>{fmt(selected?.plannedLoad)}</strong> vs {fmt(average.plannedLoad)} ({withPercent(average.plannedDelta, average.plannedPercent)}), svolto <strong>{fmt(selected?.actualLoad)}</strong> vs {fmt(average.actualLoad)} ({withPercent(average.actualDelta, average.actualPercent)}).
+              </p>
+              : <p className="week-load-average unavailable">Nessun carico nelle settimane precedenti: confronto con la media non disponibile.</p>}
+            {yearAgo?.available
+              ? <p className="week-load-average">
+                Un anno fa: pianificato <strong>{fmt(selected?.plannedLoad)}</strong> vs {fmt(yearAgo.plannedLoad)} ({withPercent(yearAgo.plannedDelta, yearAgo.plannedPercent)}), svolto <strong>{fmt(selected?.actualLoad)}</strong> vs {fmt(yearAgo.actualLoad)} ({withPercent(yearAgo.actualDelta, yearAgo.actualPercent)}).
+              </p>
+              : <p className="week-load-average unavailable">Nessun carico nello stesso periodo di un anno fa: confronto non disponibile.</p>}
+          </>}
+      <div className="week-session-trend">
+        <div className="card-head"><span className="kicker">Sessioni · quattro settimane</span><span className="mini">Pianificate vs completate</span></div>
+        {loading && !hasSessionData ? <p className="empty-mini" role="status">Carico le sessioni delle settimane…</p>
+          : !hasSessionData ? <p className="empty-mini">Dati delle sessioni non disponibili nei quattro periodi.</p>
+            : !hasSessions && !hasSessionGaps ? <p className="empty-mini">Nessuna sessione pianificata o completata nei quattro periodi.</p>
+              : <>
+              <ol className="week-load-trend-bars week-session-trend-bars">
+                {periods.map((period: Any) => (
+                  <li
+                    className={period.selected ? 'selected' : undefined}
+                    key={period.key}
+                    aria-label={`${periodLabel(period.from)}: ${fmt(period.plannedSessions)} sessioni pianificate, ${fmt(period.completedSessions)} completate${period.selected ? ', settimana selezionata' : ''}`}
+                  >
+                    <span className="week-load-trend-values" aria-hidden="true">{fmt(period.plannedSessions)}·{fmt(period.completedSessions)}</span>
+                    <span className="week-load-trend-pair" aria-hidden="true">
+                      <span className="week-load-bar planned" style={{ height: barHeight(period.plannedSessions, maxSessions) }} />
+                      <span className="week-load-bar actual" style={{ height: barHeight(period.completedSessions, maxSessions) }} />
+                    </span>
+                    <span className="week-load-trend-label">{periodLabel(period.from)}</span>
+                  </li>
+                ))}
+              </ol>
+              <p className="week-load-trend-legend">
+                <span className="legend-item planned">pianificate</span>
+                <span className="legend-item actual">completate</span>
+                <span className="legend-item selected">periodo selezionato</span>
+              </p>
+              {hasSessionGaps ? <p className="hint">Dati delle sessioni non disponibili per alcuni periodi.</p> : null}
+            </>}
+        <p className="hint">Le sessioni completate includono quelle parziali e le attività svolte senza piano.</p>
+      </div>
+      <p className="hint">Carico del piano e delle attività svolte; nessuna stima. L’ultima colonna è il periodo selezionato, le altre sono le tre settimane precedenti.</p>
+    </section>
+  );
+}
+
+/** Etichetta del periodo: settimana di gara o di scarico, rimovibile. */
+function WeekTagControl({ periodStart, tag, onSaved, toast }: { periodStart: string; tag: string; onSaved: (tag: string) => void; toast: (message: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const current = weekTag(tag);
+
+  async function choose(next: string) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      if (!next || next === current) {
+        await api(`/api/plan/week/tags/${encodeURIComponent(periodStart)}`, { method: 'DELETE' });
+        onSaved(''); toast('Etichetta rimossa');
+      } else {
+        const result = await api(`/api/plan/week/tags/${encodeURIComponent(periodStart)}`, { method: 'PUT', body: JSON.stringify({ tag: next }) });
+        onSaved(weekTag(result.tag)); toast(`Settimana: ${weekTagLabel(result.tag)}`);
+      }
+    } catch (error: any) { toast(error.message); } finally { setBusy(false); }
+  }
+
+  return <div className="week-tag" role="group" aria-label="Etichetta della settimana" aria-busy={busy}>
+    {WEEK_TAGS.map((value) => <button
+      key={value}
+      type="button"
+      className={`week-tag-chip${current === value ? ' active' : ''}`}
+      aria-pressed={current === value}
+      onClick={() => choose(value)}
+      disabled={busy}
+    >{weekTagLabel(value)}</button>)}
+    {current ? <button
+      type="button"
+      className="week-tag-chip"
+      aria-label="Rimuovi etichetta settimana"
+      onClick={() => choose('')}
+      disabled={busy}
+    >×</button> : null}
+  </div>;
+}
+
+/** Nota personale di un periodo di sette giorni, indipendente da piano e attività. */
+function WeekNoteEditor({ periodStart, note, onSaved, toast }: { periodStart: string; note: string; onSaved: (note: string) => void; toast: (message: string) => void }) {
+  const [draft, setDraft] = useState(note || '');
+  const [savedNote, setSavedNote] = useState(note || '');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setDraft(note || ''); setSavedNote(note || ''); }, [periodStart, note]);
+
+  async function save() {
+    setBusy(true);
+    try {
+      const result = await api(`/api/plan/week/notes/${encodeURIComponent(periodStart)}`, { method: 'PUT', body: JSON.stringify({ note: draft }) });
+      setDraft(result.note); setSavedNote(result.note); onSaved(result.note); toast('Nota della settimana salvata');
+    } catch (error: any) { toast(error.message); } finally { setBusy(false); }
+  }
+  async function remove() {
+    setBusy(true);
+    try {
+      await api(`/api/plan/week/notes/${encodeURIComponent(periodStart)}`, { method: 'DELETE' });
+      setDraft(''); setSavedNote(''); onSaved(''); toast('Nota della settimana rimossa');
+    } catch (error: any) { toast(error.message); } finally { setBusy(false); }
+  }
+
+  const inputId = `week-note-${periodStart.replace(/[^0-9]/g, '')}`;
+  return <section className="week-note" aria-label="Nota personale della settimana" aria-busy={busy}>
+    <label htmlFor={inputId}>Nota della settimana<textarea id={inputId} value={draft} maxLength={2000} rows={3} placeholder="Come è andata questa settimana…" onChange={(event) => setDraft(event.target.value)} /></label>
+    <div className="row">
+      <span className="mini">{draft.length}/2000</span>
+      <button className="btn small" type="button" onClick={save} disabled={busy || !draft.trim() || draft.trim() === savedNote}>Salva nota</button>
+      {savedNote ? <button className="btn small" type="button" onClick={remove} disabled={busy}>Rimuovi nota</button> : null}
+    </div>
+  </section>;
+}
+
+export function WeekPlanPanel({ state, toast, refresh, defaultFrom, currentPeriodStart, onFromChange, onOpenAnalysis }: { state: Any; toast: (s: string) => void; refresh: () => Promise<void>; defaultFrom?: string; currentPeriodStart?: string; onFromChange?: (from: string) => void; onOpenAnalysis?: (activityId: string) => void }) {
   const [week, setWeek] = useState<Any>(null);
+  const [previousWeek, setPreviousWeek] = useState<Any>(null);
+  const [trendWeeks, setTrendWeeks] = useState<Any[]>([]);
+  const [yearAgo, setYearAgo] = useState<Any>(null);
+  const [weekNote, setWeekNote] = useState('');
+  const [weekTagValue, setWeekTagValue] = useState('');
+  const [alignment, setAlignment] = useState<string>(readWeekAlignment);
+  const [currentFrom, setCurrentFrom] = useState(currentPeriodStart || '');
+  const [weekLoading, setWeekLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [failedFrom, setFailedFrom] = useState('');
+  const [sessionFilter, setSessionFilter] = useState('all');
+  const [sportFilter, setSportFilter] = useState('');
   const [proposal, setProposal] = useState<Any>(null);
   const [busy, setBusy] = useState(false);
   const [ev, setEv] = useState({ date: todayStr(), name: '', category: 'WORKOUT', type: 'Ride', startTime: '18:00', movingMin: '60', description: '' });
-  async function load() {
-    try { const d = await api('/api/plan/week?days=7'); setWeek(d); } catch (e: any) { toast(e.message); }
+  async function load(from?: string) {
+    setWeekLoading(true);
+    setLoadError('');
+    setPreviousWeek(null);
+    setTrendWeeks([]);
+    setYearAgo(null);
+    setWeekNote('');
+    setWeekTagValue('');
+    try {
+      const start = from || todayStr();
+      const d = await api(`/api/plan/week?days=7&from=${encodeURIComponent(start)}`);
+      setWeek(d);
+      setWeekNote(String(d.note || ''));
+      setWeekTagValue(weekTag(d.tag));
+      setCurrentFrom((current) => current || d.from);
+      onFromChange?.(String(d.from || ''));
+      const previous = await api(`/api/plan/week?days=7&from=${encodeURIComponent(addWeeks(d.from, -1))}`).catch(() => null);
+      setPreviousWeek(previous);
+      const trendData = await fetchTrendData(d.from, alignment, d);
+      setTrendWeeks(trendData.weeks);
+      setYearAgo(trendData.yearAgo);
+    } catch (e: any) {
+      const message = e.message || 'Settimana non disponibile.';
+      setLoadError(message);
+      setFailedFrom(from || todayStr());
+      toast(message);
+    } finally { setWeekLoading(false); }
   }
-  useEffect(() => { load(); }, []);
+  function changeAlignment(next: string) {
+    const mode = weekAlignment(next);
+    setAlignment(mode); writeWeekAlignment(mode);
+    if (!week?.from) return;
+    setTrendWeeks([]);
+    setYearAgo(null);
+    void fetchTrendData(String(week.from), mode, week).then((data) => { setTrendWeeks(data.weeks); setYearAgo(data.yearAgo); }).catch(() => { setTrendWeeks([]); setYearAgo(null); });
+  }
+  useEffect(() => { void load(defaultFrom || undefined); }, []);
+  function navigateWeek(offset: number) {
+    if (!week?.from) return;
+    const from = addWeeks(week.from, offset);
+    if (currentFrom && from > currentFrom) return;
+    setProposal(null);
+    setSportFilter('');
+    void load(from);
+  }
+  function jumpToPeriod(from: string) {
+    if (!from || from === week?.from) return;
+    if (currentFrom && from > currentFrom) return;
+    setProposal(null);
+    setSportFilter('');
+    void load(from);
+  }
+  const isHistorical = Boolean(currentFrom && week?.from && week.from < currentFrom);
+  const canEdit = Boolean(week && !weekLoading && !isHistorical);
   async function propose() {
+    if (!canEdit || !week?.from || !week?.to) return;
     setBusy(true);
-    try { const d = await api('/api/plan/propose', { method: 'POST', body: JSON.stringify({}) }); setProposal(d); if (!d.changes?.length) toast('Nessuna violazione da correggere'); }
+    try { const d = await api('/api/plan/propose', { method: 'POST', body: JSON.stringify({ from: week.from, to: week.to }) }); setProposal(d); if (!d.changes?.length) toast('Nessuna violazione da correggere'); }
     catch (e: any) { toast(e.message); } finally { setBusy(false); }
   }
   async function pushProposal() {
-    if (!proposal?.preview?.length) return;
+    if (!canEdit || !proposal?.preview?.length) return;
     setBusy(true);
     let ok = 0;
     try {
@@ -41,41 +978,131 @@ export function WeekPlanPanel({ state, toast, refresh }: { state: Any; toast: (s
   }
   async function addEvent(e: FormEvent) {
     e.preventDefault();
+    if (!canEdit) return;
     if (!ev.name.trim()) { toast('Scrivi il nome dell’evento'); return; }
     try {
       await api('/api/plan/event', { method: 'POST', body: JSON.stringify({ ...ev, movingMin: Number(ev.movingMin) || 0 }) });
-      toast('Evento creato nel calendario'); setEv({ ...ev, name: '', description: '' }); await refresh(); await load();
+      toast('Evento creato nel calendario'); setEv({ ...ev, name: '', description: '' }); await refresh(); await load(week?.from);
     } catch (err: any) { toast(err.message); }
   }
   async function del(evId: string) {
-    try { await api(`/api/plan/event/${encodeURIComponent(evId)}`, { method: 'DELETE' }); toast('Evento rimosso'); await refresh(); await load(); }
+    if (!canEdit) return;
+    if (!window.confirm('Eliminare questo evento dal calendario Intervals.icu?')) return;
+    try { await api(`/api/plan/event/${encodeURIComponent(evId)}`, { method: 'DELETE' }); toast('Evento rimosso'); await refresh(); await load(week?.from); }
     catch (err: any) { toast(err.message); }
   }
-  const rows = week?.comparison?.rows || [];
+  const rows: Any[] = Array.isArray(week?.comparison?.rows) ? week.comparison.rows : [];
+  const unplanned: Any[] = Array.isArray(week?.comparison?.unplanned) ? week.comparison.unplanned : [];
+  const filteredSessions = filterWeekSessions(week, sessionFilter, sportFilter);
+  const weekSports = weekSportOptions(week);
   const findings = week?.check?.findings || [];
+  const selectedSummary = summarizeWeek(week);
+  const previousSummary = summarizeWeek(previousWeek);
+  const loadTrend = weekLoadTrend(trendWeeks);
+  const reviewedPeriods = (trendWeeks.length ? trendWeeks : [{ from: week?.from }]).map((period: Any) => ({
+    from: String(period?.from || ''),
+    note: period?.from === week?.from ? weekNote : String(period?.note || '')
+  }));
+  const noteSummary = weekNoteSummary(reviewedPeriods, String(week?.from || ''));
   const statusLabel: Record<string, string> = { done: 'fatto', partial: 'parziale', missed: 'mancato', longer: 'oltre' };
+  const comparedWeeks = [
+    { key: 'selected', title: 'Periodo selezionato', data: week, summary: selectedSummary },
+    { key: 'previous', title: 'Settimana precedente', data: previousWeek, summary: previousSummary }
+  ];
   return (
     <div>
+      <div className="week-navigation" role="group" aria-label="Navigazione delle settimane">
+        <button className="btn small" type="button" onClick={() => navigateWeek(-1)} disabled={!week || weekLoading || busy} aria-label="Settimana precedente">← Precedente</button>
+        <div className="week-period" aria-live="polite">
+          <strong>{week?.from && week?.to ? `${fullDateIt(week.from)} – ${fullDateIt(week.to)}` : weekLoading ? 'Carico la settimana…' : 'Settimana non disponibile'}</strong>
+          <span>{isHistorical ? 'Archivio · sola lettura' : 'Settimana corrente'}{weekTagValue ? ` · ${weekTagLabel(weekTagValue)}` : ''}</span>
+          {week?.from ? <WeekTagControl periodStart={week.from} tag={weekTagValue} onSaved={setWeekTagValue} toast={toast} /> : null}
+        </div>
+        <button className="btn small" type="button" onClick={() => navigateWeek(1)} disabled={!week || weekLoading || busy || !currentFrom || week?.from >= currentFrom} aria-label="Settimana successiva">Successiva →</button>
+      </div>
+      {loadError ? <div className="week-archive-error" role="alert"><span>{loadError}</span><button className="btn small" type="button" onClick={() => void load(failedFrom || week?.from || defaultFrom || undefined)}>Riprova</button></div> : null}
       <article className="card">
-        <div className="card-head"><span className="kicker">Piano contro fatto · questa settimana</span><span className="pill">{week?.comparison?.compliance != null ? `${fmt((Number(week.comparison.compliance) - 1) * 100)}%` : '—'}</span></div>
-        {rows.length ? rows.map((r: Any) => (
-          <div className="meal" key={`${r.date}-${r.planned?.name}`}>
-            <div>
-              <strong>{dateIt(r.date)} · {r.planned?.name}</strong>
-              <span>{statusLabel[r.status] || r.status}{r.actual ? ` · ${fmt(r.actual.minutes)}′ vs ${fmt(r.planned?.minutes)}′ previsti` : ''}{r.actual ? ` · carico ${fmt(r.actual.load)} vs ${fmt(r.planned?.load)}` : ''}</span>
-              {r.flags?.map((f: string) => <span key={f} className="flag">{f}</span>)}
+        <div className="card-head"><span className="kicker">Piano contro fatto · {isHistorical ? 'settimana passata' : 'settimana corrente'}</span><div className="row"><span className="pill">{week?.comparison?.compliance != null ? `Compliance carico ${fmt(Number(week.comparison.compliance) * 100)}%` : 'Compliance —'}</span><button className="btn small" type="button" disabled={!week || weekLoading} onClick={() => { const period = String(week.from || 'periodo').replace(/[^0-9-]/g, '') || 'periodo'; const filename = `report-settimanale-${period}.csv`; downloadCsv(filename, weeklyReportCsv(week, loadTrend, { tag: weekTagValue, note: weekNote })); toast(`CSV esportato: ${filename}`); }}>Esporta CSV</button></div></div>
+        <div className="form-row week-session-filters" role="group" aria-label="Filtri delle sessioni della settimana">
+          <label>Sessioni<select aria-label="Filtra sessioni per stato" value={sessionFilter} onChange={(event) => setSessionFilter(event.target.value)} disabled={!week || weekLoading}>
+            <option value="all">Tutte</option>
+            <option value="planned">Pianificate</option>
+            <option value="completed">Completate</option>
+            <option value="missed">Mancate</option>
+            <option value="unplanned">Non pianificate</option>
+          </select></label>
+          <label>Sport<select aria-label="Filtra sessioni per sport" value={sportFilter} onChange={(event) => setSportFilter(event.target.value)} disabled={!week || weekLoading || !weekSports.length}>
+            <option value="">Tutti gli sport</option>
+            {weekSports.map((sport) => <option key={sport} value={sport}>{sport}</option>)}
+          </select></label>
+        </div>
+        {weekLoading && !week ? <p className="empty-mini" role="status">Carico le sessioni…</p> : filteredSessions.rows.length ? filteredSessions.rows.map((r: Any) => {
+          const linkId = sessionAnalysisTarget(r, onOpenAnalysis);
+          const row = <div>
+            <strong>{dateIt(r.date)} · {r.planned?.name}</strong>
+            <span>{statusLabel[r.status] || r.status}{r.actual ? ` · ${r.actual.name || 'attività completata'} · ${fmt(r.actual.minutes)}′ vs ${fmt(r.planned?.minutes)}′ previsti` : ''}{r.actual ? ` · carico ${fmt(r.actual.load)} vs ${fmt(r.planned?.load)}` : ''}</span>
+            {r.flags?.map((f: string) => <span key={f} className="flag">{f}</span>)}
+          </div>;
+          return <div className="meal" key={`${r.date}-${r.planned?.name}`}>
+            {row}
+            <div className="row">
+              {r.actual ? <span className={`state ${r.status}`}>{r.status === 'done' ? '✓' : r.status === 'partial' ? '~' : '↑'}</span> : <span className="state missed">✕</span>}
+              {linkId ? <button className="session-open" type="button" aria-label={`Apri l’analisi di ${r.actual?.name || 'attività'}`} onClick={() => onOpenAnalysis?.(linkId)}>›</button> : null}
             </div>
-            {r.actual ? <span className={`state ${r.status}`}>{r.status === 'done' ? '✓' : r.status === 'partial' ? '~' : '↑'}</span> : <span className="state missed">✕</span>}
-          </div>
-        )) : <p className="empty-mini">Nessun evento in calendario questa settimana: crea un evento o sincronizza Intervals.icu.</p>}
-        <p className="hint">Pianificato {fmt(week?.comparison?.plannedLoad)} · svolto {fmt(week?.comparison?.actualLoad)}. Stato stimato da durata e carico; la derivazione FC compare se hai analizzato l’attività.</p>
+          </div>;
+        }) : !rows.length && !unplanned.length ? <p className="empty-mini">Nessun evento in calendario {isHistorical ? 'nel periodo selezionato' : 'questa settimana'}: crea un evento o sincronizza Intervals.icu.</p>
+          : filteredSessions.unplanned.length ? <p className="empty-mini">Nessuna sessione pianificata nel periodo.</p>
+            : <p className="empty-mini">Nessuna sessione corrisponde ai filtri selezionati.</p>}
+        {filteredSessions.unplanned.length ? <section aria-label="Attività completate senza piano">
+          <div className="card-head"><span className="kicker">Completate senza piano</span><span className="mini">{filteredSessions.unplanned.length}</span></div>
+          {filteredSessions.unplanned.map((activity: Any) => {
+            const linkId = sessionAnalysisTarget({ actual: activity, analyzed: activity.analyzed }, onOpenAnalysis);
+            return <div className="meal" key={`${activity.date}-${activity.id || activity.name}`}>
+              <div><strong>{dateIt(activity.date)} · {activity.name || 'Attività completata'}</strong><span>Completata{activity.movingMin != null ? ` · ${fmt(activity.movingMin)}′` : ''}{activity.load != null ? ` · carico ${fmt(activity.load)}` : ''}</span></div>
+              <div className="row">
+                <span className="state">✓</span>
+                {linkId ? <button className="session-open" type="button" aria-label={`Apri l’analisi di ${activity.name || 'attività'}`} onClick={() => onOpenAnalysis?.(linkId)}>›</button> : null}
+              </div>
+            </div>;
+          })}
+        </section> : null}
+        <p className="hint">Pianificato {fmt(week?.comparison?.plannedLoad)} · svolto {fmt(week?.comparison?.actualLoad)}. Compliance calcolata sul carico; stato delle sedute stimato da durata e carico. La derivazione FC compare se hai analizzato l’attività.</p>
+        {week?.from ? <WeekNoteEditor periodStart={week.from} note={weekNote} onSaved={setWeekNote} toast={toast} /> : null}
+        {noteSummary.count ? <p className="week-note-summary">
+          <span>Note salvate in {fmt(noteSummary.count)} dei {fmt(noteSummary.periods)} periodi rivisti.</span>
+          {noteSummary.jumpTo ? <button className="btn small" type="button" onClick={() => jumpToPeriod(noteSummary.jumpTo)} disabled={weekLoading}>Vai al {fullDateIt(noteSummary.jumpTo)}</button> : null}
+        </p> : null}
+      </article>
+
+      <article className="card">
+        <div className="card-head"><span className="kicker">Confronto con la settimana precedente</span><span className="mini">Solo lettura</span></div>
+        <div className="week-comparison-grid">
+          {comparedWeeks.map(({ key, title, data, summary }) => (
+            <section className="week-comparison-period" key={key} aria-label={title}>
+              <h3>{title}</h3>
+              {data?.from && data?.to ? <p className="mini">{fullDateIt(data.from)} – {fullDateIt(data.to)}</p> : null}
+              {data ? <dl>
+                <div><dt>Sessioni pianificate</dt><dd>{fmt(summary.plannedSessions)}</dd></div>
+                <div><dt>Sessioni svolte</dt><dd>{fmt(summary.completedSessions)}</dd></div>
+                <div><dt>Carico pianificato</dt><dd>{fmt(summary.plannedLoad)}</dd></div>
+                <div><dt>Carico svolto</dt><dd>{fmt(summary.actualLoad)}</dd></div>
+                <div><dt>Compliance carico</dt><dd>{summary.compliance == null ? '—' : `${fmt(summary.compliance * 100)}%`}</dd></div>
+              </dl> : <p className="empty-mini" role={weekLoading ? 'status' : undefined}>{weekLoading ? 'Carico il periodo…' : 'Dati non disponibili.'}</p>}
+            </section>
+          ))}
+        </div>
+        <p className="hint">Le sessioni svolte includono attività parziali e senza piano; la compliance confronta il carico svolto con quello pianificato.</p>
+      </article>
+
+      <article className="card">
+        <WeekLoadTrend trend={loadTrend} loading={weekLoading} alignment={alignment} onAlignment={changeAlignment} alignmentBusy={weekLoading} yearAgo={yearAgo} />
       </article>
 
       <div className="grid two">
         <article className="card">
-          <div className="card-head"><span className="kicker">Regole del coach</span><button className="btn small" onClick={propose} disabled={busy}>{busy ? '…' : 'Proponi settimana'}</button></div>
+          <div className="card-head"><span className="kicker">Regole del coach</span>{canEdit ? <button className="btn small" onClick={propose} disabled={busy}>{busy ? '…' : 'Proponi settimana'}</button> : null}</div>
           {findings.length ? findings.map((f: Any) => <div className="meal" key={f.rule}><div><strong>{f.rule === 'no-two-hard' ? 'Due giorni duri di fila' : f.rule === 'rest-day' ? 'Nessun giorno di riposo' : f.rule === 'ramp' ? 'Rampa di carico' : f.rule === 'sleep' ? 'Sonno basso' : f.rule === 'protein' ? 'Proteine basse' : f.rule === 'long-day' ? 'Nessun giorno lungo' : f.rule}</strong><span>{f.message}</span></div><span className={`state ${f.severity === 'high' ? 'missed' : 'partial'}`}>{f.severity === 'high' ? '!' : '·'}</span></div>) : <p className="empty-mini">Nessuna violazione rilevata sui giorni in calendario.</p>}
-          {proposal && <div style={{ marginTop: 12 }}>
+          {canEdit && proposal && <div style={{ marginTop: 12 }}>
             <div className="card-head"><span className="kicker">Anteprima proposta</span><span className="pill">{proposal.changes?.length || 0} modifiche</span></div>
             {proposal.changes?.length ? proposal.changes.map((c: Any) => <p className="hint" key={`${c.date}-${c.to}`}>{dateIt(c.date)}: {c.from} → <strong>{c.to}</strong> ({c.reason}).</p>) : <p className="hint">La settimana rispetta già le regole.</p>}
             {!!proposal.changes?.length && <div className="row" style={{ marginTop: 8 }}><button className="btn primary small" onClick={pushProposal} disabled={busy}>Approva e invia</button><button className="btn small" onClick={() => setProposal(null)}>Annulla</button></div>}
@@ -83,7 +1110,7 @@ export function WeekPlanPanel({ state, toast, refresh }: { state: Any; toast: (s
           </div>}
           <ul className="rules">{week?.rules?.map((r: Any) => <li key={r.id}><strong>{r.label}</strong> <span>{r.detail}</span></li>)}</ul>
         </article>
-        <article className="card">
+        {canEdit ? <article className="card">
           <div className="card-head"><span className="kicker">Nuovo evento in calendario</span><span className="mini">Intervals.icu</span></div>
           <form className="form" onSubmit={addEvent}>
             <div className="form-row"><label>Data<input type="date" value={ev.date} onChange={(e) => setEv({ ...ev, date: e.target.value })} /></label><label>Ora<input type="time" value={ev.startTime} onChange={(e) => setEv({ ...ev, startTime: e.target.value })} /></label></div>
@@ -93,19 +1120,540 @@ export function WeekPlanPanel({ state, toast, refresh }: { state: Any; toast: (s
             <button className="btn primary" type="submit">Crea evento</button>
           </form>
           <p className="hint">Malattia, infortunio e ferie sono eventi con disponibilità: i piani li rispettano.</p>
-        </article>
+        </article> : null}
       </div>
 
       <article className="card">
         <div className="card-head"><span className="kicker">Prossimi eventi</span><span className="mini">{(state?.intervals?.events || []).filter((e: Any) => e.date >= todayStr()).length}</span></div>
         {(state?.intervals?.events || []).filter((e: Any) => e.date >= todayStr()).sort((a: Any, b: Any) => String(a.date + (a.startTime || '')).localeCompare(String(b.date + (b.startTime || '')))).slice(0, 14).map((e: Any) => (
           <div className="meal" key={e.id || `${e.date}-${e.name}`}>
-            <div><strong>{dateIt(e.date)} · {e.name}</strong><span>{e.category || 'WORKOUT'}{e.startTime ? ` · ${e.startTime}` : ''}{e.load ? ` · carico ${fmt(e.load)}` : ''}{e.movingMin ? ` · ${fmt(e.movingMin)}′` : ''}</span></div>
-            {String(e.sourceId || '').startsWith('hah-') || e.source === 'intervals' ? <button className="x" onClick={() => del(String(e.sourceId || e.id))} aria-label={`Elimina ${e.name}`}>×</button> : null}
+            <div><strong>{dateIt(e.date)} · {e.name}</strong><span>{categoryLabel(e.category)}{e.startTime ? ` · ${e.startTime}` : ''}{e.load ? ` · carico ${fmt(e.load)}` : ''}{e.movingMin ? ` · ${fmt(e.movingMin)}′` : ''}</span></div>
+            {canEdit && (String(e.sourceId || '').startsWith('hah-') || e.source === 'intervals') ? <button className="x" onClick={() => del(String(e.sourceId || e.id))} aria-label={`Elimina ${e.name}`}>×</button> : null}
           </div>
         ))}
       </article>
     </div>
+  );
+}
+
+/* ---------------- Allenamento: pagina di revisione della settimana ---------------- */
+
+/** Revisione di sette giorni su una pagina propria: intestazione fissa, sintesi, grafici, sedute e nota. */
+export function WeekReviewPage({ toast, defaultFrom, compareFrom, currentPeriodStart, onFromChange, onOpenAnalysis }: { toast: (s: string) => void; defaultFrom?: string; compareFrom?: string; currentPeriodStart?: string; onFromChange?: (from: string) => void; onOpenAnalysis?: (activityId: string) => void }) {
+  const [week, setWeek] = useState<Any>(null);
+  const [compareWeek, setCompareWeek] = useState<Any>(null);
+  const [compareLoading, setCompareLoading] = useState(false);
+  const [compareError, setCompareError] = useState('');
+  const [trendWeeks, setTrendWeeks] = useState<Any[]>([]);
+  const [yearAgo, setYearAgo] = useState<Any>(null);
+  const [weekNote, setWeekNote] = useState('');
+  const [weekTagValue, setWeekTagValue] = useState('');
+  const [alignment, setAlignment] = useState<string>(readWeekAlignment);
+  const [currentFrom, setCurrentFrom] = useState(currentPeriodStart || '');
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [failedFrom, setFailedFrom] = useState('');
+  const [sessionFilter, setSessionFilter] = useState('all');
+  const [sportFilter, setSportFilter] = useState('');
+  async function load(from?: string) {
+    setLoading(true);
+    setLoadError('');
+    if (currentPeriodStart) setCurrentFrom(currentPeriodStart);
+    setTrendWeeks([]);
+    setYearAgo(null);
+    setWeekNote('');
+    setWeekTagValue('');
+    try {
+      const start = from || todayStr();
+      const d = await api(`/api/plan/week?days=7&from=${encodeURIComponent(start)}`);
+      setWeek(d);
+      setWeekNote(String(d.note || ''));
+      setWeekTagValue(weekTag(d.tag));
+      if (!currentPeriodStart) setCurrentFrom((current) => current || d.from);
+      onFromChange?.(String(d.from || ''));
+      const trendData = await fetchTrendData(d.from, alignment, d);
+      setTrendWeeks(trendData.weeks);
+      setYearAgo(trendData.yearAgo);
+    } catch (e: any) {
+      const message = e.message || 'Settimana non disponibile.';
+      setLoadError(message);
+      setFailedFrom(from || todayStr());
+      toast(message);
+    } finally { setLoading(false); }
+  }
+  useEffect(() => { void load(defaultFrom || undefined); }, []);
+  useEffect(() => {
+    if (!compareFrom) {
+      setCompareWeek(null);
+      setCompareError('');
+      setCompareLoading(false);
+      return;
+    }
+    let active = true;
+    setCompareWeek(null);
+    setCompareError('');
+    setCompareLoading(true);
+    api(`/api/plan/week?days=7&from=${encodeURIComponent(compareFrom)}`)
+      .then((data) => { if (active) setCompareWeek(data); })
+      .catch((err: any) => { if (active) setCompareError(err?.message || 'Il periodo selezionato non è disponibile.'); })
+      .finally(() => { if (active) setCompareLoading(false); });
+    return () => { active = false; };
+  }, [compareFrom]);
+  function changeAlignment(next: string) {
+    const mode = weekAlignment(next);
+    setAlignment(mode); writeWeekAlignment(mode);
+    if (!week?.from) return;
+    setTrendWeeks([]);
+    setYearAgo(null);
+    void fetchTrendData(String(week.from), mode, week).then((data) => { setTrendWeeks(data.weeks); setYearAgo(data.yearAgo); }).catch(() => { setTrendWeeks([]); setYearAgo(null); });
+  }
+  function go(offset: number) {
+    if (!week?.from) return;
+    const from = addWeeks(week.from, offset);
+    if (currentFrom && from > currentFrom) return;
+    setSportFilter('');
+    void load(from);
+  }
+
+  const isHistorical = Boolean(currentFrom && week?.from && week.from < currentFrom);
+  const filtered = filterWeekSessions(week, sessionFilter, sportFilter);
+  const weekSports = weekSportOptions(week);
+  const trend = weekLoadTrend(trendWeeks);
+  const reviewedPeriods = (trendWeeks.length ? trendWeeks : [{ from: week?.from }]).map((period: Any) => ({
+    from: String(period?.from || ''),
+    note: period?.from === week?.from ? weekNote : String(period?.note || '')
+  }));
+  const noteSummary = weekNoteSummary(reviewedPeriods, String(week?.from || ''));
+  const compliance = week?.comparison?.compliance;
+  const rows: Any[] = Array.isArray(week?.comparison?.rows) ? week.comparison.rows : [];
+  const unplanned: Any[] = Array.isArray(week?.comparison?.unplanned) ? week.comparison.unplanned : [];
+  const statusLabel: Record<string, string> = { done: 'fatto', partial: 'parziale', missed: 'mancato', longer: 'oltre' };
+  const selectedComparison = [
+    { key: 'selected', title: 'Periodo selezionato', data: week, summary: summarizeWeek(week), isLoading: loading, error: '' },
+    { key: 'compare', title: 'Periodo a confronto', data: compareWeek, summary: summarizeWeek(compareWeek), isLoading: compareLoading, error: compareError }
+  ];
+  const comparisonChanges = weekComparisonChanges(selectedComparison[0].summary, selectedComparison[1].summary);
+  const comparisonLoadChart = weekComparisonLoadChart(selectedComparison);
+  const comparisonChangeMetrics = [
+    { key: 'plannedSessions', label: 'Sessioni pianificate' },
+    { key: 'completedSessions', label: 'Sessioni svolte' },
+    { key: 'plannedLoad', label: 'Carico pianificato' },
+    { key: 'actualLoad', label: 'Carico svolto' },
+    { key: 'compliance', label: 'Compliance carico' }
+  ] as const;
+
+  return (
+    <div className="week-page">
+      <header className="week-page-head" role="group" aria-label="Navigazione delle settimane">
+        <button className="btn small" type="button" onClick={() => go(-1)} disabled={!week || loading} aria-label="Settimana precedente">←</button>
+        <div className="week-page-dates" aria-live="polite">
+          <strong>{week?.from && week?.to ? `${fullDateIt(week.from)} – ${fullDateIt(week.to)}` : loading ? 'Carico la settimana…' : 'Settimana non disponibile'}</strong>
+          <span>{isHistorical ? 'Archivio · sola lettura' : 'Settimana corrente'}{weekTagValue ? ` · ${weekTagLabel(weekTagValue)}` : ''}</span>
+        </div>
+        <button className="btn small" type="button" onClick={() => go(1)} disabled={!week || loading || !currentFrom || week?.from >= currentFrom} aria-label="Settimana successiva">→</button>
+      </header>
+
+      {loadError ? <div className="week-archive-error" role="alert"><span>{loadError}</span><button className="btn small" type="button" onClick={() => void load(failedFrom || week?.from || defaultFrom || undefined)}>Riprova</button></div> : null}
+
+      {week?.from ? <WeekTagControl periodStart={week.from} tag={weekTagValue} onSaved={setWeekTagValue} toast={toast} /> : null}
+
+      <div className="week-page-summary">
+        <span className="pill">{compliance != null ? `Compliance carico ${fmt(Number(compliance) * 100)}%` : 'Compliance —'}</span>
+        <div className="week-page-numbers">
+          <div><strong>{fmt(week?.comparison?.plannedLoad)}</strong><span>pianificato</span></div>
+          <div><strong>{fmt(week?.comparison?.actualLoad)}</strong><span>svolto</span></div>
+        </div>
+      </div>
+
+      {compareFrom ? <article className="card">
+        <div className="card-head">
+          <span className="kicker">Confronto tra periodi selezionati</span>
+          <div className="row">
+            <span className="mini">Solo lettura</span>
+            {week && compareWeek && !loading && !compareLoading && !compareError ? <button className="btn small" type="button" onClick={() => {
+              downloadCsv('confronto-due-settimane.csv', weekComparisonCsv(selectedComparison));
+              toast('Confronto delle settimane esportato in CSV.');
+            }}>Esporta CSV</button> : null}
+          </div>
+        </div>
+        <div className="week-comparison-grid">
+          {selectedComparison.map(({ key, title, data, summary, isLoading, error }) => (
+            <section className="week-comparison-period" key={key} aria-label={title}>
+              <h3>{title}</h3>
+              {data?.from && data?.to ? <p className="mini">{fullDateIt(data.from)} – {fullDateIt(data.to)}</p> : null}
+              {error ? <p className="empty-mini" role="alert">{error}</p> : isLoading ? <p className="empty-mini" role="status">Carico il periodo…</p> : data ? <>
+                <dl>
+                  <div><dt>Sessioni pianificate</dt><dd>{fmt(summary.plannedSessions)}</dd></div>
+                  <div><dt>Sessioni svolte</dt><dd>{fmt(summary.completedSessions)}</dd></div>
+                  <div><dt>Carico pianificato</dt><dd>{fmt(summary.plannedLoad)}</dd></div>
+                  <div><dt>Carico svolto</dt><dd>{fmt(summary.actualLoad)}</dd></div>
+                  <div><dt>Compliance carico</dt><dd>{summary.compliance == null ? '—' : `${fmt(summary.compliance * 100)}%`}</dd></div>
+                </dl>
+                <div className="week-comparison-note">
+                  <h4>Nota salvata</h4>
+                  <p className={typeof data.note === 'string' && data.note.trim() ? '' : 'week-comparison-note-empty'}>
+                    {typeof data.note === 'string' && data.note.trim() ? data.note : 'Nessuna nota salvata per questo periodo.'}
+                  </p>
+                </div>
+              </> : <p className="empty-mini">Dati non disponibili.</p>}
+            </section>
+          ))}
+        </div>
+        {week && compareWeek && !loading && !compareLoading && !compareError ? <section className="week-comparison-load-chart" aria-labelledby="week-comparison-load-title">
+          <div className="week-comparison-load-head">
+            <div>
+              <h3 id="week-comparison-load-title">Carico pianificato e svolto</h3>
+              <p className="mini">Valori dei due periodi selezionati</p>
+            </div>
+            <div className="week-comparison-load-legend" aria-label="Legenda del grafico">
+              <span className="planned">Pianificato</span>
+              <span className="actual">Svolto</span>
+            </div>
+          </div>
+          {!comparisonLoadChart.hasData ? <p className="empty-mini" role="status">Carico non disponibile per i periodi selezionati.</p> : null}
+          <div className="week-comparison-load-periods">
+            {comparisonLoadChart.periods.map(({ key, title, plannedLoad, actualLoad }) => {
+              const renderLoad = (load: number | null, label: string, variant: 'planned' | 'actual') => (
+                <div
+                  className={`week-comparison-load-item ${variant}`}
+                  role="img"
+                  aria-label={`${title}, carico ${label.toLowerCase()}: ${load === null ? 'non disponibile' : fmt(load)}`}
+                >
+                  <span className="week-comparison-load-value" aria-hidden="true">{fmt(load)}</span>
+                  <span className="week-comparison-load-track" aria-hidden="true">
+                    <span className="week-comparison-load-fill" style={{ height: `${load === null || comparisonLoadChart.maxLoad === 0 ? 0 : Math.max(0, Math.min(100, (load / comparisonLoadChart.maxLoad) * 100))}%` }} />
+                  </span>
+                  <span className="week-comparison-load-label" aria-hidden="true">{label}</span>
+                </div>
+              );
+              return <section className="week-comparison-load-period" key={key} aria-label={title}>
+                <h4>{title}</h4>
+                <div className="week-comparison-load-values">
+                  {renderLoad(plannedLoad, 'Pianificato', 'planned')}
+                  {renderLoad(actualLoad, 'Svolto', 'actual')}
+                </div>
+              </section>;
+            })}
+          </div>
+        </section> : null}
+        {week && compareWeek && !loading && !compareLoading && !compareError ? <section className="week-comparison-changes" aria-label="Variazioni tra periodi">
+          <h3>Variazioni</h3>
+          <p className="mini">Periodo selezionato meno periodo a confronto</p>
+          <dl>
+            {comparisonChangeMetrics.map(({ key, label }) => {
+              const change = comparisonChanges[key];
+              const delta = change.delta;
+              const absoluteDelta = key === 'compliance' && delta !== null ? delta * 100 : delta;
+              return <div key={key}>
+                <dt>{label}</dt>
+                <dd>{delta === null ? '—' : <>
+                  {absoluteDelta > 0 ? '+' : ''}{fmt(absoluteDelta, key === 'compliance' ? 1 : 0)}{key === 'compliance' ? ' p.p.' : ''}
+                  {change.percentChange === null ? null : <span className="week-comparison-change-percent">Relativa: {change.percentChange > 0 ? '+' : ''}{fmt(change.percentChange, 1)}%</span>}
+                </>}</dd>
+              </div>;
+            })}
+          </dl>
+        </section> : null}
+      </article> : null}
+
+      <article className="card">
+        <WeekLoadTrend trend={trend} loading={loading} alignment={alignment} onAlignment={changeAlignment} alignmentBusy={loading} yearAgo={yearAgo} />
+      </article>
+
+      <article className="card">
+        <div className="card-head"><span className="kicker">Sessioni della settimana</span><span className="mini">{loading ? '…' : filtered.rows.length + filtered.unplanned.length}</span></div>
+        <div className="form-row week-session-filters" role="group" aria-label="Filtri delle sessioni della settimana">
+          <label>Sessioni<select aria-label="Filtra sessioni per stato" value={sessionFilter} onChange={(event) => setSessionFilter(event.target.value)} disabled={!week || loading}>
+            <option value="all">Tutte</option>
+            <option value="planned">Pianificate</option>
+            <option value="completed">Completate</option>
+            <option value="missed">Mancate</option>
+            <option value="unplanned">Non pianificate</option>
+          </select></label>
+          <label>Sport<select aria-label="Filtra sessioni per sport" value={sportFilter} onChange={(event) => setSportFilter(event.target.value)} disabled={!week || loading || !weekSports.length}>
+            <option value="">Tutti gli sport</option>
+            {weekSports.map((sport) => <option key={sport} value={sport}>{sport}</option>)}
+          </select></label>
+        </div>
+        {loading && !week ? <p className="empty-mini" role="status">Carico le sessioni…</p> : filtered.rows.length ? filtered.rows.map((r: Any) => {
+          const linkId = sessionAnalysisTarget(r, onOpenAnalysis);
+          return <div className="meal" key={`${r.date}-${r.planned?.name}`}>
+            <div>
+              <strong>{dateIt(r.date)} · {r.planned?.name}</strong>
+              <span>{statusLabel[r.status] || r.status}{r.actual ? ` · ${r.actual.name || 'attività completata'} · ${fmt(r.actual.minutes)}′ vs ${fmt(r.planned?.minutes)}′ previsti` : ''}{r.actual ? ` · carico ${fmt(r.actual.load)} vs ${fmt(r.planned?.load)}` : ''}</span>
+              {r.flags?.map((f: string) => <span key={f} className="flag">{f}</span>)}
+            </div>
+            <div className="row">
+              {r.actual ? <span className={`state ${r.status}`}>{r.status === 'done' ? '✓' : r.status === 'partial' ? '~' : '↑'}</span> : <span className="state missed">✕</span>}
+              {linkId ? <button className="session-open" type="button" aria-label={`Apri l’analisi di ${r.actual?.name || 'attività'}`} onClick={() => onOpenAnalysis?.(linkId)}>›</button> : null}
+            </div>
+          </div>;
+        }) : !rows.length && !unplanned.length ? <p className="empty-mini">Nessun evento in calendario {isHistorical ? 'nel periodo selezionato' : 'questa settimana'}.</p>
+          : filtered.unplanned.length ? <p className="empty-mini">Nessuna sessione pianificata nel periodo.</p>
+            : <p className="empty-mini">Nessuna sessione corrisponde ai filtri selezionati.</p>}
+        {filtered.unplanned.length ? <section aria-label="Attività completate senza piano">
+          <div className="card-head"><span className="kicker">Completate senza piano</span><span className="mini">{filtered.unplanned.length}</span></div>
+          {filtered.unplanned.map((activity: Any) => {
+            const linkId = sessionAnalysisTarget({ actual: activity, analyzed: activity.analyzed }, onOpenAnalysis);
+            return <div className="meal" key={`${activity.date}-${activity.id || activity.name}`}>
+              <div><strong>{dateIt(activity.date)} · {activity.name || 'Attività completata'}</strong><span>Completata{activity.movingMin != null ? ` · ${fmt(activity.movingMin)}′` : ''}{activity.load != null ? ` · carico ${fmt(activity.load)}` : ''}</span></div>
+              <div className="row">
+                <span className="state">✓</span>
+                {linkId ? <button className="session-open" type="button" aria-label={`Apri l’analisi di ${activity.name || 'attività'}`} onClick={() => onOpenAnalysis?.(linkId)}>›</button> : null}
+              </div>
+            </div>;
+          })}
+        </section> : null}
+      </article>
+
+      <article className="card">
+        {week?.from ? <WeekNoteEditor periodStart={week.from} note={weekNote} onSaved={setWeekNote} toast={toast} /> : null}
+        {noteSummary.count ? <p className="week-note-summary">
+          <span>Note salvate in {fmt(noteSummary.count)} dei {fmt(noteSummary.periods)} periodi rivisti.</span>
+          {noteSummary.jumpTo ? <button className="btn small" type="button" onClick={() => { setSportFilter(''); void load(noteSummary.jumpTo); }} disabled={loading}>Vai al {fullDateIt(noteSummary.jumpTo)}</button> : null}
+        </p> : null}
+      </article>
+    </div>
+  );
+}
+
+/** Elenco compatto delle settimane archiviate, apribile nella revisione settimanale. */
+export function WeekArchivePanel({ onOpenPeriod, onComparePeriods, toast }: { onOpenPeriod: (from: string, currentFrom: string) => void; onComparePeriods: (from: string, compareFrom: string, currentFrom: string) => void; toast: (message: string) => void }) {
+  const [weeks, setWeeks] = useState<Any[]>([]);
+  const [currentFrom, setCurrentFrom] = useState('');
+  const [weekFilter, setWeekFilter] = useState<'all' | 'race' | 'recovery'>('all');
+  const [noteFilter, setNoteFilter] = useState<'all' | 'withNotes'>('all');
+  const [noteSearch, setNoteSearch] = useState('');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [selectedPeriods, setSelectedPeriods] = useState<string[]>([]);
+  const [expandedNotes, setExpandedNotes] = useState<string[]>([]);
+  const [page, setPage] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState('');
+  const [moreError, setMoreError] = useState('');
+
+  async function load() {
+    setLoading(true);
+    setError('');
+    try {
+      const data = await api('/api/plan/weeks');
+      const rows = Array.isArray(data.weeks) ? data.weeks : [];
+      setWeeks(rows);
+      setPage(Number.isInteger(data.page) ? data.page : 0);
+      setHasMore(Boolean(data.hasMore));
+      setCurrentFrom(String(data.currentFrom || rows.find((week: Any) => week.current)?.from || rows[rows.length - 1]?.from || ''));
+    } catch (err: any) {
+      setError(err.message || 'Archivio delle settimane non disponibile.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function loadOlder() {
+    if (!hasMore || loadingMore) return;
+    const nextPage = page + 1;
+    setLoadingMore(true);
+    setMoreError('');
+    try {
+      const data = await api(`/api/plan/weeks?page=${nextPage}`);
+      const rows = Array.isArray(data.weeks) ? data.weeks : [];
+      setWeeks((existing) => {
+        const knownPeriods = new Set(existing.map((week: Any) => String(week.from || '')));
+        return [...rows.filter((week: Any) => !knownPeriods.has(String(week.from || ''))), ...existing];
+      });
+      setPage(Number.isInteger(data.page) && data.page === nextPage ? data.page : nextPage);
+      setHasMore(Boolean(data.hasMore));
+    } catch (err: any) {
+      setMoreError(err.message || 'Le settimane precedenti non sono disponibili.');
+    } finally {
+      setLoadingMore(false);
+    }
+  }
+
+  useEffect(() => { void load(); }, []);
+
+  const filterOptions: { value: 'all' | 'race' | 'recovery'; label: string }[] = [
+    { value: 'all', label: 'Tutte' },
+    { value: 'race', label: 'Gara' },
+    { value: 'recovery', label: 'Scarico' }
+  ];
+  const filteredWeeks = filterWeekArchive(weeks, weekFilter, noteFilter, noteSearch, dateFrom, dateTo);
+  const visibleSelection = retainVisibleArchiveSelections(selectedPeriods, filteredWeeks);
+  const hasDateFilter = Boolean(dateFrom || dateTo);
+  const invalidDateRange = Boolean(dateFrom && dateTo && dateFrom > dateTo);
+  useEffect(() => {
+    if (visibleSelection !== selectedPeriods) setSelectedPeriods(visibleSelection);
+  }, [selectedPeriods, visibleSelection]);
+  function togglePeriod(from: string) {
+    setSelectedPeriods((selected) => {
+      const visible = retainVisibleArchiveSelections(selected, filteredWeeks);
+      return visible.includes(from)
+        ? visible.filter((period) => period !== from)
+        : visible.length < 2 ? [...visible, from] : visible;
+    });
+  }
+  function compareSelectedPeriods() {
+    const [from, compareFrom] = visibleSelection;
+    if (from && compareFrom) onComparePeriods(from, compareFrom, currentFrom || from);
+  }
+  async function copyNote(note: string) {
+    try {
+      await navigator.clipboard.writeText(note);
+      toast('Nota copiata negli appunti');
+    } catch {
+      toast('Copia non riuscita');
+    }
+  }
+  return (
+    <section className="week-archive" aria-labelledby="week-archive-title">
+      <header className="week-archive-heading">
+        <h2 id="week-archive-title">Archivio</h2>
+        <span className="week-archive-count" aria-live="polite">{error ? 'Conteggio non disponibile' : loading ? 'Caricamento…' : `${filteredWeeks.length} ${filteredWeeks.length === 1 ? 'settimana' : 'settimane'}`}</span>
+        <div className="row week-archive-export-actions">
+          <button
+            className="btn small"
+            type="button"
+            disabled={loading || Boolean(error) || !weeks.length}
+            onClick={() => downloadCsv('archivio-settimane.csv', weekArchiveCsv(weeks))}
+          >Esporta CSV</button>
+          <button
+            className="btn small"
+            type="button"
+            aria-label="Esporta date, etichette e note salvate in CSV"
+            disabled={loading || Boolean(error) || !weeks.length}
+            onClick={() => downloadCsv('archivio-note-settimane.csv', weekArchiveNotesCsv(weeks))}
+          >Esporta note</button>
+        </div>
+      </header>
+      {error ? <div className="week-archive-error" role="alert"><span>{error}</span><button className="btn small" type="button" onClick={() => void load()}>Riprova</button></div> : null}
+      {loading ? <div className="card week-archive-card" role="status" aria-busy="true" aria-label="Caricamento delle ultime dodici settimane">
+        <ol className="week-archive-list" aria-hidden="true">
+          {Array.from({ length: 12 }, (_, index) => <li className="week-archive-skeleton" key={index}><span /><span /></li>)}
+        </ol>
+      </div> : error ? null : weeks.length ? <div className="card week-archive-card">
+        <div className="week-archive-filters">
+          <div className="week-archive-filter-group" role="group" aria-label="Filtra settimane per etichetta">
+            {filterOptions.map(({ value, label }) => <button
+              className="week-archive-filter"
+              type="button"
+              key={value}
+              aria-pressed={weekFilter === value}
+              onClick={() => setWeekFilter(value)}
+            >{label}</button>)}
+          </div>
+          <div className="week-archive-filter-group" role="group" aria-label="Filtra settimane con note salvate">
+            <span className="week-archive-filter-label">Note salvate</span>
+            <button className="week-archive-filter" type="button" aria-pressed={noteFilter === 'all'} onClick={() => setNoteFilter('all')}>Tutte</button>
+            <button className="week-archive-filter" type="button" aria-pressed={noteFilter === 'withNotes'} onClick={() => setNoteFilter('withNotes')}>Con note</button>
+          </div>
+          <div className="week-archive-date-filters" role="group" aria-label="Filtra settimane per periodo">
+            <label>Dal<input type="date" aria-label="Data iniziale" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} /></label>
+            <label>Al<input type="date" aria-label="Data finale" value={dateTo} onChange={(event) => setDateTo(event.target.value)} /></label>
+            {hasDateFilter ? <button className="btn small" type="button" aria-label="Cancella intervallo di date" onClick={() => { setDateFrom(''); setDateTo(''); }}>Cancella date</button> : null}
+            {invalidDateRange ? <span className="week-archive-more-error" role="status">La data iniziale è dopo la data finale.</span> : null}
+          </div>
+          <div className="week-archive-search">
+            <label htmlFor="week-archive-note-search">Cerca nelle note</label>
+            <input
+              id="week-archive-note-search"
+              type="search"
+              value={noteSearch}
+              placeholder="Testo della nota"
+              onChange={(event) => setNoteSearch(event.target.value)}
+            />
+            {noteSearch ? <button
+              className="btn small"
+              type="button"
+              aria-label="Cancella ricerca nelle note"
+              onClick={() => setNoteSearch('')}
+            >Cancella</button> : null}
+          </div>
+          <p className="mini week-archive-hint">Ricerca, date ed etichette coprono le settimane caricate.</p>
+        </div>
+        <div className="week-archive-compare" role="group" aria-label="Confronta settimane archiviate">
+          <p aria-live="polite">{visibleSelection.length} di 2 settimane selezionate</p>
+          <button className="btn primary small" type="button" onClick={compareSelectedPeriods} disabled={visibleSelection.length !== 2}>Confronta settimane</button>
+        </div>
+        {filteredWeeks.length ? <ol className="week-archive-list" aria-label="Settimane archiviate filtrate">
+          {filteredWeeks.map((week: Any) => {
+            const comparison = week.comparison || {};
+            const summary = summarizeWeek(week);
+            const isCurrent = Boolean(week.current || (currentFrom && week.from === currentFrom));
+            const tag = weekTagLabel(week.tag);
+            const hasNote = typeof week.note === 'string' && Boolean(week.note.trim());
+            const compliance = comparison.compliance == null || !Number.isFinite(Number(comparison.compliance))
+              ? '—'
+              : `${fmt(Number(comparison.compliance) * 100)}%`;
+            const from = String(week.from || '');
+            const selected = visibleSelection.includes(from);
+            const period = archivePeriodLabel(from, String(week.to || ''));
+            const planned = fmt(summary.plannedLoad);
+            const actual = fmt(summary.actualLoad);
+            const plannedSessions = fmt(summary.plannedSessions);
+            const completedSessions = fmt(summary.completedSessions);
+            const accessibleLabel = `${period}. Sessioni pianificate ${plannedSessions}, sessioni completate ${completedSessions}, carico pianificato ${planned}, carico svolto ${actual}, compliance ${compliance}${tag ? `, ${tag}` : ''}, ${hasNote ? 'nota salvata' : 'nessuna nota salvata'}${isCurrent ? ', settimana corrente' : ''}.`;
+            const noteExpanded = expandedNotes.includes(from);
+            const notePreviewId = `week-archive-note-${String(from).replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+            return <li key={week.from}>
+              <div className="week-archive-row-wrap">
+                <label className="week-archive-select">
+                  <input
+                    type="checkbox"
+                    checked={selected}
+                    disabled={!selected && visibleSelection.length >= 2}
+                    aria-label={`Seleziona ${period} per il confronto`}
+                    onChange={() => togglePeriod(from)}
+                  />
+                </label>
+                <button
+                  className={`week-archive-row${isCurrent ? ' current' : ''}${selected ? ' selected' : ''}`}
+                  type="button"
+                  aria-label={accessibleLabel}
+                  onClick={() => onOpenPeriod(from, currentFrom || from)}
+                >
+                  <span className="week-archive-meta">
+                    <span className="week-archive-period">{period}</span>
+                    <span className="week-archive-compliance">{compliance}</span>
+                  </span>
+                  <span className="week-archive-details" aria-hidden="true">
+                    <span className="week-archive-loads"><span>Pian. {planned}</span><span>Svolto {actual}</span><span className="week-archive-session-counts">Sessioni {plannedSessions} pian. · {completedSessions} comp.</span></span>
+                    <span className="week-archive-badges">
+                      {tag ? <span className={`week-archive-tag ${week.tag}`}>{tag}</span> : null}
+                    </span>
+                  </span>
+                </button>
+                {hasNote ? <div className="week-archive-note-control">
+                  <span className="week-archive-note-dot" aria-hidden="true" />
+                  <button
+                    className="week-archive-note-toggle"
+                    type="button"
+                    aria-label={`${noteExpanded ? 'Nascondi' : 'Mostra'} la nota salvata per ${period}`}
+                    aria-expanded={noteExpanded}
+                    aria-controls={notePreviewId}
+                    onClick={() => setExpandedNotes((expanded) => expanded.includes(from)
+                      ? expanded.filter((periodFrom) => periodFrom !== from)
+                      : [...expanded, from])}
+                  >{noteExpanded ? 'Nascondi' : 'Mostra'}</button>
+                </div> : null}
+              </div>
+              {hasNote ? <div id={notePreviewId} className="week-archive-note-preview" hidden={!noteExpanded}>
+                <p>{week.note}</p>
+                <button className="btn small" type="button" aria-label={`Copia nota salvata per ${period}`} onClick={() => void copyNote(week.note)}>Copia</button>
+              </div> : null}
+            </li>;
+          })}
+        </ol> : <p className="week-archive-empty" role="status">{invalidDateRange ? 'La data iniziale è successiva alla data finale.' : noteSearch.trim() ? 'Nessuna settimana corrisponde alla ricerca e ai filtri selezionati.' : hasDateFilter ? 'Nessuna settimana corrisponde al periodo e agli altri filtri selezionati.' : weekFilter === 'all' && noteFilter === 'all' ? 'Nessuna settimana disponibile.' : 'Nessuna settimana corrisponde ai filtri selezionati.'}</p>}
+        {hasMore ? <div className="week-archive-more" aria-live="polite">
+          {moreError ? <p className="week-archive-more-error" role="alert">{moreError}</p> : null}
+          <button className="btn small" type="button" disabled={loadingMore} aria-busy={loadingMore} onClick={() => void loadOlder()}>
+            {loadingMore ? 'Caricamento…' : moreError ? 'Riprova' : 'Carica 12 settimane precedenti'}
+          </button>
+        </div> : null}
+      </div> : <p className="empty-mini" role="status">Nessuna settimana disponibile.</p>}
+    </section>
   );
 }
 
@@ -116,6 +1664,8 @@ type Step = { kind: string; label: string; durationMin: number; repeat: number; 
 export function WorkoutBuilder({ state, toast, refresh }: { state: Any; toast: (s: string) => void; refresh: () => Promise<void> }) {
   const [library, setLibrary] = useState<Any[]>([]);
   const [saved, setSaved] = useState<Any[]>([]);
+  const [savedSearch, setSavedSearch] = useState('');
+  const [savedSport, setSavedSport] = useState('');
   const [name, setName] = useState('');
   const [type, setType] = useState('Ride');
   const [steps, setSteps] = useState<Step[]>([
@@ -134,8 +1684,9 @@ export function WorkoutBuilder({ state, toast, refresh }: { state: Any; toast: (
   }
   useEffect(() => { load(); }, []);
   async function estimateNow() {
-    try { const d = await api('/api/workouts', { method: 'POST', body: JSON.stringify({ name: name || 'Bozza', type, steps }) }); setEstimate(d.workout); toast(`Carico stimato ${d.workout.load} · ${d.workout.minutes}′`); }
-    catch (e: any) { toast(e.message); }
+    setBusy(true);
+    try { const d = await api('/api/workouts', { method: 'POST', body: JSON.stringify({ name: name || 'Bozza', type, steps, preview: true }) }); setEstimate(d.workout); toast(`Carico stimato ${d.workout.load} · ${d.workout.minutes}′`); }
+    catch (e: any) { toast(e.message); } finally { setBusy(false); }
   }
   async function saveWorkout() {
     if (!name.trim()) { toast('Dai un nome alla seduta'); return; }
@@ -144,39 +1695,75 @@ export function WorkoutBuilder({ state, toast, refresh }: { state: Any; toast: (
     catch (e: any) { toast(e.message); } finally { setBusy(false); }
   }
   async function push(workoutId?: string) {
+    if (!workoutId && !name.trim()) { toast('Dai un nome alla seduta'); return; }
     setBusy(true); setPreview(null);
     try {
-      const d = await api('/api/plan/push', { method: 'POST', body: JSON.stringify(workoutId ? { workoutId, date, startTime } : { workout: { name, type, steps }, date, startTime }) });
-      setPreview(d); toast('Anteprima pronta: approva per scrivere in calendario');
+      const request = workoutId ? { workoutId, date, startTime } : { workout: { name, type, steps }, date, startTime };
+      const d = await api('/api/plan/push', { method: 'POST', body: JSON.stringify(request) });
+      setPreview({ ...d, request });
+      toast('Anteprima pronta: approva per scrivere in calendario');
     } catch (e: any) { toast(e.message); } finally { setBusy(false); }
   }
   async function approve() {
+    if (!preview?.request) return;
     setBusy(true);
-    try { await api('/api/plan/push', { method: 'POST', body: JSON.stringify({ ...(preview.workoutId ? { workoutId: preview.workoutId } : { workout: { name, type, steps } }), date, startTime, approved: true }) }); toast('Seduta scritta nel calendario Intervals.icu'); setPreview(null); await refresh(); }
-    catch (e: any) { toast(e.message); } finally { setBusy(false); }
+    try {
+      await api('/api/plan/push', { method: 'POST', body: JSON.stringify({ ...preview.request, approved: true }) });
+      toast('Seduta scritta nel calendario Intervals.icu'); setPreview(null); await refresh();
+    } catch (e: any) { toast(e.message); } finally { setBusy(false); }
   }
   function loadTemplate(w: Any) {
     setName(w.name); setType(w.type || 'Ride');
     setSteps((w.steps || []).map((s: Any) => ({ kind: s.kind, label: s.label || s.kind, durationMin: s.durationMin, repeat: s.repeat || 1, target: { kind: s.target?.kind || 'power', from: s.target?.from ?? null, to: s.target?.to ?? null }, note: s.note || '' })));
     setEstimate(w); setPreview(null);
   }
-  function update(i: number, patch: Partial<Step>) { setSteps(steps.map((s, idx) => idx === i ? { ...s, ...patch } : s)); }
-  function updateTarget(i: number, patch: Partial<Step['target']>) { setSteps(steps.map((s, idx) => idx === i ? { ...s, target: { ...s.target, ...patch } } : s)); }
+  async function duplicate(w: Any) {
+    setBusy(true);
+    try {
+      const copy = {
+        name: `${String(w.name || 'Seduta').slice(0, 100)} copia`,
+        type: w.type || 'Ride',
+        sportGroup: w.sportGroup || undefined,
+        steps: (w.steps || []).map((s: Any) => ({ kind: s.kind, label: s.label, durationMin: s.durationMin, repeat: s.repeat || 1, target: { kind: s.target?.kind || 'power', from: s.target?.from ?? null, to: s.target?.to ?? null }, note: s.note || '' }))
+      };
+      await api('/api/workouts', { method: 'POST', body: JSON.stringify(copy) });
+      toast(`Duplicata: ${copy.name}`); await load();
+    } catch (e: any) { toast(e.message); } finally { setBusy(false); }
+  }
+  function update(i: number, patch: Partial<Step>) { setEstimate(null); setPreview(null); setSteps(steps.map((s, idx) => idx === i ? { ...s, ...patch } : s)); }
+  function updateTarget(i: number, patch: Partial<Step['target']>) { setEstimate(null); setPreview(null); setSteps(steps.map((s, idx) => idx === i ? { ...s, target: { ...s.target, ...patch } } : s)); }
   const previewText = (() => {
     const lines: string[] = [];
     steps.forEach((s) => lines.push(`${s.kind === 'work' ? (s.repeat > 1 ? `${s.repeat}× ` : '') : ''}${s.durationMin}′ ${s.label}${s.target.from != null ? ` · ${s.target.kind === 'power' ? `${s.target.from}${s.target.to && s.target.to !== s.target.from ? `-${s.target.to}` : ''}% FTP` : s.target.kind === 'hr' ? `${s.target.from}${s.target.to && s.target.to !== s.target.from ? `-${s.target.to}` : ''}% LTHR` : s.target.kind === 'rpe' ? `RPE ${s.target.from}` : `passo ${s.target.from}s`}` : ''}`));
     return lines.join('\n');
   })();
+  const savedSportName = (workout: Any) => {
+    const sport = String(workout?.sportGroup || workout?.type || '').trim();
+    const normalized = sport.toLowerCase();
+    if (/swim|nuoto/.test(normalized)) return 'Nuoto';
+    if (/run|jog|corsa/.test(normalized)) return 'Corsa';
+    if (/ride|cycl|bike|gravel|mountain|bici/.test(normalized)) return 'Bici';
+    if (/weight|strength|workout|fitness|forza/.test(normalized)) return 'Forza';
+    if (/walk|hike|cammino/.test(normalized)) return 'Cammino';
+    return sport || 'Altro';
+  };
+  const savedSports = [...new Set(saved.map(savedSportName))].sort((a, b) => a.localeCompare(b, 'it'));
+  const normalizedSavedSearch = savedSearch.trim().toLocaleLowerCase();
+  const filteredSaved = saved.filter((workout) =>
+    (!normalizedSavedSearch || String(workout.name || '').toLocaleLowerCase().includes(normalizedSavedSearch))
+    && (!savedSport || savedSportName(workout) === savedSport)
+  );
+  const hasSavedFilters = Boolean(normalizedSavedSearch || savedSport);
   return (
     <div>
       <div className="grid two">
         <article className="card">
           <div className="card-head"><span className="kicker">Builder seduta</span><span className="pill">{estimate ? `carico ${estimate.load} · ${estimate.minutes}′` : 'stima al salvataggio'}</span></div>
           <div className="form">
-            <div className="form-row"><label>Nome<input value={name} onChange={(e) => setName(e.target.value)} placeholder="Es. Soglia 4 × 8" /></label><label>Sport<select value={type} onChange={(e) => setType(e.target.value)}><option value="Ride">Bici</option><option value="Run">Corsa</option><option value="Swim">Nuoto</option><option value="WeightTraining">Forza</option></select></label></div>
+            <div className="form-row"><label>Nome<input value={name} onChange={(e) => { setName(e.target.value); setEstimate(null); setPreview(null); }} placeholder="Es. Soglia 4 × 8" /></label><label>Sport<select value={type} onChange={(e) => { setType(e.target.value); setEstimate(null); setPreview(null); }}><option value="Ride">Bici</option><option value="Run">Corsa</option><option value="Swim">Nuoto</option><option value="WeightTraining">Forza</option></select></label></div>
             {steps.map((s, i) => (
               <div className="step" key={i}>
-                <div className="step-head"><strong>Passo {i + 1}</strong><button className="x" onClick={() => setSteps(steps.filter((_, idx) => idx !== i))} aria-label="Rimuovi passo">×</button></div>
+                <div className="step-head"><strong>Passo {i + 1}</strong><button className="x" onClick={() => { setSteps(steps.filter((_, idx) => idx !== i)); setEstimate(null); setPreview(null); }} aria-label="Rimuovi passo">×</button></div>
                 <div className="form-row">
                   <label>Tipo<select value={s.kind} onChange={(e) => update(i, { kind: e.target.value })}><option value="warmup">Riscaldamento</option><option value="work">Lavoro</option><option value="recovery">Recupero</option><option value="cooldown">Defaticamento</option><option value="rest">Pausa</option></select></label>
                   <label>Durata min<input type="number" min="0.5" step="0.5" value={s.durationMin} onChange={(e) => update(i, { durationMin: Number(e.target.value) || 1 })} /></label>
@@ -190,7 +1777,7 @@ export function WorkoutBuilder({ state, toast, refresh }: { state: Any; toast: (
                 <input className="note" value={s.note} onChange={(e) => update(i, { note: e.target.value })} placeholder="Nota (es. cadenza 85)" />
               </div>
             ))}
-            <div className="row"><button className="btn small" onClick={() => setSteps([...steps, { kind: 'work', label: 'Lavoro', durationMin: 10, repeat: 1, target: { kind: 'power', from: 90, to: 95 }, note: '' }])}>+ Passo</button><button className="btn small" onClick={estimateNow}>Stima carico</button><button className="btn primary small" onClick={saveWorkout} disabled={busy}>Salva in libreria</button></div>
+            <div className="row"><button className="btn small" onClick={() => { setSteps([...steps, { kind: 'work', label: 'Lavoro', durationMin: 10, repeat: 1, target: { kind: 'power', from: 90, to: 95 }, note: '' }]); setEstimate(null); setPreview(null); }}>+ Passo</button><button className="btn small" onClick={estimateNow} disabled={busy}>Stima carico</button><button className="btn primary small" onClick={saveWorkout} disabled={busy}>Salva in libreria</button></div>
           </div>
           <pre className="workout-text" aria-label="Anteprima seduta">{previewText}</pre>
         </article>
@@ -198,12 +1785,36 @@ export function WorkoutBuilder({ state, toast, refresh }: { state: Any; toast: (
           <div className="card-head"><span className="kicker">Invia al calendario</span><span className="mini">Intervals.icu → Garmin, Wahoo, Zwift…</span></div>
           <div className="form">
             <div className="form-row"><label>Data<input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label><label>Ora<input type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} /></label></div>
-            <div className="row"><button className="btn primary" onClick={() => push(estimate?.id)} disabled={busy}>{busy ? '…' : 'Anteprima invio'}</button></div>
+            <div className="row"><button className="btn primary" onClick={() => push()} disabled={busy}>{busy ? '…' : 'Anteprima invio'}</button></div>
             {preview?.preview && <div className="code-box"><span style={{ fontSize: 14, letterSpacing: 0 }}>{preview.preview.name} · {dateIt(preview.preview.start_date_local?.slice(0, 10) || date)}</span><small>{preview.preview.type} · carico {preview.preview.icu_training_load} · {Math.round((preview.preview.moving_time || 0) / 60)}′</small><pre className="workout-text">{preview.description}</pre><div className="row"><button className="btn primary small" onClick={approve} disabled={busy}>Approva e scrivi</button><button className="btn small" onClick={() => setPreview(null)}>Annulla</button></div></div>}
             <p className="hint">Nulla viene scritto finché non approvi. Intervals.icu accetta l’evento e lo distribuisce ai dispositivi collegati.</p>
           </div>
           <div className="card-head" style={{ marginTop: 16 }}><span className="kicker">Libreria sedute</span><span className="mini">{saved.length} personali · {library.length} pronte</span></div>
-          {saved.map((w: Any) => <div className="link-row" key={w.id}><div><strong>{w.name}</strong><span>{w.type} · {w.minutes}′ · carico {w.load} · IF {fmt(w.intensity, 2)}</span></div><div className="row"><button className="btn small" onClick={() => loadTemplate(w)}>Modifica</button><button className="btn small" onClick={() => push(w.id)}>Invia</button></div></div>)}
+          {saved.length ? <>
+            <div className="form-row workout-library-filters">
+              <label>Cerca per nome<input type="search" value={savedSearch} onChange={(event) => setSavedSearch(event.target.value)} placeholder="Es. Soglia" /></label>
+              <label>Sport<select value={savedSport} onChange={(event) => setSavedSport(event.target.value)}><option value="">Tutti gli sport</option>{savedSports.map((sport) => <option key={sport} value={sport}>{sport}</option>)}</select></label>
+            </div>
+            <div className="workout-library-filter-meta">
+              <span className="mini" aria-live="polite">{filteredSaved.length} di {saved.length} sedute personali</span>
+              <button className="btn small" type="button" onClick={() => { setSavedSearch(''); setSavedSport(''); }} disabled={!hasSavedFilters}>Azzera filtri</button>
+            </div>
+            {filteredSaved.length ? filteredSaved.map((w: Any) => {
+              const provenance = workoutProvenance(w);
+              const fromMeasuredSession = provenance.kind === 'measured';
+              const originLabel = fromMeasuredSession
+                ? `Da sessione misurata${provenance.date ? ` · ${fullDateIt(provenance.date)}` : ''}`
+                : 'Origine non registrata';
+              return <div className="link-row" key={w.id}>
+                <div>
+                  <strong>{w.name}</strong>
+                  <span>{w.type} · {w.minutes}′ · carico {w.load} · IF {fmt(w.intensity, 2)}</span>
+                  <span className={`pill workout-origin ${fromMeasuredSession ? 'measured' : 'unknown'}`} title={fromMeasuredSession ? `Sessione ${provenance.date || w.sourceActivityId}` : 'Nessun riferimento a una sessione misurata salvato.'}>{originLabel}</span>
+                </div>
+                <div className="row"><button className="btn small" onClick={() => loadTemplate(w)}>Modifica</button><button className="btn small" onClick={() => duplicate(w)} disabled={busy}>Duplica</button><button className="btn small" onClick={() => push(w.id)}>Invia</button></div>
+              </div>;
+            }) : <p className="empty-mini" role="status">Nessuna seduta corrisponde ai filtri.</p>}
+          </> : <p className="empty-mini">Nessuna seduta personale salvata.</p>}
           {library.map((w: Any) => <div className="link-row" key={w.id}><div><strong>{w.name}</strong><span>{w.type} · {w.minutes}′ · carico {w.load} · IF {fmt(w.intensity, 2)}</span></div><button className="btn small" onClick={() => loadTemplate(w)}>Usa</button></div>)}
         </article>
       </div>
@@ -213,25 +1824,166 @@ export function WorkoutBuilder({ state, toast, refresh }: { state: Any; toast: (
 
 /* ---------------- Allenamento: analisi ---------------- */
 
-export function AnalysisPanel({ state, toast, refresh }: { state: Any; toast: (s: string) => void; refresh: () => Promise<void> }) {
+const ANALYSIS_PRESET_KEY = 'hah.analysisViewPresets';
+const ANALYSIS_RANGE_KEY = 'hah.analysisDateRange';
+const VIEW_LABELS: Record<string, string> = { 'per-interval': 'Per intervallo', 'work-total': 'Riepilogo seduta' };
+function readAnalysisRange(): { from: string; to: string } {
+  try {
+    const range = JSON.parse(localStorage.getItem(ANALYSIS_RANGE_KEY) || '{}');
+    return { from: typeof range?.from === 'string' ? range.from : '', to: typeof range?.to === 'string' ? range.to : '' };
+  } catch { return { from: '', to: '' }; }
+}
+function writeAnalysisRange(range: { from: string; to: string }) {
+  try { localStorage.setItem(ANALYSIS_RANGE_KEY, JSON.stringify(range)); } catch { /* storage non disponibile */ }
+}
+function readPresets(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(ANALYSIS_PRESET_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch { return {}; }
+}
+function writePresets(next: Record<string, string>) {
+  try { localStorage.setItem(ANALYSIS_PRESET_KEY, JSON.stringify(next)); } catch { /* storage non disponibile */ }
+}
+
+function AnalysisNoteEditor({ activityId, note, onSaved, toast }: { activityId: string; note: string; onSaved: (activityId: string, note: string) => void; toast: (message: string) => void }) {
+  const [draft, setDraft] = useState(note || '');
+  const [savedNote, setSavedNote] = useState(note || '');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setDraft(note || ''); setSavedNote(note || ''); }, [activityId, note]);
+
+  async function save() {
+    setBusy(true);
+    try {
+      const result = await api(`/api/analysis/notes/${encodeURIComponent(activityId)}`, { method: 'PUT', body: JSON.stringify({ note: draft }) });
+      setDraft(result.note); setSavedNote(result.note); onSaved(activityId, result.note); toast('Nota personale salvata');
+    } catch (error: any) { toast(error.message); } finally { setBusy(false); }
+  }
+  async function remove() {
+    setBusy(true);
+    try {
+      await api(`/api/analysis/notes/${encodeURIComponent(activityId)}`, { method: 'DELETE' });
+      setDraft(''); setSavedNote(''); onSaved(activityId, ''); toast('Nota personale rimossa');
+    } catch (error: any) { toast(error.message); } finally { setBusy(false); }
+  }
+
+  const inputId = `analysis-note-${activityId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  return <section className="analysis-note" aria-label="Nota personale dell’attività" aria-busy={busy}>
+    <label htmlFor={inputId}>Nota personale<textarea id={inputId} value={draft} maxLength={2000} rows={3} placeholder="Aggiungi una nota su questa seduta…" onChange={(event) => setDraft(event.target.value)} /></label>
+    <div className="row">
+      <span className="mini">{draft.length}/2000</span>
+      <button className="btn small" type="button" onClick={save} disabled={busy || !draft.trim() || draft.trim() === savedNote}>Salva nota</button>
+      {savedNote ? <button className="btn small" type="button" onClick={remove} disabled={busy}>Rimuovi nota</button> : null}
+    </div>
+  </section>;
+}
+
+/** Identificativo della scheda di analisi di un'attività, per l'apertura diretta. */
+function analysisCardId(activityId: string) {
+  return `analysis-session-${String(activityId).replace(/[^a-zA-Z0-9_-]/g, '')}`;
+}
+
+export function AnalysisPanel({ state, toast, refresh, focus, onFocusHandled }: { state: Any; toast: (s: string) => void; refresh: () => Promise<void>; focus?: string | null; onFocusHandled?: () => void }) {
   const [summary, setSummary] = useState<Any>(null);
   const [sessions, setSessions] = useState<Any[]>([]);
+  const [records, setRecords] = useState<Any[]>([]);
   const [busy, setBusy] = useState('');
+  const [loadError, setLoadError] = useState('');
   const [open, setOpen] = useState<string | null>(null);
-  async function load() {
-    try { const d = await api('/api/analysis'); setSummary(d.summary); setSessions(d.sessions || []); } catch (e: any) { toast(e.message); }
+  const [completedBestsOpen, setCompletedBestsOpen] = useState<string | null>(null);
+  const [view, setView] = useState<Record<string, string>>({});
+  const [presets, setPresets] = useState<Record<string, string>>(readPresets);
+  function viewFor(activityId: string) {
+    return view[activityId] || presets[activityId] || 'per-interval';
   }
+  function savePreset(activityId: string) {
+    const mode = viewFor(activityId);
+    const next = { ...presets, [activityId]: mode };
+    setPresets(next); writePresets(next);
+    toast(`Preset salvato: ${VIEW_LABELS[mode] || mode}`);
+  }
+  const [templateBusy, setTemplateBusy] = useState<string | null>(null);
+  const [templatePrompt, setTemplatePrompt] = useState<string | null>(null);
+  function openExport(session: Any) {
+    const base = `confronto-${String(session.activityId || 'attivita').replace(/[^a-zA-Z0-9_-]/g, '')}-${session.date || 'seduta'}`;
+    setExportName(base);
+    setExportIntervals(true);
+    setExportPrompt(session.activityId);
+  }
+  function confirmExport(session: Any) {
+    const raw = exportName.trim() || 'confronto';
+    const safe = raw.replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, '-').replace(/\.csv$/i, '') || 'confronto';
+    downloadCsv(`${safe}.csv`, comparisonCsv(session, { includeIntervals: exportIntervals }));
+    setExportPrompt(null);
+    toast(`CSV esportato: ${safe}.csv`);
+  }
+  const [recordBusy, setRecordBusy] = useState<string>('');
+  const [dateRange, setDateRange] = useState(readAnalysisRange);
+  const rangeFrom = dateRange.from;
+  const rangeTo = dateRange.to;
+  const [exportPrompt, setExportPrompt] = useState<string | null>(null);
+  const [exportName, setExportName] = useState('');
+  const [exportIntervals, setExportIntervals] = useState(true);
+  async function saveTemplate(activityId: string, adoptMeasured: boolean) {
+    setTemplateBusy(activityId);
+    try {
+      const d = await api('/api/workouts/from-analysis', { method: 'POST', body: JSON.stringify({ activityId, adoptMeasured }) });
+      toast(adoptMeasured ? `Template salvato con i target misurati: ${d.workout?.name || 'seduta'}` : `Template salvato in libreria: ${d.workout?.name || 'seduta'}`); setTemplatePrompt(null); await refresh();
+    } catch (e: any) { toast(e.message); } finally { setTemplateBusy(null); }
+  }
+  function recordState(row: Any) { return row?.pr?.isRecord ? 'record' : row?.pr?.beaten ? 'beaten' : ''; }
+  async function markRecord(row: Any) {
+    setRecordBusy(`${row?.metric}-${row?.key}`);
+    try {
+      const d = await api('/api/analysis/records', { method: 'POST', body: JSON.stringify({ metric: row.metric, key: row.key, value: row.value, activityId: row.activityId, name: row.name, date: row.date }) });
+      setRecords(d.records || []); toast('Record personale salvato'); await load();
+    } catch (e: any) { toast(e.message); } finally { setRecordBusy(''); }
+  }
+  async function removeRecord(row: Any) {
+    setRecordBusy(`${row?.metric}-${row?.key}`);
+    try {
+      const d = await api(`/api/analysis/records/${row?.metric}/${row?.key}`, { method: 'DELETE' });
+      setRecords(d.records || []); toast('Record personale rimosso'); await load();
+    } catch (e: any) { toast(e.message); } finally { setRecordBusy(''); }
+  }
+  async function load(from = rangeFrom, to = rangeTo) {
+    const query = from || to ? `?${from ? `from=${encodeURIComponent(from)}` : ''}${from && to ? '&' : ''}${to ? `to=${encodeURIComponent(to)}` : ''}` : '';
+    setLoadError('');
+    try { const d = await api(`/api/analysis${query}`); setSummary(d.summary); setSessions(d.sessions || []); setRecords(d.records || []); }
+    catch (e: any) { const message = e.message || 'Analisi non disponibili.'; setLoadError(message); toast(message); }
+  }
+  function applyDatePreset(preset: 30 | 90 | 'year') {
+    const range = analysisDatePreset(preset);
+    setDateRange(range);
+    void load(range.from, range.to);
+  }
+  useEffect(() => { writeAnalysisRange(dateRange); }, [dateRange]);
   useEffect(() => { load(); }, []);
+  useEffect(() => {
+    if (!focus) return;
+    setOpen(focus);
+    const element = document.getElementById(analysisCardId(focus));
+    if (!element) {
+      if (sessions.length) onFocusHandled?.();
+      return;
+    }
+    const reduceMotion = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    element.scrollIntoView({ block: 'start', behavior: reduceMotion ? 'auto' : 'smooth' });
+    onFocusHandled?.();
+  }, [focus, sessions]);
   async function analyze(activityId: string) {
     setBusy(activityId);
-    try { const d = await api('/api/analyze', { method: 'POST', body: JSON.stringify({ activityId }) }); setSummary(d.summary); setSessions((prev) => [d.analysis, ...prev.filter((x) => x.activityId !== d.analysis.activityId)]); setOpen(d.analysis.activityId); toast('Attività analizzata dagli stream'); await refresh(); }
+    try { const d = await api('/api/analyze', { method: 'POST', body: JSON.stringify({ activityId }) }); setSummary(d.summary); setSessions((prev) => [d.analysis, ...prev.filter((x) => x.activityId !== d.analysis.activityId)]); setOpen(d.analysis.activityId); toast('Attività analizzata dagli stream'); await refresh(); await load(); }
     catch (e: any) { toast(e.message); } finally { setBusy(''); }
   }
   const acts = (state?.intervals?.activities || []).slice(0, 12);
   const analyzed = new Set(sessions.map((s) => s.activityId));
   const bests = summary?.criticalPower;
+  const comparisonStatus: Record<string, string> = { completed: 'Completato', partial: 'Parziale', missed: 'Mancato' };
   return (
     <div>
+      {loadError ? <div className="week-archive-error" role="alert"><span>{loadError}</span><button className="btn small" type="button" onClick={() => void load()}>Riprova</button></div> : null}
       <div className="grid two">
         <article className="card">
           <div className="card-head"><span className="kicker">Potenza e soglia</span><span className="pill">stima da stream</span></div>
@@ -243,26 +1995,154 @@ export function AnalysisPanel({ state, toast, refresh }: { state: Any; toast: (s
           <div className="card-head"><span className="kicker">Previsioni gara</span><span className="pill">stima Riegel</span></div>
           {summary?.racePredictions?.length ? summary.racePredictions.map((p: Any) => <div className="link-row" key={p.distance}><div><strong>{p.distance >= 1000 ? `${(p.distance / 1000).toFixed(p.distance % 1000 === 0 ? 0 : 1)} km` : `${p.distance} m`}</strong><span>{p.source}</span></div><span className="mono">{clock(p.seconds)}</span></div>) : <p className="empty-mini">Le previsioni compaiono dopo aver analizzato una corsa con distanza.</p>}
           <p className="hint">Riegel con esponente 1,06 da una prestazione di riferimento (5 km se presente). È una stima, non una promessa.</p>
+          {summary?.monthlyLoad?.length ? <div className="monthly-load">
+            <div className="card-head"><span className="kicker">Carico mensile</span><span className="row"><span className="mini">{summary.monthlyLoad.length} mesi</span><button className="btn small" onClick={() => downloadCsv('sintesi-analisi.csv', summaryChartsCsv(summary.monthlyLoad || [], summary.weeklyPowerTrend || [], summary.weeklyLoad || []))}>Esporta CSV</button></span></div>
+            <div className="bars small monthly-bars" role="list" aria-label="Carico mensile dalle attività analizzate">
+              {summary.monthlyLoad.map((m: Any) => {
+                const max = Math.max(...summary.monthlyLoad.map((x: Any) => Number(x.load) || 0), 1);
+                const label = new Intl.DateTimeFormat('it-IT', { month: 'short' }).format(new Date(`${m.month}-01T12:00:00`));
+                return <div className="bar-day" key={m.month} role="listitem" aria-label={`${label}: carico ${m.load ? fmt(m.load) : 'nessuno'}`} title={`${m.month}: carico ${fmt(m.load)}`}>
+                  <span className="bar-val" aria-hidden="true">{m.load ? fmt(m.load) : ''}</span>
+                  <div className="bar-track" aria-hidden="true"><span style={{ height: `${m.load ? Math.max(6, Math.min(100, (m.load / max) * 100)) : 0}%` }} /></div>
+                  <span className="bar-label" aria-hidden="true">{label}</span>
+                </div>;
+              })}
+            </div>
+            <p className="hint">Carico totale per mese dalle sole attività analizzate.</p>
+          </div> : null}
+          {summary?.weeklyLoad?.length ? <WeeklyLoadChart weeks={summary.weeklyLoad} /> : null}
+          {summary?.weeklyPowerTrend?.length ? <WeeklyPowerTrend weeks={summary.weeklyPowerTrend} /> : null}
         </article>
       </div>
+      <article className="card">
+        <div className="card-head"><span className="kicker">Best efforts su tutte le sedute</span><span className="pill">misure degli stream</span></div>
+        <div className="comparison-views range-presets" role="group" aria-label="Intervalli rapidi">
+          <button className="chip" type="button" onClick={() => applyDatePreset(30)} disabled={recordBusy !== ''}>Ultimi 30 giorni</button>
+          <button className="chip" type="button" onClick={() => applyDatePreset(90)} disabled={recordBusy !== ''}>Ultimi 90 giorni</button>
+          <button className="chip" type="button" onClick={() => applyDatePreset('year')} disabled={recordBusy !== ''}>Da inizio anno</button>
+        </div>
+        <div className="form-row three range-row">
+          <label>Dal<input type="date" value={rangeFrom} onChange={(e) => setDateRange((current) => ({ ...current, from: e.target.value }))} /></label>
+          <label>Al<input type="date" value={rangeTo} onChange={(e) => setDateRange((current) => ({ ...current, to: e.target.value }))} /></label>
+          <div className="row"><button className="btn small" onClick={() => load()} disabled={recordBusy !== ''}>Applica</button><button className="btn small" onClick={() => { setDateRange({ from: '', to: '' }); load('', ''); }} disabled={recordBusy !== ''}>Azzera date</button></div>
+        </div>
+        {rangeFrom || rangeTo ? <p className="hint">Intervallo: {rangeFrom ? dateIt(rangeFrom) : 'inizio'} → {rangeTo ? dateIt(rangeTo) : 'oggi'}. Record e confronti coprono solo questo periodo.</p> : null}
+        {recordBusy ? <p className="hint">Aggiorno il record personale…</p> : null}
+        {summary?.powerBests?.length ? <div className="table-scroll wide"><table className="data"><thead><tr><th>Durata</th><th>Potenza</th><th>Attività</th><th>Data</th><th /></tr></thead><tbody>{summary.powerBests.map((b: Any) => <tr key={`p-${b.seconds}`} className={recordState(b)}><td>{b.seconds >= 3600 ? `${b.seconds / 3600} h` : `${b.seconds / 60}′`}</td><td>{fmt(b.value)} W{b.pr?.isRecord ? <span className="pr-badge">PR</span> : b.pr?.beaten ? <span className="pr-badge new">PR!</span> : null}</td><td>{b.name || '—'}</td><td>{b.date ? dateIt(b.date) : '—'}</td><td>{b.pr?.isRecord ? <button className="btn small" onClick={() => removeRecord({ ...b, metric: 'power', key: b.seconds })} disabled={recordBusy === `power-${b.seconds}`}>Rimuovi</button> : <button className="btn small" onClick={() => markRecord({ ...b, metric: 'power', key: b.seconds })} disabled={recordBusy === `power-${b.seconds}`}>Segna PR</button>}</td></tr>)}</tbody></table></div> : <p className="empty-mini">Nessun best effort di potenza: analizza un’attività con lo stream potenza.</p>}
+        {summary?.paceBests?.length ? <div className="table-scroll wide"><table className="data"><thead><tr><th>Distanza</th><th>Tempo</th><th>Passo</th><th>Attività</th><th>Data</th><th /></tr></thead><tbody>{summary.paceBests.map((b: Any) => <tr key={`d-${b.distance}`} className={recordState(b)}><td>{b.distance >= 1000 ? `${(b.distance / 1000).toFixed(b.distance % 1000 === 0 ? 0 : 1)} km` : `${b.distance} m`}</td><td>{clock(b.seconds)}</td><td>{clock(Math.round(b.seconds / (b.distance / 1000)))} /km{b.pr?.isRecord ? <span className="pr-badge">PR</span> : b.pr?.beaten ? <span className="pr-badge new">PR!</span> : null}</td><td>{b.name || '—'}</td><td>{b.date ? dateIt(b.date) : '—'}</td><td>{b.pr?.isRecord ? <button className="btn small" onClick={() => removeRecord({ ...b, metric: 'pace', key: b.distance })} disabled={recordBusy === `pace-${b.distance}`}>Rimuovi</button> : <button className="btn small" onClick={() => markRecord({ ...b, metric: 'pace', key: b.distance })} disabled={recordBusy === `pace-${b.distance}`}>Segna PR</button>}</td></tr>)}</tbody></table></div> : null}
+        <p className="hint">Il valore migliore per ogni durata e distanza tra le sedute analizzate, con l’attività in cui è stato ottenuto. Solo dati presenti negli stream: nessuna stima.</p>
+        <RangeComparison comparison={summary?.rangeComparison} />
+      </article>
       <article className="card">
         <div className="card-head"><span className="kicker">Attività da analizzare</span><span className="mini">{sessions.length} analizzate</span></div>
         {acts.length ? acts.map((a: Any) => <div className="meal" key={a.id}><div><strong>{dateIt(a.date)} · {a.name}</strong><span>{fmt(a.movingMin)}′ · {fmt(a.distanceKm, 1)} km · {fmt(a.avgHr)} bpm · {fmt(a.avgPower)} W{a.load ? ` · carico ${fmt(a.load)}` : ''}</span></div><button className="btn small" onClick={() => analyze(a.id)} disabled={busy === a.id}>{busy === a.id ? 'Analizzo…' : analyzed.has(a.id) ? 'Rianalizza' : 'Analizza'}</button></div>) : <p className="empty-mini">Nessuna attività recente: sincronizza Intervals.icu.</p>}
       </article>
-      {sessions.map((s: Any) => (
-        <article className="card" key={s.activityId} style={{ marginTop: 12 }}>
-          <div className="card-head"><span className="kicker">{dateIt(s.date)} · {s.name}</span><button className="btn small" onClick={() => setOpen(open === s.activityId ? null : s.activityId)}>{open === s.activityId ? 'Chiudi' : 'Dettaglio'}</button></div>
+      {summary?.lowPowerCount?.total ? <p className="hint low-power-summary">{summary.lowPowerCount.flagged
+        ? `${summary.lowPowerCount.flagged} ${summary.lowPowerCount.flagged === 1 ? 'seduta' : 'sedute'} su ${summary.lowPowerCount.total} ${summary.lowPowerCount.total === 1 ? 'analizzata' : 'analizzate'} con stream ${summary.lowPowerCount.flagged === 1 ? 'è' : 'sono'} sotto la mediana stagionale di potenza (oltre −8%).`
+        : `Nessuna delle ${summary.lowPowerCount.total} ${summary.lowPowerCount.total === 1 ? 'seduta analizzata' : 'sedute analizzate'} con stream è sotto la mediana stagionale di potenza.`}</p> : null}
+      {sessions.map((s: Any) => {
+        const workPower = s?.stepComparison?.workSummary?.avgPower ?? null;
+        const workMax = Math.max(...sessions.map((x: Any) => Number(x?.stepComparison?.workSummary?.avgPower) || 0), 1);
+        return (
+        <article className="card" key={s.activityId} id={analysisCardId(String(s.activityId))} style={{ marginTop: 12 }}>
+          <div className="card-head"><span className="kicker">{dateIt(s.date)} · {s.name}{s.lowPower?.lowPower ? <span className="pr-badge low-power" title={`Potenza di lavoro ${fmt(s.lowPower.pctBelow, 1)}% sotto la mediana stagionale`}>−{fmt(s.lowPower.pctBelow, 1)}%</span> : null}{workPower == null ? null : <span className="work-power-bar" title={`Potenza media di lavoro ${fmt(workPower, 1)} W (stream Intervals)`}><span className="work-power-track"><span className="work-power-fill" style={{ width: `${Math.max(4, Math.min(100, (Number(workPower) / workMax) * 100))}%` }} /></span><span className="work-power-value">{fmt(workPower, 0)} W</span></span>}</span><button className="btn small" onClick={() => setOpen(open === s.activityId ? null : s.activityId)}>{open === s.activityId ? 'Chiudi' : 'Dettaglio'}</button></div>
           <div className="metrics"><div><strong>{fmt(s.avgPower)} W</strong><span>Potenza media{s.wattsPerKg ? ` · ${fmt(s.wattsPerKg, 2)} W/kg` : ''}</span></div><div><strong>{fmt(s.avgHr)}</strong><span>FC media</span></div><div><strong>{s.decoupling ? `${s.decoupling.pct > 0 ? '+' : ''}${fmt(s.decoupling.pct, 1)}%` : '—'}</strong><span>Deriva</span></div></div>
           {open === s.activityId && <div>
-            {s.powerBests?.length ? <table className="data"><thead><tr><th>Durata</th><th>Best effort</th></tr></thead><tbody>{s.powerBests.map((b: Any) => <tr key={b.seconds}><td>{b.seconds >= 3600 ? `${b.seconds / 3600} h` : `${b.seconds / 60}′`}</td><td>{fmt(b.value)} W</td></tr>)}</tbody></table> : null}
-            {s.paceBests?.length ? <table className="data"><thead><tr><th>Distanza</th><th>Tempo</th><th>Passo</th></tr></thead><tbody>{s.paceBests.map((b: Any) => <tr key={b.distance}><td>{b.distance >= 1000 ? `${b.distance / 1000} km` : `${b.distance} m`}</td><td>{clock(b.seconds)}</td><td>{clock(Math.round(b.seconds / (b.distance / 1000)))} /km</td></tr>)}</tbody></table> : null}
+            <AnalysisNoteEditor
+              activityId={String(s.activityId)}
+              note={String(s.personalNote || '')}
+              toast={toast}
+              onSaved={(activityId, personalNote) => setSessions((current) => current.map((session) => session.activityId === activityId ? { ...session, personalNote } : session))}
+            />
+            {s.stepComparison && <section className="step-comparison" aria-label="Confronto degli intervalli pianificati con l’attività">
+              <div className="card-head"><span className="kicker">Piano contro fatto · {s.stepComparison.workoutName}</span><span className="pill">Intervalli</span>{s.stepComparison.intervals?.length ? <div className="row"><button className="btn small" onClick={() => (exportPrompt === s.activityId ? setExportPrompt(null) : openExport(s))}>Esporta CSV</button>{s.stepComparison.intervals.every((step: Any) => step.status !== 'missed') ? <button className="btn small" onClick={() => setTemplatePrompt(templatePrompt === s.activityId ? null : s.activityId)} disabled={templateBusy === s.activityId}>{templateBusy === s.activityId ? 'Salvo…' : 'Salva come template'}</button> : null}</div> : null}</div>
+              {exportPrompt === s.activityId ? <div className="template-dialog" role="dialog" aria-label="Esporta CSV del confronto">
+                <p className="hint">Scegli nome del file e contenuto. I valori restano quelli mostrati nel dettaglio.</p>
+                <label>Nome file<input value={exportName} onChange={(e) => setExportName(e.target.value)} placeholder="confronto-seduta" /></label>
+                <div className="row">
+                  <button className={`chip ${exportIntervals ? 'active' : ''}`} onClick={() => setExportIntervals(true)}>Righe per intervallo</button>
+                  <button className={`chip ${!exportIntervals ? 'active' : ''}`} onClick={() => setExportIntervals(false)}>Solo riepilogo seduta</button>
+                </div>
+                <div className="row">
+                  <button className="btn small" onClick={() => confirmExport(s)}>Scarica CSV</button>
+                  <button className="btn small" onClick={() => setExportPrompt(null)}>Annulla</button>
+                </div>
+              </div> : null}
+              {templatePrompt === s.activityId ? <div className="template-dialog" role="dialog" aria-label="Salva come template">
+                <p className="hint">Scegli i target del nuovo template. Durate e note con le medie misurate restano in entrambi i casi.</p>
+                <div className="row">
+                  <button className="btn small" onClick={() => saveTemplate(s.activityId, false)} disabled={templateBusy === s.activityId}>Mantieni i target pianificati</button>
+                  <button className="btn small" onClick={() => saveTemplate(s.activityId, true)} disabled={templateBusy === s.activityId}>Usa i valori misurati come target</button>
+                  <button className="btn small" onClick={() => setTemplatePrompt(null)} disabled={templateBusy === s.activityId}>Annulla</button>
+                </div>
+              </div> : null}
+              <p className="hint">Piano: {s.stepComparison.source?.planned || 'workout pianificato'} · Misure: {s.stepComparison.source?.actual || 'stream Intervals'}.</p>
+              <WorkoutTimeline comparison={s.stepComparison} />
+              {s.stepComparison.earlierInstance ? <EarlierInstance instance={s.stepComparison.earlierInstance} /> : null}
+              {s.stepComparison.completionConsistency ? <WorkoutCompletionConsistency summary={s.stepComparison.completionConsistency} /> : null}
+              {s.stepComparison.completedIntervalBests?.intervals?.length ? <>
+                <div className="comparison-views">
+                  <button
+                    className="chip"
+                    aria-expanded={completedBestsOpen === s.activityId}
+                    aria-controls={`completed-best-${String(s.activityId).replace(/[^a-zA-Z0-9_-]/g, '')}`}
+                    onClick={() => setCompletedBestsOpen(completedBestsOpen === s.activityId ? null : s.activityId)}
+                  >{completedBestsOpen === s.activityId ? 'Nascondi confronto' : 'Confronta best effort completati'}</button>
+                </div>
+                <div id={`completed-best-${String(s.activityId).replace(/[^a-zA-Z0-9_-]/g, '')}`} hidden={completedBestsOpen !== s.activityId}>
+                  <CompletedIntervalBests comparison={s.stepComparison.completedIntervalBests} />
+                </div>
+              </> : null}
+              {s.stepComparison.intervalPerformanceTrend?.intervals?.length ? <IntervalPerformanceTrend trend={s.stepComparison.intervalPerformanceTrend} /> : null}
+              {s.stepComparison.workSummary ? <div className="comparison-views">
+                <button className={`chip ${viewFor(s.activityId) === 'per-interval' ? 'active' : ''}`} onClick={() => setView({ ...view, [s.activityId]: 'per-interval' })}>Per intervallo</button>
+                <button className={`chip ${viewFor(s.activityId) === 'work-total' ? 'active' : ''}`} onClick={() => setView({ ...view, [s.activityId]: 'work-total' })}>Riepilogo seduta</button>
+                <button className="chip preset" onClick={() => savePreset(s.activityId)}>{presets[s.activityId] === viewFor(s.activityId) ? 'Preset salvato' : 'Salva preset'}</button>
+              </div> : null}
+              {viewFor(s.activityId) === 'work-total' && s.stepComparison.workSummary
+                ? <WorkSummary summary={s.stepComparison.workSummary} units={s.stepComparison.units} />
+                : <>{s.stepComparison.repetitions?.length ? <RepetitionGroups groups={s.stepComparison.repetitions} /> : null}
+                  {s.stepComparison.workSummary ? <WorkTimeLine summary={s.stepComparison.workSummary} source={s.stepComparison.source?.actual} /> : null}
+                  {s.stepComparison.intervals?.map((step: Any) => {
+                    const status = step.status;
+                    const actual = step.actual || {};
+                    const differences = step.differences || {};
+                    return <div className="comparison-interval" key={`${s.activityId}-${step.index}`}>
+                      <div className="comparison-interval-head">
+                        <div><strong>{step.index}. {step.label}</strong><span>{clock(step.durationSec)} previsti · copertura {fmt(step.coveragePct)}%</span></div>
+                        <span className={`step-status ${status}`}>{comparisonStatus[status] || status}</span>
+                      </div>
+                      <p className="comparison-target">Target: {workoutTargetText(step.target)}</p>
+                      <div className="comparison-metrics">
+                        <span>{comparisonMeasure('Potenza', actual.avgPower, 'W', differences.powerW, 1)}</span>
+                        <span>{comparisonPace(actual.avgPaceSecPerKm, differences.paceSecPerKm)}</span>
+                        <span>{comparisonMeasure('FC', actual.avgHr, 'bpm', differences.hrBpm, 1)}</span>
+                        <span>{comparisonOptional('Cadenza', actual.avgCadence, s.stepComparison.units?.cadence || 'rpm', 0)}</span>
+                        <span>{comparisonOptional('Velocità media', actual.avgSpeedKmh, s.stepComparison.units?.speed || 'km/h', 1)}</span>
+                      </div>
+                    </div>;
+                  })}</>}
+              <p className="hint">{s.stepComparison.decoupling
+                ? `Deriva aerobica ${fmt(s.stepComparison.decoupling.pct, 1)}% · calcolata dagli stream Intervals.`
+                : 'Deriva aerobica non calcolabile con gli stream disponibili.'}</p>
+              {s.stepComparison.recentMedian ? <RecentMedianLine
+                recent={s.stepComparison.recentMedian}
+                currentPower={s.stepComparison.workSummary?.avgPower}
+                currentDecoupling={s.stepComparison.decoupling?.pct}
+                label={s.type && /run/i.test(String(s.type)) ? 'corse' : 'uscite'}
+              /> : null}
+              {s.stepComparison.recentMedian?.fatigue?.lowPower ? <p className="hint fatigue">Potenza di lavoro più bassa del solito (−{fmt(s.stepComparison.recentMedian.fatigue.pctBelow, 1)}% / {fmt(s.stepComparison.recentMedian.fatigue.deltaW, 1)} W rispetto alla mediana delle ultime {s.stepComparison.recentMedian.compared?.length || 4} uscite simili).</p> : null}
+            </section>}
+            {s.powerBests?.length ? <table className="data"><thead><tr><th>Durata</th><th>Best effort</th></tr></thead><tbody>{s.powerBests.map((b: Any) => <tr key={b.seconds} className={recordState({ ...b, metric: 'power', key: b.seconds })}><td>{b.seconds >= 3600 ? `${b.seconds / 3600} h` : `${b.seconds / 60}′`}</td><td>{fmt(b.value)} W{b.pr?.isRecord ? <span className="pr-badge">PR</span> : b.pr?.beaten ? <span className="pr-badge new">PR!</span> : null}</td></tr>)}</tbody></table> : null}
+            {s.paceBests?.length ? <table className="data"><thead><tr><th>Distanza</th><th>Tempo</th><th>Passo</th></tr></thead><tbody>{s.paceBests.map((b: Any) => <tr key={b.distance} className={recordState({ ...b, metric: 'pace', key: b.distance })}><td>{b.distance >= 1000 ? `${b.distance / 1000} km` : `${b.distance} m`}</td><td>{clock(b.seconds)}</td><td>{clock(Math.round(b.seconds / (b.distance / 1000)))} /km{b.pr?.isRecord ? <span className="pr-badge">PR</span> : b.pr?.beaten ? <span className="pr-badge new">PR!</span> : null}</td></tr>)}</tbody></table> : null}
             {s.criticalPower && <p className="hint">CP {fmt(s.criticalPower.cp)} W · W′ {fmt(s.criticalPower.wPrime / 1000, 1)} kJ · stimati da {s.criticalPower.from.short / 60}′ e {s.criticalPower.from.long / 60}′.</p>}
             {s.vo2max && <p className="hint">VO2max {fmt(s.vo2max.value, 1)} ml/kg/min — {s.vo2max.source}.</p>}
             {s.decoupling && <p className="hint">Deriva aerobica {fmt(s.decoupling.pct, 1)}% tra prima e seconda metà: oltre +5% la seconda parte è in calo; sotto −5% hai chiuso più forte.</p>}
             <p className="hint">Fonte: {s.source} · analizzata il {String(s.analyzedAt).slice(0, 10)}.</p>
           </div>}
         </article>
-      ))}
+        );
+      })}
     </div>
   );
 }
@@ -288,7 +2168,7 @@ export function StrengthPanel({ state, toast, refresh }: { state: Any; toast: (s
       toast('Sessione di forza salvata'); await load(); await refresh();
     } catch (e: any) { toast(e.message); } finally { setBusy(false); }
   }
-  async function del(id: string) { try { await api(`/api/strength/${encodeURIComponent(id)}`, { method: 'DELETE' }); await load(); } catch (e: any) { toast(e.message); } }
+  async function del(id: string) { if (!window.confirm('Eliminare questa sessione di forza?')) return; try { await api(`/api/strength/${encodeURIComponent(id)}`, { method: 'DELETE' }); await load(); } catch (e: any) { toast(e.message); } }
   function update(i: number, patch: Any) { setRows(rows.map((r, idx) => idx === i ? { ...r, ...patch } : r)); }
   return (
     <div className="grid two">
@@ -310,7 +2190,7 @@ export function StrengthPanel({ state, toast, refresh }: { state: Any; toast: (s
           ))}
           <datalist id="exercise-list">{exercises.map((x: Any) => <option key={x.id} value={x.name} />)}</datalist>
           <div className="row"><button className="btn small" onClick={() => setRows([...rows, { exercise: '', sets: 3, reps: 8, loadKg: null, rpe: null }])}>+ Esercizio</button><button className="btn primary small" onClick={save} disabled={busy}>{busy ? '…' : 'Salva sessione'}</button></div>
-          <p className="hint">Le serie possono arrivare anche dal Garmin via MCP: qui resta il log manuale. Volume = serie × ripetizioni × carico.</p>
+          <p className="hint">Il log resta manuale; le serie salvate qui alimentano volume, progressione e e1RM.</p>
         </div>
       </article>
       <article className="card">
@@ -330,14 +2210,16 @@ export function NutritionPlanPanel({ state, save, toast }: { state: Any; save: (
   const [insights, setInsights] = useState<string[]>([]);
   const [adherence, setAdherence] = useState<Any>(null);
   const [focus, setFocus] = useState<Any[]>([]);
+  const [loadError, setLoadError] = useState('');
   const [race, setRace] = useState<any>({ raceDate: todayStr(), distanceKm: '100', durationMin: '', startTime: '08:00' });
   const [strategy, setStrategy] = useState<Any>(null);
   const [busy, setBusy] = useState(false);
   async function load() {
+    setLoadError('');
     try {
       const [p, a, f] = await Promise.all([api('/api/nutrition/plan'), api('/api/nutrition/adherence'), api('/api/focus')]);
       setPlan(p.plan); setInsights(p.insights || []); setAdherence(a.adherence); setFocus(f.plans || []);
-    } catch (e: any) { toast(e.message); }
+    } catch (e: any) { const message = e.message || 'Piano nutrizionale non disponibile.'; setLoadError(message); toast(message); }
   }
   useEffect(() => { load(); }, []);
   async function computeRace(e: FormEvent) {
@@ -355,6 +2237,7 @@ export function NutritionPlanPanel({ state, save, toast }: { state: Any; save: (
   }
   return (
     <div>
+      {loadError ? <div className="week-archive-error" role="alert"><span>{loadError}</span><button className="btn small" type="button" onClick={() => void load()}>Riprova</button></div> : null}
       <div className="grid two">
         <article className="card">
           <div className="card-head"><span className="kicker">Piano pasti di oggi</span><span className="pill">{plan?.daily ? `${fmt(plan.daily.kcal)} kcal` : '—'}</span></div>
@@ -434,14 +2317,14 @@ export function CoachBoard({ state, save, toast, refresh }: { state: Any; save: 
     try { const d = await api('/api/gear', { method: 'POST', body: JSON.stringify({ ...g, serviceEveryKm: g.serviceEveryKm === '' ? null : Number(g.serviceEveryKm), offsetKm: Number(g.offsetKm) || 0, sinceServiceKm: Number(g.sinceServiceKm) || 0 }) }); setGear(d); setG({ ...g, name: '', match: '' }); toast('Componente aggiunto'); }
     catch (err: any) { toast(err.message); }
   }
-  async function delGear(id: string) { try { const d = await api(`/api/gear/${encodeURIComponent(id)}`, { method: 'DELETE' }); setGear(d); } catch (e: any) { toast(e.message); } }
+  async function delGear(id: string) { if (!window.confirm('Eliminare questo componente?')) return; try { const d = await api(`/api/gear/${encodeURIComponent(id)}`, { method: 'DELETE' }); setGear(d); } catch (e: any) { toast(e.message); } }
   async function addRace(e: FormEvent) {
     e.preventDefault();
     if (!r.name.trim()) { toast('Dai un nome alla gara'); return; }
     try { const d = await api('/api/races', { method: 'POST', body: JSON.stringify({ ...r, distanceKm: r.distanceKm === '' ? null : Number(r.distanceKm) }) }); setRaces(d.races || []); setR({ ...r, name: '', distanceKm: '' }); toast('Gara aggiunta'); await refresh(); }
     catch (err: any) { toast(err.message); }
   }
-  async function delRace(id: string) { try { const d = await api(`/api/races/${encodeURIComponent(id)}`, { method: 'DELETE' }); setRaces(d.races || []); } catch (e: any) { toast(e.message); } }
+  async function delRace(id: string) { if (!window.confirm('Eliminare questa gara?')) return; try { const d = await api(`/api/races/${encodeURIComponent(id)}`, { method: 'DELETE' }); setRaces(d.races || []); await refresh(); } catch (e: any) { toast(e.message); } }
   async function saveAvailability() {
     const next = { ...availability };
     for (const d of ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']) next[d] = next[d] || { available: true, minutes: 0 };
@@ -465,7 +2348,7 @@ export function CoachBoard({ state, save, toast, refresh }: { state: Any; save: 
         </article>
         <article className="card">
           <div className="card-head"><span className="kicker">Gare A/B/C</span><span className="pill">{races.length}</span></div>
-          {races.length ? races.map((x: Any) => <div className="meal" key={x.id}><div><strong>{dateIt(x.date)} · {x.name}</strong><span>Priorità {x.priority}{x.distanceKm ? ` · ${fmt(x.distanceKm)} km` : ''}{x.type ? ` · ${x.type}` : ''}</span></div><button className="x" onClick={() => delRace(x.id)} aria-label={`Elimina ${x.name}`}>×</button></div>) : <p className="empty-mini">Nessuna gara in programma: A è l’obiettivo, B una prova, C un test.</p>}
+          {races.length ? races.map((x: Any) => <div className="meal" key={x.id}><div><strong>{dateIt(x.date)} · {x.name}</strong><span>Priorità {x.priority}{x.distanceKm ? ` · ${fmt(x.distanceKm)} km` : ''}{x.type ? ` · ${sportTypeLabel(x.type)}` : ''}</span></div><button className="x" onClick={() => delRace(x.id)} aria-label={`Elimina ${x.name}`}>×</button></div>) : <p className="empty-mini">Nessuna gara in programma: A è l’obiettivo, B una prova, C un test.</p>}
           <form className="form" onSubmit={addRace}>
             <div className="form-row"><label>Nome<input value={r.name} onChange={(e) => setR({ ...r, name: e.target.value })} placeholder="Es. Gran Fondo" /></label><label>Data<input type="date" value={r.date} onChange={(e) => setR({ ...r, date: e.target.value })} /></label></div>
             <div className="form-row three"><label>Priorità<select value={r.priority} onChange={(e) => setR({ ...r, priority: e.target.value })}><option value="A">A</option><option value="B">B</option><option value="C">C</option></select></label><label>Km<input type="number" value={r.distanceKm} onChange={(e) => setR({ ...r, distanceKm: e.target.value })} /></label><label>Sport<select value={r.type} onChange={(e) => setR({ ...r, type: e.target.value })}><option value="Ride">Bici</option><option value="Run">Corsa</option><option value="Swim">Nuoto</option></select></label></div>

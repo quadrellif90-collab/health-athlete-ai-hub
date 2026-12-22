@@ -231,8 +231,8 @@ export function planVsActual(planned, actual, analysis) {
   if (dec !== null && dec > 5) flags.push(`Deriva aerobica ${r1(dec)}%: seconda metà in calo, probabile fame di carboidrati o caldo.`);
   if (dec !== null && dec < -5) flags.push(`Deriva negativa ${r1(dec)}%: hai chiuso più forte della partenza.`);
   return {
-    planned: planned ? { date: planned.date || null, name: planned.name || null, minutes: plannedMin, load: plannedLoad } : null,
-    actual: actual ? { date: actual.date || null, name: actual.name || null, minutes: actualMin, load: actualLoad, avgHr: num(actual.avgHr), avgPower: num(actual.avgPower) } : null,
+    planned: planned ? { date: planned.date || null, name: planned.name || null, minutes: plannedMin, load: plannedLoad, sportGroup: planned.sportGroup || null, type: planned.type || null } : null,
+    actual: actual ? { date: actual.date || null, name: actual.name || null, id: actual.id ?? null, minutes: actualMin, load: actualLoad, avgHr: num(actual.avgHr), avgPower: num(actual.avgPower), sportGroup: actual.sportGroup || null, type: actual.type || null } : null,
     durationRatio,
     loadRatio,
     status,
@@ -240,6 +240,58 @@ export function planVsActual(planned, actual, analysis) {
     flags,
     source: { planned: 'calendario', actual: actual?.source || 'attività', analysis: analysis ? 'stream' : null }
   };
+}
+
+function sportCategory(item) {
+  const value = `${item?.sportGroup || ''} ${item?.type || ''}`.toLowerCase();
+  if (/run|corsa|jog/.test(value)) return 'run';
+  if (/ride|cycl|bike|bici|gravel|mountain/.test(value)) return 'ride';
+  if (/swim|nuoto/.test(value)) return 'swim';
+  if (/weight|strength|forza/.test(value)) return 'strength';
+  return null;
+}
+
+function timeMinutes(value) {
+  const match = /^(\d{1,2}):(\d{2})/.exec(String(value || ''));
+  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
+}
+
+/** Trova il workout a passi che corrisponde all’attività da confrontare. */
+export function plannedWorkoutForActivity(events, workouts, activity) {
+  if (!activity?.date) return null;
+  const activitySport = sportCategory(activity);
+  const activityName = String(activity.name || '').trim().toLocaleLowerCase();
+  const actualTime = timeMinutes(activity.time);
+  const candidates = (Array.isArray(events) ? events : [])
+    .filter((event) => event?.date === activity.date && String(event.category || '').toUpperCase() === 'WORKOUT')
+    .filter((event) => {
+      const plannedSport = sportCategory(event);
+      return !activitySport || !plannedSport || activitySport === plannedSport;
+    })
+    .map((event) => {
+      let steps = Array.isArray(event.plannedSteps) ? event.plannedSteps : null;
+      if (!steps?.length) {
+        const eventName = String(event.name || '').trim().toLocaleLowerCase();
+        const saved = (Array.isArray(workouts) ? workouts : []).find((workout) => {
+          const savedSport = sportCategory(workout);
+          return String(workout?.name || '').trim().toLocaleLowerCase() === eventName
+            && Array.isArray(workout.steps) && workout.steps.length > 0
+            && (!activitySport || !savedSport || savedSport === activitySport);
+        });
+        steps = saved?.steps || null;
+      }
+      if (!steps?.length) return null;
+      const eventTime = timeMinutes(event.startTime);
+      return {
+        event,
+        steps,
+        nameMatch: activityName && activityName === String(event.name || '').trim().toLocaleLowerCase() ? 0 : 1,
+        timeDistance: actualTime !== null && eventTime !== null ? Math.abs(actualTime - eventTime) : 0
+      };
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.nameMatch - b.nameMatch || a.timeDistance - b.timeDistance);
+  return candidates[0] ? { event: candidates[0].event, steps: candidates[0].steps } : null;
 }
 
 /** Settimana pianificata contro settimana svolta, giorno per giorno. */
@@ -255,7 +307,7 @@ export function weekPlanVsActual(events, activities, analyses, from, to) {
     const same = (byDate.get(e.date) || []).filter((a) => (a.sportGroup || '') === (e.sportGroup || '') || !e.sportGroup);
     const match = same[0] || (byDate.get(e.date) || [])[0] || null;
     const analysis = match ? (analyses || []).find((x) => x.activityId === match.id) || null : null;
-    return { date: e.date, ...planVsActual(e, match, analysis) };
+    return { date: e.date, ...planVsActual(e, match, analysis), analyzed: Boolean(analysis) };
   });
   const plannedLoad = evs.reduce((s, e) => s + (num(e.load) || 0), 0);
   const actualLoad = acts.reduce((s, a) => s + (num(a.load) || 0), 0);
@@ -265,7 +317,7 @@ export function weekPlanVsActual(events, activities, analyses, from, to) {
     rows,
     plannedLoad: r0(plannedLoad),
     actualLoad: r0(actualLoad),
-    unplanned: acts.filter((a) => !evs.some((e) => e.date === a.date)),
+    unplanned: acts.filter((a) => !evs.some((e) => e.date === a.date)).map((a) => ({ ...a, analyzed: (analyses || []).some((x) => x.activityId === a.id) })),
     compliance: plannedLoad ? r1(actualLoad / plannedLoad) : null,
     source: 'calendario + attività'
   };

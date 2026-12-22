@@ -1,0 +1,430 @@
+/**
+ * Client minimo per server MCP remoti (Streamable HTTP, JSON-RPC 2.0) e normalizzazione
+ * dei giorni di benessere restituiti dagli strumenti: sonno, HRV, FC a riposo, readiness.
+ * Tutto passa dal server: il token del server MCP resta cifrato e non arriva al browser.
+ */
+
+const PROTOCOL_VERSION = '2025-03-26';
+const CLIENT_INFO = { name: 'health-athlete-ai-hub', version: '0.4.0' };
+const DEFAULT_DAYS = 14;
+const MAX_ROWS = 120;
+
+const num = (v) => { if (v === null || v === undefined || v === '') return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
+const round1 = (v) => { const n = num(v); return n === null ? null : Math.round(n * 10) / 10; };
+const round2 = (v) => { const n = num(v); return n === null ? null : Math.round(n * 100) / 100; };
+
+function fail(status, message) {
+  const err = new Error(message);
+  err.status = status;
+  return err;
+}
+
+/** Accetta solo endpoint MCP pubblici in https: niente http, IP, localhost o reti interne. */
+export function normalizeMcpUrl(raw) {
+  const text = String(raw || '').trim();
+  if (!text) throw fail(400, 'Inserisci l’URL del server MCP.');
+  let url = null;
+  try { url = new URL(text); } catch { throw fail(400, 'URL del server MCP non valido.'); }
+  if (url.protocol !== 'https:') throw fail(400, 'Il server MCP deve usare https.');
+  if (url.username || url.password) throw fail(400, 'Non inserire credenziali nell’URL: usa il campo token.');
+  const host = url.hostname.toLowerCase();
+  if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
+    throw fail(400, 'Il server MCP deve essere raggiungibile su Internet, non su una rete locale.');
+  }
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':') || host.startsWith('[')) {
+    throw fail(400, 'Usa il nome host del server MCP, non un indirizzo IP.');
+  }
+  url.hash = '';
+  return url.toString();
+}
+
+/** Identificativo della connessione: `mcp:<slug del nome>`. */
+export function mcpProviderId(name) {
+  const slug = String(name || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 28);
+  return `mcp:${slug || 'server'}`;
+}
+
+export function isMcpProvider(provider) {
+  return String(provider || '').startsWith('mcp:');
+}
+
+/** Etichetta leggibile per cronologia e stato connessioni. */
+export function providerLabel(provider, name) {
+  const p = String(provider || '');
+  if (p === 'intervals') return 'Intervals.icu';
+  if (isMcpProvider(p)) return String(name || '').trim() || `Server MCP ${p.slice(4)}`;
+  return p || 'Sorgente';
+}
+
+/**
+ * I metadati di un server MCP (URL, strumento scelto, numero di strumenti) vivono nella
+ * colonna `scopes` della connessione, senza aggiungere colonne allo schema.
+ */
+export function encodeMcpMeta(meta = {}) {
+  const out = ['mcp'];
+  if (meta.url) out.push(`url=${meta.url}`);
+  if (meta.tool) out.push(`tool=${meta.tool}`);
+  if (Number.isFinite(Number(meta.tools)) && Number(meta.tools) > 0) out.push(`tools=${Math.round(Number(meta.tools))}`);
+  if (meta.oauth) out.push('oauth=1');
+  return out;
+}
+
+export function decodeMcpMeta(scopes) {
+  const out = { url: null, tool: null, tools: null, oauth: false };
+  (Array.isArray(scopes) ? scopes : []).forEach((entry) => {
+    const text = String(entry || '');
+    const at = text.indexOf('=');
+    if (at < 0) return;
+    const key = text.slice(0, at).trim().toLowerCase();
+    const value = text.slice(at + 1).trim();
+    if (key === 'oauth') { out.oauth = value === '1' || value === 'true'; return; }
+    if (!value) return;
+    if (key === 'url') out.url = value;
+    else if (key === 'tool') out.tool = value;
+    else if (key === 'tools') out.tools = Number(value) || null;
+  });
+  return out;
+}
+
+function jsonRpcMessage(text) {
+  try {
+    const data = JSON.parse(text);
+    return data && typeof data === 'object' ? data : null;
+  } catch { return null; }
+}
+
+/** Legge una risposta JSON-RPC sia in JSON sia in text/event-stream. */
+function parseMessage(text, contentType) {
+  const body = String(text || '').trim();
+  if (!body) return null;
+  const isSse = String(contentType || '').includes('text/event-stream') || body.startsWith('data:') || body.includes('\ndata:');
+  if (!isSse) return jsonRpcMessage(body);
+  let last = null;
+  let buffer = [];
+  const flush = () => {
+    if (!buffer.length) return;
+    const message = jsonRpcMessage(buffer.join('\n'));
+    if (message && (message.result !== undefined || message.error)) last = message;
+    buffer = [];
+  };
+  body.split(/\r?\n/).forEach((line) => {
+    if (!line.trim()) { flush(); return; }
+    if (line.startsWith('data:')) buffer.push(line.slice(5).trimStart());
+  });
+  flush();
+  return last;
+}
+
+async function rpc(url, token, payload, options = {}) {
+  const headers = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+    headers['X-API-Key'] = token;
+  }
+  if (options.sessionId) headers['Mcp-Session-Id'] = options.sessionId;
+  const fetchImpl = options.fetchImpl || globalThis.fetch;
+  if (typeof fetchImpl !== 'function') throw fail(500, 'Fetch non disponibile per chiamare il server MCP.');
+  let res = null;
+  try {
+    res = await fetchImpl(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(Number(options.timeout) || 20000)
+    });
+  } catch (err) {
+    throw fail(502, `Server MCP non raggiungibile: ${String(err?.message || err)}`);
+  }
+  const sessionId = (res.headers && typeof res.headers.get === 'function' ? res.headers.get('mcp-session-id') : '') || '';
+  const text = await res.text();
+  if (!res.ok) {
+    const parsed = jsonRpcMessage(text);
+    const detail = parsed?.error?.message || String(text || '').slice(0, 200) || res.statusText || 'errore';
+    if (res.status === 401 || res.status === 403) throw fail(401, `Il server MCP ha rifiutato il token (${res.status}). Se il server accetta solo il login OAuth, serve un token o una API key generati dal suo pannello.`);
+    throw fail(502, `Server MCP ${res.status}: ${detail}`);
+  }
+  const message = parseMessage(text, res.headers && typeof res.headers.get === 'function' ? res.headers.get('content-type') : '');
+  if (message?.error) throw fail(502, `Server MCP: ${message.error.message || 'errore JSON-RPC'}`);
+  return { result: message?.result ?? null, sessionId };
+}
+
+async function openSession(url, token, options) {
+  const init = await rpc(url, token, {
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'initialize',
+    params: { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: CLIENT_INFO }
+  }, options);
+  if (init.sessionId) {
+    await rpc(url, token, { jsonrpc: '2.0', method: 'notifications/initialized' }, { ...options, sessionId: init.sessionId }).catch(() => {});
+  }
+  return init.sessionId;
+}
+
+/** Strumenti esposti dal server MCP. */
+export async function mcpTools(url, token, options = {}) {
+  const target = normalizeMcpUrl(url);
+  const sessionId = await openSession(target, token, options);
+  const list = await rpc(target, token, { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }, { ...options, sessionId });
+  const tools = Array.isArray(list.result?.tools) ? list.result.tools : [];
+  return tools
+    .map((tool) => ({
+      name: String(tool?.name || '').trim(),
+      description: String(tool?.description || '').slice(0, 240),
+      inputSchema: tool?.inputSchema && typeof tool.inputSchema === 'object' ? tool.inputSchema : null
+    }))
+    .filter((tool) => tool.name);
+}
+
+/** Chiama uno strumento e restituisce il suo risultato MCP grezzo. */
+export async function mcpCallTool(url, token, name, args = {}, options = {}) {
+  const target = normalizeMcpUrl(url);
+  const toolName = String(name || '').trim();
+  if (!toolName) throw fail(400, 'Scegli lo strumento MCP da chiamare.');
+  const sessionId = await openSession(target, token, options);
+  const out = await rpc(target, token, {
+    jsonrpc: '2.0',
+    id: 3,
+    method: 'tools/call',
+    params: { name: toolName, arguments: args && typeof args === 'object' ? args : {} }
+  }, { ...options, sessionId });
+  if (out.result?.isError) {
+    const detail = Array.isArray(out.result.content) ? out.result.content.map((c) => c?.text).filter(Boolean).join(' ').slice(0, 200) : '';
+    throw fail(502, `Lo strumento ${toolName} ha risposto con un errore${detail ? `: ${detail}` : '.'}`);
+  }
+  return out.result;
+}
+
+/** Argomenti da passare allo strumento: solo quelli che il suo schema dichiara. */
+export function argsForTool(tool, days) {
+  const window = Math.max(1, Math.min(90, Number(days) || DEFAULT_DAYS));
+  const schema = tool?.inputSchema && typeof tool.inputSchema === 'object' ? tool.inputSchema : null;
+  const props = schema?.properties && typeof schema.properties === 'object' ? schema.properties : {};
+  const findKey = (names) => Object.keys(props).find((key) => names.includes(key.toLowerCase())) || null;
+  const daysKey = findKey(['days', 'window', 'last']);
+  if (daysKey) return { [daysKey]: window };
+  const limitKey = findKey(['limit', 'count', 'size']);
+  if (limitKey) return { [limitKey]: window };
+  const startKey = findKey(['startdate', 'start_date', 'start', 'from', 'oldest']);
+  const endKey = findKey(['enddate', 'end_date', 'end', 'to', 'newest']);
+  if (startKey && endKey) {
+    const end = new Date();
+    const start = new Date(end.getTime() - window * 86400000);
+    return { [startKey]: start.toISOString().slice(0, 10), [endKey]: end.toISOString().slice(0, 10) };
+  }
+  return {};
+}
+
+const WELLNESS_KEYS = ['sleepHours', 'sleepQuality', 'hrv', 'restingHr', 'weightKg', 'steps', 'stress', 'mood', 'fatigue', 'soreness', 'readiness', 'ctl', 'atl'];
+
+const DATE_KEYS = ['date', 'day', 'startdate', 'start_date', 'localdate', 'local_date', 'calendardate', 'calendar_date', 'timestamp', 'datetime', 'start'];
+
+const FIELD_ALIASES = {
+  sleepHours: ['sleephours', 'sleep_hours', 'sleep', 'sleepduration', 'sleep_duration', 'total_sleep', 'totalsleep', 'hours_slept', 'hoursslept', 'time_asleep', 'timeasleep', 'asleep', 'asleep_duration', 'sleep_seconds', 'sleep_secs', 'sleep_minutes', 'sleepmins'],
+  sleepQuality: ['sleepquality', 'sleep_quality', 'sleepscore', 'sleep_score'],
+  hrv: ['hrv', 'hrvrmssd', 'hrv_rmssd', 'hrvrmssdms', 'rmssd', 'hrvavg', 'hrvaverage', 'hrv_ms'],
+  restingHr: ['restinghr', 'resting_hr', 'restingheartrate', 'resting_heart_rate', 'rhr', 'resthr'],
+  weightKg: ['weightkg', 'weight_kg', 'weight', 'weight_g', 'weightgrams', 'bodymass', 'body_mass'],
+  steps: ['steps', 'stepcount', 'step_count'],
+  stress: ['stress', 'stresslevel', 'stress_level'],
+  mood: ['mood', 'moodscore', 'mood_score'],
+  fatigue: ['fatigue'],
+  soreness: ['soreness'],
+  readiness: ['readiness', 'readinessscore', 'readiness_score', 'recoveryscore', 'recovery_score', 'recovery', 'readinesslevel'],
+  ctl: ['ctl', 'fitness'],
+  atl: ['atl', 'fatigue_load']
+};
+
+const RANGES = {
+  sleepQuality: [0, 100], hrv: [5, 400], restingHr: [25, 150], steps: [0, 200000],
+  stress: [0, 100], mood: [0, 10], fatigue: [0, 10], soreness: [0, 10],
+  readiness: [0, 100], ctl: [0, 300], atl: [0, 300]
+};
+
+function lowerMap(obj) {
+  const out = new Map();
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return out;
+  Object.entries(obj).forEach(([key, value]) => out.set(String(key).toLowerCase(), value));
+  return out;
+}
+
+function findField(map, keys) {
+  for (const key of keys) {
+    if (!map.has(key)) continue;
+    const value = map.get(key);
+    if (value === null || value === undefined || value === '') continue;
+    return { key, value };
+  }
+  return null;
+}
+
+function numericValue(found, innerKeys) {
+  if (!found) return undefined;
+  const value = found.value;
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    return findField(lowerMap(value), innerKeys || ['value', 'avg', 'average', 'score', 'total'])?.value;
+  }
+  return value;
+}
+
+/** Numero entro un intervallo plausibile: fuori scala il valore resta mancante, non stimato. */
+function bounded(field, value) {
+  const n = num(value);
+  if (n === null) return null;
+  const [min, max] = RANGES[field] || [Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY];
+  const rounded = field === 'steps' || field === 'sleepQuality' || field === 'stress' ? Math.round(n) : round1(n);
+  if (rounded < min || rounded > max) return null;
+  return rounded;
+}
+
+function boundedSleep(hours) {
+  const n = num(hours);
+  if (n === null || n <= 0 || n > 24) return null;
+  return round1(n);
+}
+
+function sleepHoursFrom(found) {
+  if (!found) return null;
+  const value = found.value;
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const inner = lowerMap(value);
+    const hours = findField(inner, ['hours', 'h']);
+    if (hours) return boundedSleep(num(hours.value));
+    const minutes = findField(inner, ['minutes', 'min', 'mins']);
+    if (minutes) return boundedSleep(num(minutes.value) === null ? null : num(minutes.value) / 60);
+    const seconds = findField(inner, ['seconds', 'sec', 'secs']);
+    if (seconds) return boundedSleep(num(seconds.value) === null ? null : num(seconds.value) / 3600);
+    return null;
+  }
+  const n = num(value);
+  if (n === null || n <= 0) return null;
+  const key = found.key;
+  if (/seconds?$|_secs?$|secs$/.test(key)) return boundedSleep(n / 3600);
+  if (/minutes?$|_mins?$|mins$/.test(key)) return boundedSleep(n / 60);
+  if (/hours?$|_hrs?$|hrs$|_h$/.test(key)) return boundedSleep(n);
+  // Senza unità nel nome accettiamo solo valori già in ore: niente conversioni inventate.
+  return n <= 24 ? boundedSleep(n) : null;
+}
+
+function weightFrom(found) {
+  if (!found) return null;
+  const n = num(numericValue(found, ['value', 'kg', 'kilograms', 'weight']));
+  if (n === null || n <= 0) return null;
+  const kg = /gram|_g$|^g$/.test(found.key) ? n / 1000 : n;
+  if (kg < 20 || kg > 300) return null;
+  return round2(kg);
+}
+
+function isoDate(value) {
+  if (value === null || value === undefined || value === '') return null;
+  if (typeof value === 'number' || /^\d{10,13}$/.test(String(value).trim())) {
+    const raw = Number(value);
+    const ms = String(Math.trunc(Math.abs(raw))).length <= 10 ? raw * 1000 : raw;
+    const d = new Date(ms);
+    return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);
+  }
+  const text = String(value).trim();
+  const iso = text.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
+  const slash = text.match(/^(\d{4})\/(\d{2})\/(\d{2})/);
+  if (slash) return `${slash[1]}-${slash[2]}-${slash[3]}`;
+  return null;
+}
+
+/** Una riga di benessere da un oggetto arbitrario del server MCP, o null se non è riconoscibile. */
+export function wellnessRow(raw, source = 'mcp') {
+  const map = lowerMap(raw);
+  if (!map.size) return null;
+  const date = isoDate(findField(map, DATE_KEYS)?.value);
+  if (!date) return null;
+  const row = {
+    date,
+    sleepHours: sleepHoursFrom(findField(map, FIELD_ALIASES.sleepHours)),
+    sleepQuality: bounded('sleepQuality', numericValue(findField(map, FIELD_ALIASES.sleepQuality))),
+    hrv: bounded('hrv', numericValue(findField(map, FIELD_ALIASES.hrv), ['rmssd', 'hrv', 'avg', 'average', 'value', 'ms'])),
+    restingHr: bounded('restingHr', numericValue(findField(map, FIELD_ALIASES.restingHr))),
+    weightKg: weightFrom(findField(map, FIELD_ALIASES.weightKg)),
+    steps: bounded('steps', numericValue(findField(map, FIELD_ALIASES.steps))),
+    stress: bounded('stress', numericValue(findField(map, FIELD_ALIASES.stress))),
+    mood: bounded('mood', numericValue(findField(map, FIELD_ALIASES.mood))),
+    fatigue: bounded('fatigue', numericValue(findField(map, FIELD_ALIASES.fatigue))),
+    soreness: bounded('soreness', numericValue(findField(map, FIELD_ALIASES.soreness))),
+    readiness: bounded('readiness', numericValue(findField(map, FIELD_ALIASES.readiness))),
+    ctl: bounded('ctl', numericValue(findField(map, FIELD_ALIASES.ctl))),
+    atl: bounded('atl', numericValue(findField(map, FIELD_ALIASES.atl))),
+    source
+  };
+  if (!WELLNESS_KEYS.some((key) => row[key] !== null)) return null;
+  return row;
+}
+
+function toolPayload(result) {
+  if (!result || typeof result !== 'object') return null;
+  if (result.structuredContent && typeof result.structuredContent === 'object') return result.structuredContent;
+  const texts = Array.isArray(result.content) ? result.content.filter((item) => item && item.type === 'text' && typeof item.text === 'string') : [];
+  for (const item of texts) {
+    const parsed = jsonRpcMessage(item.text);
+    if (parsed !== null) return parsed;
+  }
+  return result;
+}
+
+function rowsArray(payload) {
+  if (Array.isArray(payload)) return payload;
+  if (!payload || typeof payload !== 'object') return [];
+  const preferred = ['data', 'days', 'results', 'entries', 'items', 'records', 'rows', 'wellness', 'daily', 'metrics', 'values', 'sleep', 'readiness', 'activities'];
+  for (const key of preferred) {
+    if (Array.isArray(payload[key])) return payload[key];
+  }
+  const firstArray = Object.values(payload).find((value) => Array.isArray(value));
+  if (firstArray) return firstArray;
+  if (payload.date || payload.day || payload.startdate || payload.start) return [payload];
+  return [];
+}
+
+/** Righe di benessere da un risultato tools/call, con il conteggio delle righe scartate. */
+export function wellnessRowsFromToolResult(result, source = 'mcp') {
+  const list = rowsArray(toolPayload(result));
+  const byDate = new Map();
+  let skipped = 0;
+  list.slice(0, MAX_ROWS * 2).forEach((raw) => {
+    const row = wellnessRow(raw, source);
+    if (!row) { skipped += 1; return; }
+    const previous = byDate.get(row.date) || { date: row.date, source };
+    WELLNESS_KEYS.forEach((key) => {
+      if (row[key] !== null) previous[key] = row[key];
+    });
+    byDate.set(row.date, previous);
+  });
+  const rows = [...byDate.values()]
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)))
+    .slice(-MAX_ROWS);
+  return { rows, skipped, total: list.length };
+}
+
+/**
+ * Sincronizza un server MCP: scopre gli strumenti, chiama quello scelto nel range richiesto
+ * e restituisce i giorni di benessere normalizzati. Errori espliciti, nessun dato inventato.
+ */
+export async function syncMcpSource({ url, token, tool, days, source, fetchImpl } = {}) {
+  const target = normalizeMcpUrl(url);
+  const toolName = String(tool || '').trim();
+  if (!toolName) throw fail(400, 'Scegli lo strumento MCP da usare per il sync.');
+  const window = Math.max(1, Math.min(90, Number(days) || DEFAULT_DAYS));
+  const tools = await mcpTools(target, token, { fetchImpl });
+  const def = tools.find((item) => item.name === toolName);
+  if (!def) throw fail(404, `Strumento MCP non trovato su questo server: ${toolName}.`);
+  const args = argsForTool(def, window);
+  const result = await mcpCallTool(target, token, toolName, args, { fetchImpl });
+  const { rows, skipped, total } = wellnessRowsFromToolResult(result, source || 'mcp');
+  if (!rows.length) {
+    throw fail(422, `Lo strumento ${toolName} ha restituito ${total} element${total === 1 ? 'o' : 'i'}, nessuno con una data e almeno un valore di benessere riconoscibile (sonno, HRV, FC a riposo, readiness).`);
+  }
+  return { fetchedAt: new Date().toISOString(), tool: toolName, days: window, args, rows, skipped, total, tools: tools.length };
+}

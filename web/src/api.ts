@@ -25,7 +25,12 @@ export async function api<T = any>(path: string, options: RequestInit = {}): Pro
   const headers: Record<string, string> = { ...(options.headers as Record<string, string> || {}) };
   if (options.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
   if (token) headers.Authorization = `Bearer ${token}`;
-  const res = await fetch(path, { credentials: 'same-origin', ...options, headers });
+  let res: Response;
+  try {
+    res = await fetch(path, { credentials: 'same-origin', ...options, headers });
+  } catch {
+    throw new Error('Connessione non disponibile: controlla la rete e riprova.');
+  }
   const data = await res.json().catch(() => null);
   if (!res.ok || (data && data.ok === false)) {
     const msg = data?.error?.message || `Errore ${res.status}`;
@@ -38,7 +43,12 @@ export async function api<T = any>(path: string, options: RequestInit = {}): Pro
 }
 
 export async function loadConfig(): Promise<Config> {
-  const res = await fetch('/api/config');
+  let res: Response;
+  try {
+    res = await fetch('/api/config');
+  } catch {
+    throw new Error('Connessione non disponibile: controlla la rete e riprova.');
+  }
   if (!res.ok) throw new Error('Configurazione non disponibile');
   return res.json();
 }
@@ -88,12 +98,19 @@ export async function exchangeNhostCallback(): Promise<boolean> {
     window.history.replaceState({}, '', '/');
     throw new Error('Verifier PKCE mancante: avvia il login da questo browser e riprova.');
   }
-  const res = await fetch('/api/auth/callback', {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ code, codeVerifier })
-  });
+  let res: Response;
+  try {
+    res = await fetch('/api/auth/callback', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code, codeVerifier })
+    });
+  } catch {
+    sessionStorage.removeItem(PKCE_VERIFIER_KEY);
+    window.history.replaceState({}, '', '/');
+    throw new Error('Connessione non disponibile durante il login: riprova.');
+  }
   const data = await res.json().catch(() => null);
   sessionStorage.removeItem(PKCE_VERIFIER_KEY);
   window.history.replaceState({}, '', '/');

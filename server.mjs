@@ -5,32 +5,45 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   initStore, upsertProfile, getMe, getState, saveState, updateProfile, saveRules,
-  listConnections, getConnection, saveConnection, touchConnection, deleteConnection, addSyncRun,
-  listIntervalsConnections, listProfiles,
+  listConnections, getConnection, saveConnection, touchConnection, deleteConnection, addSyncRun, listSyncRuns,
+  listIntervalsConnections, listMcpConnections, listProfiles,
   listAiProviders, getAiProvider, saveAiProvider, deleteAiProvider,
   listThreads, createThread, getMessages, addMessage,
   athleteLinks, createCoachInvite, acceptCoachInvite, updateConsent, revokeLink, coachRoster, getCoachAthlete,
-  createTeam, joinTeam, myTeams, exportUser, demoLogin, audit, isGraphQLMode
+  createTeam, joinTeam, myTeams, exportUser, demoLogin, audit, isGraphQLMode,
+  listAnalysisNotes, saveAnalysisNote, deleteAnalysisNote,
+  listWeekNotes, saveWeekNote, deleteWeekNote,
+  listWeekTags, saveWeekTag, deleteWeekTag
 } from './server/store.mjs';
 import { encryptSecret, decryptSecret, encryptionStatus } from './server/security.mjs';
 import { isAuthorizedCronRequest } from './server/cron-security.mjs';
 import { isJsonContentType, isSameOriginRequest, requestOrigin } from './server/http-security.mjs';
 import { withGraphQLContext, setGraphQLAccessToken, withGraphQLAdmin } from './server/nhost-graphql.mjs';
 import { syncIntervals, mergeIntervals, foodLookup, weatherLookup, intervalsActivityStreams, intervalsPushEvent, intervalsDeleteEvent } from './server/providers.mjs';
+import { syncMcpSource, mcpTools, normalizeMcpUrl, mcpProviderId, isMcpProvider, encodeMcpMeta, decodeMcpMeta, providerLabel } from './server/mcp-sources.mjs';
+import { discoverMcpOAuth, registerOAuthClient, buildAuthorizeUrl, exchangeOAuthCode, refreshOAuthToken, pkcePair, sealState, openState, serializeTokenBlob, parseTokenBlob, expiresAtFrom, tokenNeedsRefresh } from './server/mcp-oauth.mjs';
 import { buildContext, chatWithProvider, localCoach, validateProviderBase } from './server/llm.mjs';
-import { activityAnalysis, analysisSummary } from './server/analysis.mjs';
-import { buildWorkout, workoutLibrary, toIntervalsEvent, weekPlanVsActual, checkWeek, proposeWeek, gearStatus, COACH_RULES } from './server/planning.mjs';
+import { activityAnalysis, analysisSummary, compareWorkoutSteps, compareActivityInstances, earlierWorkoutInstance, completedIntervalBests, workoutIntervalPerformanceTrend, workoutCompletionConsistency, recentMedianComparison, measuredWorkoutTemplate, withPersonalRecordFlags, bestEffortTables, bestEffortRangeComparison, seasonMedianWorkPower, lowPowerSessionCount, fatigueNote, weeklyLoadBars } from './server/analysis.mjs';
+import { normalizeAnalysisActivityId, normalizeAnalysisNote, hasAnalyzedActivity } from './server/analysis-notes.mjs';
+import { normalizeWeekPeriodStart, normalizeWeekNote } from './server/week-notes.mjs';
+import { normalizeWeekTag } from './server/week-tags.mjs';
+import { buildWeekArchive, hasOlderWeekArchiveData, MAX_ARCHIVE_PAGE } from './server/week-archive.mjs';
+import { validateRecipe, validateSavedMeal, computeRecipe, recipeToDiaryEntry, savedMealFromDiary, savedMealToDiaryEntries, savedMealTotals, LIMITS } from './server/recipes.mjs';
+import { validateCheckin, upsertCheckin, recoveryTrends, latestCheckin, subjectiveTrend, SUBJECTIVE, METRICS, WINDOWS, SOURCE_LABELS } from './server/recovery.mjs';
+import { buildWorkout, workoutLibrary, toIntervalsEvent, plannedWorkoutForActivity, weekPlanVsActual, checkWeek, proposeWeek, gearStatus, COACH_RULES } from './server/planning.mjs';
 import { dailyPlan, raceStrategy, adherence, nutritionInsights, focusProgress, FOCUS_PLANS, FOODS, aroundTraining } from './server/fueling.mjs';
 import { strengthProgression, sessionVolume, normalizeSet, EXERCISES } from './server/strength.mjs';
+import { normalizeTrainingAlertPreferences, trainingAlertCandidates, weekRecapPeriod, hasWeeklyRecapAttempt, hasTrainingAlertAttempt, isStaleSending, liveEmailDeliveryAllowed } from './server/training-alerts.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.join(__dirname, 'web', 'dist');
 const PORT = Number(process.env.PORT || 8080);
 
-const NHOST_SUBDOMAIN = process.env.NHOST_SUBDOMAIN || 'rvjmvzijhcbtxsudsevy';
+const NHOST_SUBDOMAIN = process.env.NHOST_SUBDOMAIN || 'wdukfxgmwpidufhycjyd';
 const NHOST_REGION = process.env.NHOST_REGION || 'eu-central-1';
 const AUTH_URL = (process.env.NHOST_AUTH_URL || (NHOST_SUBDOMAIN ? `https://${NHOST_SUBDOMAIN}.auth.${NHOST_REGION}.nhost.run/v1` : '')).replace(/\/+$/, '');
 const APP_URL = (process.env.APP_URL || '').replace(/\/+$/, '');
+let runtimeAppOrigin = '';
 const DEMO_ENABLED = process.env.NODE_ENV !== 'production' && process.env.DEMO_MODE === 'true' && !process.env.NHOST_AUTH_URL && !process.env.NHOST_SUBDOMAIN && !process.env.NHOST_GRAPHQL_URL;
 const RESEND_API_KEY = process.env.RESEND_API_KEY || '';
 const RECAP_FROM = process.env.RECAP_FROM || 'Health Athlete AI Hub <onboarding@resend.dev>';
@@ -79,6 +92,15 @@ async function readJson(req, limit = 3 * 1024 * 1024) {
 
 function appUrlFromReq(req) {
   return APP_URL || requestOrigin(req) || 'http://localhost:8080';
+}
+function rememberRuntimeOrigin(req) {
+  const origin = requestOrigin(req);
+  if (!origin) return;
+  try {
+    const host = new URL(origin).hostname.toLowerCase();
+    const configured = APP_URL ? requestOrigin(req, APP_URL) : null;
+    if (host.endsWith('.freemilk.app') || origin === configured) runtimeAppOrigin = origin;
+  } catch { /* un origin non valido non abilita invii email reali */ }
 }
 
 function setSessionCookie(res, session) {
@@ -130,7 +152,7 @@ async function authenticate(req, res) {
   }
   if (!AUTH_URL) { const err = new Error('Nhost non configurato'); err.status = 401; throw err; }
   if (!isGraphQLMode()) { const err = new Error('Nhost GraphQL non configurato: autenticazione disattivata.'); err.status = 503; throw err; }
-  if (process.env.NODE_ENV === 'production' && !encryptionStatus().configured) { const err = new Error('TOKEN_ENCRYPTION_KEY obbligatoria in produzione.'); err.status = 503; throw err; }
+  if (process.env.NODE_ENV === 'production' && !encryptionStatus().configured) { const err = new Error('TOKEN_ENCRYPTION_KEY_OVERRIDE o TOKEN_ENCRYPTION_KEY valida obbligatoria in produzione.'); err.status = 503; throw err; }
   const encoded = cookieValue(req, SESSION_COOKIE);
   if (!encoded) return null;
   let session;
@@ -244,6 +266,7 @@ function weekRecapText(state, name) {
   ].filter((x) => x !== '').join('\n');
 }
 async function sendRecapEmail(to, subject, text) {
+  if (!liveEmailDeliveryAllowed(runtimeAppOrigin)) return { ok: true, simulated: true };
   if (!RESEND_API_KEY) return { ok: false, error: 'RESEND_API_KEY non impostata' };
   try {
     const res = await fetch('https://api.resend.com/emails', {
@@ -256,45 +279,322 @@ async function sendRecapEmail(to, subject, text) {
     return { ok: true };
   } catch (err) { return { ok: false, error: String(err.message || err) }; }
 }
+async function saveWeeklyRecapAttempt(userId, period, status, attemptedAt) {
+  const state = await getState(userId);
+  state.trainingAlerts = { ...(state.trainingAlerts || {}), weeklyRecap: { period, status, attemptedAt } };
+  await saveState(userId, state);
+}
+async function saveTrainingAlertAttempt(userId, key, status, attemptedAt) {
+  const state = await getState(userId);
+  const deliveries = Array.isArray(state.trainingAlerts?.deliveries) ? state.trainingAlerts.deliveries : [];
+  state.trainingAlerts = {
+    ...(state.trainingAlerts || {}),
+    deliveries: [...deliveries.filter((item) => item.key !== key), { key, status, attemptedAt }].slice(-60)
+  };
+  await saveState(userId, state);
+}
+function trainingAlertEmail(profile, candidate) {
+  const name = profile.displayName || 'Atleta';
+  if (candidate.type === 'hard-workout') {
+    const lines = candidate.workouts.map((event) => `- ${event.startTime ? `${event.startTime} · ` : ''}${event.name || 'Seduta'} · carico ${Math.round(Number(event.load))}`);
+    return {
+      subject: `Allenamento intenso domani · ${candidate.date}`,
+      text: [`Ciao ${name},`, '', `Domani (${candidate.date}) hai in programma una o più sedute dure:`, ...lines, '', 'Promemoria informativo: adatta il piano alle tue sensazioni e al recupero.'].join('\n')
+    };
+  }
+  const source = candidate.readiness.source === 'intervals' ? 'Intervals' : 'stima locale';
+  return {
+    subject: `Readiness bassa · ${candidate.date}`,
+    text: [`Ciao ${name},`, '', `L’ultimo readiness disponibile è ${candidate.readiness.score}/100 (${source}, dato del ${candidate.readiness.date}), sotto la soglia di 55.`, 'Valuta come ti senti prima di allenarti. Questo avviso è informativo e non costituisce un parere medico.'].join('\n')
+  };
+}
+const SYNC_INCREMENTAL_DAYS = 21;
+function syncOldestFrom(lastSyncAt) {
+  const base = lastSyncAt ? new Date(lastSyncAt) : null;
+  const ref = base && !Number.isNaN(base.getTime()) ? base : new Date();
+  const d = new Date(ref.getTime() - SYNC_INCREMENTAL_DAYS * 86400000);
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+}
+function resourceErrorList(resources) {
+  return (resources || []).map((r) => `${r.resource}: ${r.error}`).join('; ');
+}
+/** Esegue un sync Intervals.icu e registra l'esecuzione. Incrementale e idempotente. */
+async function runIntervalsSync(userId, athleteRef, apiKey, options = {}) {
+  const trigger = options.trigger === 'scheduled' ? 'scheduled' : 'manual';
+  const startedAt = new Date().toISOString();
+  const conn = await getConnection(userId, 'intervals');
+  const oldest = options.full ? null : (options.retryOf || syncOldestFrom(conn?.lastSyncAt));
+  try {
+    const data = await syncIntervals(athleteRef, apiKey, oldest ? { oldest } : {});
+    const st = await getState(userId);
+    const { state: merged, counts } = await mergeIntervals(st, data);
+    await saveState(userId, merged);
+    const resources = Object.entries(data.resources || {}).map(([resource, r]) => ({
+      resource, ok: !!r.ok, imported: r.imported || 0, error: r.error || null
+    }));
+    const failed = resources.filter((r) => !r.ok);
+    const status = failed.length === 0 ? 'ok' : (failed.length === resources.length ? 'error' : 'partial');
+    await touchConnection(userId, 'intervals', {
+      status: status === 'error' ? 'error' : 'connected',
+      lastSyncAt: data.fetchedAt,
+      lastError: failed.length ? resourceErrorList(failed) : null
+    });
+    const runId = await addSyncRun(userId, 'intervals', status, {
+      wellness: counts?.wellness?.added ?? data.wellness.length,
+      activities: counts?.activities?.added ?? data.activities.length,
+      events: counts?.events?.added ?? data.events.length
+    }, failed.length ? resourceErrorList(failed) : null, {
+      startedAt,
+      trigger,
+      range: data.range,
+      resources
+    });
+    return { ok: true, runId, status, trigger, state: merged, counts, range: data.range, resources, fetchedAt: data.fetchedAt };
+  } catch (err) {
+    const message = String(err.message || err);
+    await touchConnection(userId, 'intervals', { status: 'error', lastError: message }).catch(() => {});
+    const runId = await addSyncRun(userId, 'intervals', 'error', {}, message, {
+      startedAt,
+      trigger,
+      resources: options.retryOf ? [{ resource: 'intervals', ok: false, imported: 0, error: message }] : undefined
+    });
+    return { ok: false, runId, status: 'error', trigger, error: message };
+  }
+}
+/** Sorgenti MCP collegate, con URL e strumento scelti (letti dalla colonna scopes). */
+async function mcpSources(userId) {
+  const conns = (await listConnections(userId)).filter((c) => isMcpProvider(c.provider));
+  const out = [];
+  for (const conn of conns) {
+    const full = await getConnection(userId, conn.provider);
+    const meta = decodeMcpMeta(full?.scopes || conn.scopes);
+    out.push({
+      provider: conn.provider,
+      label: providerLabel(conn.provider, conn.athleteRef),
+      url: meta.url,
+      tool: meta.tool,
+      tools: meta.tools,
+      oauth: meta.oauth === true,
+      status: conn.status,
+      lastSyncAt: conn.lastSyncAt,
+      lastError: conn.lastError
+    });
+  }
+  return out;
+}
+/** Riscrive il solo segreto (token semplice o blob OAuth) conservando gli altri campi. */
+async function saveMcpCredential(userId, provider, conn, secret) {
+  await saveConnection(userId, provider, {
+    category: conn.category || 'recovery',
+    authType: conn.authType || 'bearer',
+    athleteRef: conn.athleteRef || providerLabel(provider),
+    encryptedSecret: encryptSecret(secret),
+    encryptedToken: conn.encryptedToken || null,
+    encryptedRefresh: conn.encryptedRefresh || null,
+    scopes: conn.scopes || [],
+    status: conn.status || 'connected',
+    lastSyncAt: conn.lastSyncAt || null,
+    lastError: conn.lastError || null
+  });
+}
+/** Strumento MCP più adatto al benessere quando l'utente non ne sceglie uno. */
+function defaultMcpTool(tools) {
+  const preferred = /sleep|health|readiness|recovery|wellness|stats|daily|summary/i;
+  return ((Array.isArray(tools) ? tools : []).find((tool) => preferred.test(tool.name)) || tools?.[0])?.name || null;
+}
+/** Access token valido per la sorgente, rinnovandolo se è OAuth e sta per scadere. */
+async function mcpAccessToken(userId, provider, conn, stored) {
+  if (!stored) return null;
+  if (stored.kind !== 'oauth') return stored.accessToken;
+  if (!tokenNeedsRefresh(stored) || !stored.refreshToken) return stored.accessToken;
+  const fresh = await refreshOAuthToken({
+    tokenEndpoint: stored.tokenEndpoint, refreshToken: stored.refreshToken,
+    clientId: stored.clientId, clientSecret: stored.clientSecret, resource: stored.resource
+  });
+  const next = {
+    ...stored,
+    accessToken: fresh.accessToken,
+    refreshToken: fresh.refreshToken || stored.refreshToken,
+    expiresAt: expiresAtFrom(fresh.expiresIn)
+  };
+  await saveMcpCredential(userId, provider, conn, serializeTokenBlob(next));
+  return next.accessToken;
+}
+/** Esegue un sync da un server MCP e registra l'esecuzione come quelle di Intervals.icu. */
+async function runMcpSync(userId, provider, options = {}) {
+  const trigger = options.trigger === 'scheduled' ? 'scheduled' : 'manual';
+  const startedAt = new Date().toISOString();
+  const conn = await getConnection(userId, provider);
+  const label = providerLabel(provider, conn?.athleteRef);
+  const meta = decodeMcpMeta(conn?.scopes);
+  const tool = String(options.tool || meta.tool || '').trim();
+  const recordError = async (message) => {
+    await touchConnection(userId, provider, { status: 'error', lastError: message }).catch(() => {});
+    const runId = await addSyncRun(userId, provider, 'error', {}, message, {
+      startedAt,
+      trigger,
+      resources: [{ resource: tool || label, ok: false, imported: 0, error: message }]
+    });
+    return { ok: false, runId, status: 'error', trigger, error: message };
+  };
+  if (!conn) return { ok: false, status: 'error', error: 'Sorgente MCP non collegata: aggiungila da Integrazioni.' };
+  if (!meta.url) return await recordError('URL del server MCP mancante: ricollega la sorgente.');
+  if (!tool) return await recordError('Nessuno strumento MCP scelto: apri Integrazioni e scegli quale usare per il sync.');
+  try {
+    const stored = parseTokenBlob(decryptSecret(conn.encryptedSecret));
+    let token = await mcpAccessToken(userId, provider, conn, stored);
+    let data = null;
+    try {
+      data = await syncMcpSource({ url: meta.url, token, tool, days: options.days, source: provider });
+    } catch (err) {
+      // Un 401 con refresh token disponibile significa token scaduto: si rinnova e si riprova una volta.
+      if (err?.status !== 401 || stored?.kind !== 'oauth' || !stored.refreshToken) throw err;
+      const refreshed = await refreshOAuthToken({
+        tokenEndpoint: stored.tokenEndpoint, refreshToken: stored.refreshToken,
+        clientId: stored.clientId, clientSecret: stored.clientSecret, resource: stored.resource
+      });
+      const next = { ...stored, accessToken: refreshed.accessToken, refreshToken: refreshed.refreshToken || stored.refreshToken, expiresAt: expiresAtFrom(refreshed.expiresIn) };
+      await saveMcpCredential(userId, provider, conn, serializeTokenBlob(next));
+      token = next.accessToken;
+      data = await syncMcpSource({ url: meta.url, token, tool, days: options.days, source: provider });
+    }
+    const st = await getState(userId);
+    const { state: merged, counts } = await mergeIntervals(st, { fetchedAt: data.fetchedAt, wellness: data.rows, activities: [], events: [] });
+    await saveState(userId, merged);
+    const added = counts?.wellness?.added ?? data.rows.length;
+    const range = { wellness: { oldest: String(data.rows[0]?.date || ''), newest: String(data.rows[data.rows.length - 1]?.date || '') } };
+    await touchConnection(userId, provider, { status: 'connected', lastSyncAt: data.fetchedAt, lastError: null });
+    const runId = await addSyncRun(userId, provider, 'ok', { wellness: added }, null, {
+      startedAt,
+      trigger,
+      range,
+      resources: [{ resource: tool, ok: true, imported: data.rows.length, error: null }]
+    });
+    return { ok: true, runId, status: 'ok', trigger, state: merged, counts, range, rows: data.rows.length, skipped: data.skipped, tool };
+  } catch (err) {
+    return await recordError(String(err?.message || err));
+  }
+}
+/** Chiave e sigillo dello state OAuth: viaggia nel browser, quindi cifrato e autenticato. */
+function oauthStateKey() {
+  return crypto.createHash('sha256').update(`hah-mcp-oauth:${MCP_SECRET}`).digest();
+}
+function sealOAuthState(payload) {
+  return sealState({ ...payload, ts: Date.now() }, oauthStateKey());
+}
+function openOAuthState(state) {
+  return openState(state, oauthStateKey());
+}
+function oauthRedirectUri(req) {
+  return `${appUrlFromReq(req).replace(/\/+$/, '')}/api/connections/mcp/oauth/callback`;
+}
+
 async function runNightly() {
   if (!isGraphQLMode()) return { skipped: 'database', synced: 0, errors: 0 };
   const conns = await listIntervalsConnections();
   const out = { synced: 0, errors: 0 };
   for (const conn of conns) {
+    const apiKey = decryptSecret(conn.encryptedSecret);
+    if (!apiKey || !conn.athleteRef) continue;
+    const r = await runIntervalsSync(conn.userId, conn.athleteRef, apiKey, { trigger: 'scheduled' });
+    if (r.ok) out.synced += 1;
+    if (!r.ok || r.status !== 'ok') out.errors += 1;
+  }
+  const mcpConns = await listMcpConnections();
+  for (const conn of mcpConns) {
+    const r = await runMcpSync(conn.userId, conn.provider, { trigger: 'scheduled' });
+    if (r.ok) out.synced += 1;
+    if (!r.ok || r.status !== 'ok') out.errors += 1;
+  }
+  return out;
+}
+let weeklyRecapRun = null;
+function runWeeklyRecap() {
+  if (weeklyRecapRun) return weeklyRecapRun;
+  weeklyRecapRun = executeWeeklyRecap().finally(() => { weeklyRecapRun = null; });
+  return weeklyRecapRun;
+}
+async function executeWeeklyRecap() {
+  if (!isGraphQLMode()) return { skipped: 'database', sent: 0, simulated: 0, failed: 0, skippedUsers: 0 };
+  const profiles = await listProfiles();
+  const period = weekRecapPeriod();
+  const out = { sent: 0, simulated: 0, failed: 0, skippedUsers: 0 };
+  for (const profile of profiles) {
+    let attemptedAt = null;
     try {
-      const apiKey = decryptSecret(conn.encryptedSecret);
-      if (!apiKey || !conn.athleteRef) continue;
-      const data = await syncIntervals(conn.athleteRef, apiKey);
-      const st = await getState(conn.userId);
-      const merged = await mergeIntervals(st, data);
-      await saveState(conn.userId, merged);
-      await touchConnection(conn.userId, 'intervals', { status: 'connected', lastSyncAt: data.fetchedAt, lastError: data.errors.length ? data.errors.join('; ') : null });
-      await addSyncRun(conn.userId, 'intervals', data.errors.length ? 'partial' : 'ok', { wellness: data.wellness.length, activities: data.activities.length, events: data.events.length }, data.errors.join('; ') || null);
-      out.synced += 1;
-      if (data.errors.length) out.errors += 1;
-    } catch (err) {
-      out.errors += 1;
-      await touchConnection(conn.userId, 'intervals', { status: 'error', lastError: String(err.message || err) }).catch(() => {});
+      let state = await getState(profile.id);
+      if (!normalizeTrainingAlertPreferences(state.preferences?.trainingAlerts).weeklyRecap) {
+        out.skippedUsers += 1;
+        continue;
+      }
+      const previous = state.trainingAlerts?.weeklyRecap;
+      if (previous?.period === period) {
+        if (hasWeeklyRecapAttempt(previous, period)) out.skippedUsers += 1;
+        else if (isStaleSending(previous)) {
+          await saveWeeklyRecapAttempt(profile.id, period, 'failed', previous.attemptedAt);
+          out.failed += 1;
+        }
+        continue;
+      }
+      attemptedAt = new Date().toISOString();
+      await saveWeeklyRecapAttempt(profile.id, period, 'sending', attemptedAt);
+      const result = profile.email
+        ? await sendRecapEmail(profile.email, 'Health Athlete AI Hub — recap settimana', weekRecapText(state, profile.displayName))
+        : { ok: false };
+      await saveWeeklyRecapAttempt(profile.id, period, result.simulated ? 'simulated' : result.ok ? 'sent' : 'failed', attemptedAt);
+      if (result.simulated) out.simulated += 1;
+      else if (result.ok) out.sent += 1;
+      else out.failed += 1;
+    } catch {
+      out.failed += 1;
+      if (attemptedAt) await saveWeeklyRecapAttempt(profile.id, period, 'failed', attemptedAt).catch(() => {});
     }
   }
   return out;
 }
-async function runWeeklyRecap() {
-  if (!isGraphQLMode()) return { skipped: 'database', sent: 0, failed: 0 };
-  if (!RESEND_API_KEY) return { skipped: 'resend', sent: 0, failed: 0 };
+let trainingAlertsRun = null;
+function runTrainingAlerts() {
+  if (trainingAlertsRun) return trainingAlertsRun;
+  trainingAlertsRun = executeTrainingAlerts().finally(() => { trainingAlertsRun = null; });
+  return trainingAlertsRun;
+}
+async function executeTrainingAlerts() {
+  if (!isGraphQLMode()) return { skipped: 'database', sent: 0, simulated: 0, failed: 0, skippedUsers: 0 };
   const profiles = await listProfiles();
-  const out = { sent: 0, failed: 0 };
-  for (const p of profiles) {
-    if (!p.email) continue;
+  const out = { sent: 0, simulated: 0, failed: 0, skippedUsers: 0 };
+  for (const profile of profiles) {
     try {
-      const st = await getState(p.id);
-      const r = await sendRecapEmail(p.email, 'Health Athlete AI Hub — recap settimana', weekRecapText(st, p.displayName));
-      if (r.ok) out.sent += 1; else out.failed += 1;
+      let state = await getState(profile.id);
+      const candidates = trainingAlertCandidates(state);
+      let eligible = false;
+      for (const candidate of candidates) {
+        const preference = candidate.type === 'hard-workout' ? 'hardWorkoutReminder' : 'lowReadiness';
+        state = await getState(profile.id);
+        if (!normalizeTrainingAlertPreferences(state.preferences?.trainingAlerts)[preference]) continue;
+        eligible = true;
+        const deliveries = Array.isArray(state.trainingAlerts?.deliveries) ? state.trainingAlerts.deliveries : [];
+        const previous = deliveries.find((item) => item.key === candidate.key);
+        if (previous && isStaleSending(previous)) {
+          await saveTrainingAlertAttempt(profile.id, candidate.key, 'failed', previous.attemptedAt);
+          out.failed += 1;
+          continue;
+        }
+        if (hasTrainingAlertAttempt(deliveries, candidate.key)) continue;
+        const attemptedAt = new Date().toISOString();
+        await saveTrainingAlertAttempt(profile.id, candidate.key, 'sending', attemptedAt);
+        const email = trainingAlertEmail(profile, candidate);
+        const result = profile.email ? await sendRecapEmail(profile.email, email.subject, email.text) : { ok: false };
+        await saveTrainingAlertAttempt(profile.id, candidate.key, result.simulated ? 'simulated' : result.ok ? 'sent' : 'failed', attemptedAt);
+        if (result.simulated) out.simulated += 1;
+        else if (result.ok) out.sent += 1;
+        else out.failed += 1;
+      }
+      if (!eligible) out.skippedUsers += 1;
     } catch { out.failed += 1; }
   }
   return out;
 }
-const MCP_SECRET = process.env.MCP_TOKEN_SECRET || process.env.TOKEN_ENCRYPTION_KEY || crypto.randomBytes(32).toString('hex');
+const MCP_SECRET = process.env.MCP_TOKEN_SECRET || process.env.TOKEN_ENCRYPTION_KEY_OVERRIDE || process.env.TOKEN_ENCRYPTION_KEY || crypto.randomBytes(32).toString('hex');
 function mcpKey() {
   return crypto.createHash('sha256').update(`hah-mcp:${MCP_SECRET}`).digest();
 }
@@ -449,7 +749,7 @@ async function handleRequest(req, res) {
   if (p === '/api/auth/callback' && method === 'POST') {
     if (!AUTH_URL) return sendError(res, 503, 'auth_config', 'Nhost Auth non configurato.');
     if (!isGraphQLMode()) return sendError(res, 503, 'graphql', 'Nhost GraphQL non configurato: autenticazione disattivata.');
-    if (process.env.NODE_ENV === 'production' && !encryptionStatus().configured) return sendError(res, 503, 'encryption', 'TOKEN_ENCRYPTION_KEY obbligatoria in produzione.');
+    if (process.env.NODE_ENV === 'production' && !encryptionStatus().configured) return sendError(res, 503, 'encryption', 'TOKEN_ENCRYPTION_KEY_OVERRIDE o TOKEN_ENCRYPTION_KEY valida obbligatoria in produzione.');
     const body = await readJson(req, 16 * 1024);
     const code = typeof body.code === 'string' ? body.code : '';
     const codeVerifier = typeof body.codeVerifier === 'string' ? body.codeVerifier : '';
@@ -501,8 +801,9 @@ async function handleRequest(req, res) {
     }
     if (!isAuthorizedCronRequest(req, process.env.CRON_SECRET)) return sendError(res, 403, 'cron', 'Chiave cron non valida.');
     const nightly = await withGraphQLAdmin(() => runNightly());
+    const alerts = await withGraphQLAdmin(() => runTrainingAlerts());
     const weekly = url.searchParams.get('weekly') === '1' ? await withGraphQLAdmin(() => runWeeklyRecap()) : null;
-    return sendJson(res, 200, { ok: true, nightly, weekly });
+    return sendJson(res, 200, { ok: true, nightly, alerts, weekly });
   }
 
   let user = null;
@@ -529,6 +830,22 @@ async function handleRequest(req, res) {
     }
     return sendJson(res, 200, { ok: true, ...(await getMe(user.id)) });
   }
+  if (p === '/api/training-alerts/preferences' && method === 'PUT') {
+    const body = await readJson(req, 8 * 1024);
+    const input = body.preferences;
+    const keys = ['weeklyRecap', 'hardWorkoutReminder', 'lowReadiness'];
+    if (!input || typeof input !== 'object' || Array.isArray(input) || keys.some((key) => typeof input[key] !== 'boolean')) {
+      return sendError(res, 400, 'preferences', 'Preferenze degli avvisi non valide.');
+    }
+    const state = await getState(user.id);
+    state.preferences = {
+      ...(state.preferences || {}),
+      trainingAlerts: normalizeTrainingAlertPreferences(input),
+      trainingAlertsUpdatedAt: new Date().toISOString()
+    };
+    await saveState(user.id, state);
+    return sendJson(res, 200, { ok: true, state });
+  }
   if (p === '/api/state' && method === 'GET') return sendJson(res, 200, { ok: true, state: await getState(user.id) });
   if (p === '/api/state' && method === 'PUT') {
     const body = await readJson(req);
@@ -545,43 +862,175 @@ async function handleRequest(req, res) {
     const apiKey = String(body.apiKey || '').trim();
     if (!athleteId || !apiKey) return sendError(res, 400, 'missing', 'Inserisci Athlete ID e API key di Intervals.icu.');
     if (athleteId.length > 64 || !/^[A-Za-z0-9_.-]+$/.test(athleteId)) return sendError(res, 400, 'bad_athlete', 'Athlete ID non valido.');
-    try {
-      const data = await syncIntervals(athleteId, apiKey);
-      const st = await getState(user.id);
-      const merged = await mergeIntervals(st, data);
-      await saveState(user.id, merged);
-      const conn = await saveConnection(user.id, 'intervals', {
-        category: 'training', authType: 'api_key', athleteRef: athleteId,
-        encryptedSecret: encryptSecret(apiKey), encryptedToken: null, encryptedRefresh: null,
-        scopes: ['wellness', 'activities', 'calendar'], status: 'connected',
-        lastSyncAt: data.fetchedAt, lastError: data.errors.length ? data.errors.join('; ') : null
-      });
-      await addSyncRun(user.id, 'intervals', data.errors.length ? 'partial' : 'ok', { wellness: data.wellness.length, activities: data.activities.length, events: data.events.length }, data.errors.join('; ') || null);
-      await audit(user.id, 'connection.sync', 'intervals', conn?.id, { activities: data.activities.length });
-      return sendJson(res, 200, { ok: true, connection: conn, state: merged, errors: data.errors });
-    } catch (err) {
-      const status = err.status === 401 || err.status === 403 ? 400 : 502;
-      return sendError(res, status, 'intervals', err.message || 'Sync Intervals.icu non riuscita.');
-    }
+    const result = await runIntervalsSync(user.id, athleteId, apiKey, { full: true, trigger: 'manual' });
+    if (!result.ok) return sendError(res, 502, 'intervals', result.error || 'Sync Intervals.icu non riuscita.');
+    const conn = await saveConnection(user.id, 'intervals', {
+      category: 'training', authType: 'api_key', athleteRef: athleteId,
+      encryptedSecret: encryptSecret(apiKey), encryptedToken: null, encryptedRefresh: null,
+      scopes: ['wellness', 'activities', 'calendar'], status: 'connected',
+      lastSyncAt: result.fetchedAt, lastError: result.resources.filter((r) => !r.ok).length ? result.resources.filter((r) => !r.ok).map((r) => `${r.resource}: ${r.error}`).join('; ') : null
+    });
+    await audit(user.id, 'connection.sync', 'intervals', conn?.id, { activities: result.counts?.activities?.added ?? 0 });
+    return sendJson(res, 200, { ok: true, connection: conn, state: result.state, errors: result.resources.filter((r) => !r.ok).map((r) => `${r.resource}: ${r.error}`), status: result.status, counts: result.counts, runId: result.runId });
   }
   if (p === '/api/connections/intervals/sync' && method === 'POST') {
     const conn = await getConnection(user.id, 'intervals');
     if (!conn) return sendError(res, 404, 'not_found', 'Collega prima Intervals.icu.');
     if (conn.demo) return sendJson(res, 200, { ok: true, demo: true, state: await getState(user.id) });
+    const body = await readJson(req, 8 * 1024).catch(() => ({}));
     const apiKey = decryptSecret(conn.encryptedSecret);
     if (!apiKey) return sendError(res, 400, 'secret', 'API key non leggibile: ricollega Intervals.icu.');
+    const full = body?.full === true;
+    const result = await runIntervalsSync(user.id, conn.athleteRef, apiKey, { full, trigger: 'manual' });
+    if (!result.ok) return sendError(res, 502, 'intervals', result.error || 'Sync Intervals.icu non riuscita.');
+    return sendJson(res, 200, { ok: true, state: result.state, errors: result.resources.filter((r) => !r.ok).map((r) => `${r.resource}: ${r.error}`), fetchedAt: result.fetchedAt, counts: result.counts, range: result.range, status: result.status, runId: result.runId });
+  }
+  if (p === '/api/connections/mcp/oauth/start' && method === 'POST') {
+    const body = await readJson(req);
+    const name = String(body.name || '').trim().slice(0, 60);
+    let target = '';
+    try { target = normalizeMcpUrl(body.url); } catch (err) { return sendError(res, err.status || 400, 'url', err.message); }
+    if (!name) return sendError(res, 400, 'name', 'Dai un nome alla sorgente MCP.');
+    const redirectUri = oauthRedirectUri(req);
     try {
-      const data = await syncIntervals(conn.athleteRef, apiKey);
-      const st = await getState(user.id);
-      const merged = await mergeIntervals(st, data);
-      await saveState(user.id, merged);
-      await touchConnection(user.id, 'intervals', { status: 'connected', lastSyncAt: data.fetchedAt, lastError: data.errors.length ? data.errors.join('; ') : null });
-      await addSyncRun(user.id, 'intervals', data.errors.length ? 'partial' : 'ok', { wellness: data.wellness.length, activities: data.activities.length, events: data.events.length }, data.errors.join('; ') || null);
-      return sendJson(res, 200, { ok: true, state: merged, errors: data.errors, fetchedAt: data.fetchedAt });
+      const meta = await discoverMcpOAuth(target);
+      const client = await registerOAuthClient({ registrationEndpoint: meta.registrationEndpoint, clientName: 'Health Athlete AI Hub', redirectUri });
+      const { verifier, challenge } = pkcePair();
+      const state = sealOAuthState({
+        uid: user.id, n: name, u: meta.resource, v: verifier, ci: client.clientId, cs: client.clientSecret || null,
+        te: meta.tokenEndpoint, rs: meta.resource
+      });
+      const authorizeUrl = buildAuthorizeUrl({
+        authorizationEndpoint: meta.authorizationEndpoint, clientId: client.clientId,
+        redirectUri, challenge, state, resource: meta.resource
+      });
+      await audit(user.id, 'connection.oauth.start', mcpProviderId(name), null, { url: meta.resource, issuer: meta.issuer });
+      return sendJson(res, 200, { ok: true, authorizeUrl, redirectUri });
     } catch (err) {
-      await touchConnection(user.id, 'intervals', { status: 'error', lastError: String(err.message || err) });
-      return sendError(res, 502, 'intervals', err.message || 'Sync Intervals.icu non riuscita.');
+      return sendError(res, err.status || 502, 'oauth', err.message || 'OAuth non disponibile per questo server MCP.');
     }
+  }
+  if (p === '/api/connections/mcp/oauth/callback' && method === 'GET') {
+    const redirect = (query) => { res.writeHead(302, { Location: `/?${query}`, 'Cache-Control': 'no-store' }); res.end(); };
+    const state = openOAuthState(url.searchParams.get('state'));
+    if (!state) return redirect('mcp=error&reason=state');
+    if (state.uid && state.uid !== user.id) return redirect('mcp=error&reason=user');
+    if (url.searchParams.get('error')) return redirect(`mcp=error&reason=${encodeURIComponent(String(url.searchParams.get('error')).slice(0, 60))}`);
+    const code = String(url.searchParams.get('code') || '');
+    if (!code) return redirect('mcp=error&reason=code');
+    const redirectUri = oauthRedirectUri(req);
+    try {
+      const token = await exchangeOAuthCode({
+        tokenEndpoint: state.te, code, redirectUri,
+        verifier: state.v, clientId: state.ci, clientSecret: state.cs, resource: state.rs
+      });
+      const tools = await mcpTools(state.u, token.accessToken).catch(() => []);
+      const tool = defaultMcpTool(tools);
+      const provider = mcpProviderId(state.n);
+      await saveConnection(user.id, provider, {
+        category: 'recovery', authType: 'oauth', athleteRef: state.n,
+        encryptedSecret: encryptSecret(serializeTokenBlob({
+          accessToken: token.accessToken, refreshToken: token.refreshToken,
+          clientId: state.ci, clientSecret: state.cs || null,
+          tokenEndpoint: state.te, resource: state.rs, expiresAt: expiresAtFrom(token.expiresIn)
+        })),
+        encryptedToken: null, encryptedRefresh: null,
+        scopes: encodeMcpMeta({ url: state.u, tool, tools: tools.length, oauth: true }),
+        status: 'connected', lastSyncAt: null, lastError: null
+      });
+      await audit(user.id, 'connection.oauth.linked', provider, null, { tools: tools.length, tool });
+      if (tool) await runMcpSync(user.id, provider, { tool, trigger: 'manual' });
+      return redirect(`mcp=connected&source=${encodeURIComponent(state.n)}`);
+    } catch (err) {
+      const reason = String(err?.message || err).slice(0, 110);
+      await audit(user.id, 'connection.oauth.failed', mcpProviderId(state.n), null, { reason });
+      return redirect(`mcp=error&reason=${encodeURIComponent(reason)}`);
+    }
+  }
+  if (p === '/api/connections/mcp' && method === 'GET') {
+    return sendJson(res, 200, { ok: true, sources: await mcpSources(user.id) });
+  }
+  if (p === '/api/connections/mcp/tools' && method === 'POST') {
+    const body = await readJson(req);
+    try {
+      const tools = await mcpTools(normalizeMcpUrl(body.url), String(body.token || '').trim());
+      if (!tools.length) return sendError(res, 422, 'tools', 'Il server MCP non espone strumenti.');
+      return sendJson(res, 200, { ok: true, tools });
+    } catch (err) {
+      return sendError(res, err.status || 502, 'mcp', err.message || 'Server MCP non raggiungibile.');
+    }
+  }
+  if (p === '/api/connections/mcp' && method === 'POST') {
+    const body = await readJson(req);
+    const name = String(body.name || '').trim().slice(0, 60);
+    const token = String(body.token || '').trim().slice(0, 4000);
+    let url = '';
+    try { url = normalizeMcpUrl(body.url); } catch (err) { return sendError(res, err.status || 400, 'url', err.message); }
+    if (!name) return sendError(res, 400, 'name', 'Dai un nome alla sorgente MCP.');
+    const provider = mcpProviderId(name);
+    const existing = await getConnection(user.id, provider);
+    if (existing && decodeMcpMeta(existing.scopes).url && decodeMcpMeta(existing.scopes).url !== url) {
+      return sendError(res, 409, 'duplicate', 'Esiste già una sorgente con questo nome e un altro URL: scegli un nome diverso.');
+    }
+    let tools = [];
+    try {
+      tools = await mcpTools(url, token);
+    } catch (err) {
+      return sendError(res, err.status || 502, 'mcp', err.message || 'Server MCP non raggiungibile.');
+    }
+    if (!tools.length) return sendError(res, 422, 'tools', 'Il server MCP non espone strumenti.');
+    const requested = String(body.tool || '').trim();
+    const tool = requested || tools[0].name;
+    if (!tools.some((item) => item.name === tool)) return sendError(res, 400, 'tool', `Strumento non disponibile su questo server: ${tool}.`);
+    await saveConnection(user.id, provider, {
+      category: 'recovery', authType: 'bearer', athleteRef: name,
+      encryptedSecret: encryptSecret(token), encryptedToken: null, encryptedRefresh: null,
+      scopes: encodeMcpMeta({ url, tool, tools: tools.length }), status: 'connected', lastSyncAt: null, lastError: null
+    });
+    const result = await runMcpSync(user.id, provider, { tool, trigger: 'manual' });
+    await audit(user.id, 'connection.sync', provider, null, { wellness: result.counts?.wellness?.added ?? 0 });
+    return sendJson(res, 200, {
+      ok: true, status: result.status, error: result.error || null, tools, tool,
+      source: { provider, label: name, url, tool, tools: tools.length, status: result.ok ? 'connected' : 'error', lastSyncAt: result.ok ? new Date().toISOString() : null, lastError: result.error || null },
+      state: result.state || null, counts: result.counts || null, rows: result.rows ?? 0, skipped: result.skipped ?? 0, runId: result.runId || null
+    });
+  }
+  if (p === '/api/connections/mcp/sync' && method === 'POST') {
+    const body = await readJson(req, 8 * 1024).catch(() => ({}));
+    const provider = String(body?.provider || '').trim();
+    if (!isMcpProvider(provider)) return sendError(res, 400, 'provider', 'Indica la sorgente MCP da sincronizzare.');
+    if (!(await getConnection(user.id, provider))) return sendError(res, 404, 'not_found', 'Sorgente MCP non collegata.');
+    const result = await runMcpSync(user.id, provider, { tool: body?.tool, trigger: 'manual' });
+    if (!result.ok) return sendJson(res, 200, { ok: true, status: 'error', error: result.error, runId: result.runId || null });
+    return sendJson(res, 200, { ok: true, state: result.state, status: result.status, counts: result.counts, range: result.range, rows: result.rows, skipped: result.skipped, runId: result.runId });
+  }
+  if ((p === '/api/connections/sync-runs' || p === '/api/connections/intervals/sync-runs') && method === 'GET') {
+    const limit = Number(url.searchParams.get('limit')) || 12;
+    const runs = await listSyncRuns(user.id, limit);
+    const conns = await listConnections(user.id);
+    const labels = new Map(conns.map((c) => [c.provider, c.athleteRef]));
+    return sendJson(res, 200, { ok: true, runs: runs.map((run) => ({ ...run, providerLabel: providerLabel(run.provider, labels.get(run.provider)) })) });
+  }
+  if ((p === '/api/connections/sync-runs/retry' || p === '/api/connections/intervals/sync-runs/retry') && method === 'POST') {
+    const body = await readJson(req, 8 * 1024).catch(() => ({}));
+    const runs = await listSyncRuns(user.id, 50);
+    const target = runs.find((r) => r.id === String(body?.runId || ''));
+    if (!target) return sendError(res, 404, 'run_not_found', 'Esecuzione non trovata nella cronologia.');
+    if (target.status === 'ok') return sendError(res, 400, 'not_failed', 'Questa esecuzione è già riuscita: non serve ritentarla.');
+    if (isMcpProvider(target.provider)) {
+      const result = await runMcpSync(user.id, target.provider, { trigger: 'manual' });
+      if (!result.ok) return sendJson(res, 200, { ok: true, status: 'error', error: result.error, runId: result.runId || null, retriedRunId: target.id });
+      return sendJson(res, 200, { ok: true, state: result.state, status: result.status, counts: result.counts, range: result.range, runId: result.runId, retriedRunId: target.id });
+    }
+    const conn = await getConnection(user.id, target.provider);
+    if (!conn) return sendError(res, 404, 'not_found', 'Collega prima Intervals.icu.');
+    if (conn.demo) return sendJson(res, 200, { ok: true, demo: true, state: await getState(user.id) });
+    const apiKey = decryptSecret(conn.encryptedSecret);
+    if (!apiKey) return sendError(res, 400, 'secret', 'API key non leggibile: ricollega Intervals.icu.');
+    const oldest = target.range?.wellness?.oldest || target.range?.activities?.oldest || null;
+    const result = await runIntervalsSync(user.id, conn.athleteRef, apiKey, { retryOf: oldest || undefined, full: !oldest, trigger: 'manual' });
+    if (!result.ok) return sendError(res, 502, 'intervals', result.error || 'Retry del sync non riuscito.');
+    return sendJson(res, 200, { ok: true, state: result.state, status: result.status, counts: result.counts, range: result.range, runId: result.runId, retriedRunId: target.id });
   }
   if (p.startsWith('/api/connections/') && method === 'DELETE') {
     const provider = decodeURIComponent(p.slice('/api/connections/'.length));
@@ -627,11 +1076,34 @@ async function handleRequest(req, res) {
     let workout;
     try { workout = buildWorkout(body, st.profile || {}); }
     catch (err) { return sendError(res, err.status || 400, 'workout', err.message || 'Seduta non valida.'); }
+    if (body.preview === true) return sendJson(res, 200, { ok: true, workout: { ...workout, id: null } });
     workout.id = workout.id || crypto.randomUUID();
     workout.createdAt = new Date().toISOString();
     st.workouts = [workout, ...(st.workouts || []).filter((w) => w.id !== workout.id)].slice(0, 60);
     await saveState(user.id, st);
     await audit(user.id, 'workout.save', 'workout', workout.id, { minutes: workout.minutes, load: workout.load });
+    return sendJson(res, 200, { ok: true, workout });
+  }
+  if (p === '/api/workouts/from-analysis' && method === 'POST') {
+    const body = await readJson(req);
+    const activityId = String(body.activityId || '').slice(0, 60);
+    const st = await getState(user.id);
+    const analysis = (st.analyses || []).find((a) => String(a.activityId) === activityId) || null;
+    if (!analysis?.stepComparison?.intervals?.length) return sendError(res, 404, 'comparison', 'Nessun confronto a intervalli disponibile per questa attività.');
+    const adoptMeasured = body.adoptMeasured === true;
+    const template = measuredWorkoutTemplate(analysis.stepComparison, { date: analysis.date, name: analysis.name, type: analysis.type }, { adoptMeasured, profile: st.profile || {} });
+    if (!template) return sendError(res, 400, 'template', 'Confronto non convertibile in seduta.');
+    let workout;
+    try { workout = buildWorkout(template, st.profile || {}); }
+    catch (err) { return sendError(res, err.status || 400, 'workout', err.message || 'Seduta non valida.'); }
+    workout.id = workout.id || crypto.randomUUID();
+    workout.createdAt = new Date().toISOString();
+    workout.sourceActivityId = activityId;
+    workout.measuredAt = analysis.date || null;
+    if (adoptMeasured) workout.measuredTargets = true;
+    st.workouts = [workout, ...(st.workouts || []).filter((w) => w.id !== workout.id)].slice(0, 60);
+    await saveState(user.id, st);
+    await audit(user.id, 'workout.save', 'workout', workout.id, { fromActivity: activityId, steps: workout.steps.length, adoptMeasured });
     return sendJson(res, 200, { ok: true, workout });
   }
   if (p.startsWith('/api/workouts/') && method === 'DELETE') {
@@ -657,7 +1129,7 @@ async function handleRequest(req, res) {
     if (!body.approved) return sendJson(res, 200, { ok: true, preview: toIntervalsEvent(workout, date, { startTime: body.startTime }), needApproval: true, description: workout.description });
     try {
       const created = await intervalsPushEvent(connector.athleteRef, apiKey, toIntervalsEvent(workout, date, { startTime: body.startTime }));
-      st.intervals.events = [...(st.intervals.events || []).filter((e) => String(e.sourceId) !== String(created?.id)), ...(created && created.id ? [{ id: `int-${created.id}`, date, startTime: body.startTime || '', name: workout.name, category: 'WORKOUT', type: workout.type, sportGroup: workout.sportGroup || null, load: workout.load, movingMin: workout.minutes, description: workout.description, source: 'intervals', sourceId: String(created.id) }] : [])];
+      st.intervals.events = [...(st.intervals.events || []).filter((e) => String(e.sourceId) !== String(created?.id)), ...(created && created.id ? [{ id: `int-${created.id}`, date, startTime: body.startTime || '', name: workout.name, category: 'WORKOUT', type: workout.type, sportGroup: workout.sportGroup || null, load: workout.load, movingMin: workout.minutes, description: workout.description, plannedSteps: workout.steps, source: 'intervals', sourceId: String(created.id) }] : [])];
       await saveState(user.id, st);
       await audit(user.id, 'plan.push', 'event', String(created?.id || ''), { date, name: workout.name });
       return sendJson(res, 200, { ok: true, created: created || null, state: st });
@@ -719,16 +1191,153 @@ async function handleRequest(req, res) {
     try { streams = await intervalsActivityStreams(connector.athleteRef, apiKey, activity?.sourceId || activityId); }
     catch (err) { return sendError(res, err.status === 404 ? 404 : 502, 'streams', err.status === 404 ? 'Stream non disponibili per questa attività.' : (err.message || 'Stream non disponibili.')); }
     const analysis = activityAnalysis(activity || { id: activityId }, streams, st.profile || {});
+    const planned = plannedWorkoutForActivity(st.intervals.events, st.workouts, activity);
+    if (planned) {
+      const comparison = compareWorkoutSteps(planned.steps, streams, st.profile || {}, activity);
+      if (comparison) analysis.stepComparison = {
+        ...comparison,
+        workoutName: planned.event.name,
+        plannedEventId: planned.event.id || null
+      };
+      const earlier = earlierWorkoutInstance(st.analyses, analysis);
+      if (earlier) {
+        const instanceComparison = compareActivityInstances(analysis.stepComparison, earlier.stepComparison);
+        if (instanceComparison) analysis.stepComparison.earlierInstance = {
+          ...instanceComparison,
+          activityId: earlier.activityId,
+          date: earlier.date,
+          name: earlier.name
+        };
+      }
+      const recent = recentMedianComparison(st.analyses, analysis);
+      if (recent && (recent.powerW !== null || recent.decouplingPct !== null)) {
+        analysis.stepComparison.recentMedian = recent;
+      }
+    }
     st.analyses = [analysis, ...(st.analyses || []).filter((a) => a.activityId !== analysis.activityId)].slice(0, 60);
     await saveState(user.id, st);
     await audit(user.id, 'activity.analyze', 'activity', activityId, { bests: analysis.powerBests.length });
-    return sendJson(res, 200, { ok: true, analysis, summary: analysisSummary(st.analyses) });
+    return sendJson(res, 200, { ok: true, analysis, summary: analysisSummary(st.analyses), records: st.records || [] });
   }
   if (p === '/api/analysis' && method === 'GET') {
     const st = await getState(user.id);
-    return sendJson(res, 200, { ok: true, summary: analysisSummary(st.analyses), sessions: st.analyses || [] });
+    const records = st.records || [];
+    const from = /^\d{4}-\d{2}-\d{2}$/.test(String(url.searchParams.get('from') || '')) ? String(url.searchParams.get('from')) : null;
+    const to = /^\d{4}-\d{2}-\d{2}$/.test(String(url.searchParams.get('to') || '')) ? String(url.searchParams.get('to')) : null;
+    const summary = analysisSummary(st.analyses);
+    summary.weeklyLoad = weeklyLoadBars(st.analyses, from, to);
+    if (from || to) {
+      const ranged = bestEffortTables(st.analyses, from, to);
+      summary.powerBests = ranged.powerBests;
+      summary.paceBests = ranged.paceBests;
+      summary.rangeComparison = bestEffortRangeComparison(st.analyses, from, to);
+    }
+    summary.powerBests = withPersonalRecordFlags(records, summary.powerBests, 'power', 'seconds');
+    summary.paceBests = withPersonalRecordFlags(records, summary.paceBests, 'pace', 'distance');
+    const seasonMedian = seasonMedianWorkPower(st.analyses);
+    summary.lowPowerCount = lowPowerSessionCount(st.analyses, seasonMedian, from, to);
+    const sessions = (st.analyses || []).map((a) => ({
+      ...a,
+      stepComparison: a.stepComparison ? {
+        ...a.stepComparison,
+        completedIntervalBests: completedIntervalBests(st.analyses, a),
+        intervalPerformanceTrend: workoutIntervalPerformanceTrend(st.analyses, a),
+        completionConsistency: workoutCompletionConsistency(st.analyses, a)
+      } : a.stepComparison,
+      powerBests: withPersonalRecordFlags(records, a.powerBests, 'power', 'seconds'),
+      paceBests: withPersonalRecordFlags(records, a.paceBests, 'pace', 'distance'),
+      lowPower: fatigueNote(a?.stepComparison?.workSummary?.avgPower, seasonMedian)
+    }));
+    const personalNotes = await listAnalysisNotes(user.id, sessions.map((session) => String(session.activityId || '')));
+    const sessionsWithNotes = sessions.map((session) => ({ ...session, personalNote: personalNotes[String(session.activityId || '')] || '' }));
+    return sendJson(res, 200, { ok: true, summary, sessions: sessionsWithNotes, records });
+  }
+  const analysisNotePath = p.match(/^\/api\/analysis\/notes\/([^/]+)$/);
+  if (analysisNotePath && (method === 'PUT' || method === 'DELETE')) {
+    let activityId = null;
+    try { activityId = normalizeAnalysisActivityId(decodeURIComponent(analysisNotePath[1])); } catch { /* percorso codificato non valido */ }
+    if (!activityId) return sendError(res, 400, 'activity', 'Identificativo attività non valido.');
+    const st = await getState(user.id);
+    if (!hasAnalyzedActivity(st.analyses, activityId)) return sendError(res, 404, 'analysis', 'Analisi non trovata per questa attività.');
+    if (method === 'PUT') {
+      const body = await readJson(req, 8 * 1024);
+      const note = normalizeAnalysisNote(body.note);
+      if (!note) return sendError(res, 400, 'note', 'La nota deve contenere da 1 a 2000 caratteri.');
+      const saved = await saveAnalysisNote(user.id, activityId, note);
+      return sendJson(res, 200, { ok: true, ...saved });
+    }
+    await deleteAnalysisNote(user.id, activityId);
+    return sendJson(res, 200, { ok: true });
   }
 
+  if (p === '/api/analysis/records' && method === 'POST') {
+    const body = await readJson(req, 8 * 1024);
+    const metric = body?.metric === 'pace' ? 'pace' : body?.metric === 'power' ? 'power' : null;
+    if (!metric) return sendError(res, 400, 'metric', 'Metrica del record non valida.');
+    const key = Math.round(Number(body?.key));
+    const value = Math.round(Number(body?.value) * 10) / 10;
+    const keyOk = Number.isFinite(key) && key > 0 && key <= (metric === 'power' ? 7200 : 100000);
+    const valueOk = Number.isFinite(value) && value > 0 && value <= (metric === 'power' ? 3000 : 86400);
+    if (!keyOk || !valueOk) return sendError(res, 400, 'value', 'Valore del record non valido.');
+    const st = await getState(user.id);
+    const record = {
+      id: `${metric}-${key}`,
+      metric,
+      key,
+      value,
+      activityId: body.activityId ? String(body.activityId).slice(0, 60) : null,
+      name: body.name ? String(body.name).slice(0, 120) : null,
+      date: /^\d{4}-\d{2}-\d{2}$/.test(String(body.date || '')) ? String(body.date) : null,
+      markedAt: new Date().toISOString()
+    };
+    st.records = [...(st.records || []).filter((r) => !(r?.metric === metric && Number(r.key) === key)), record].slice(0, 80);
+    await saveState(user.id, st);
+    await audit(user.id, 'analysis.record', 'record', record.id, { metric, key, value });
+    return sendJson(res, 200, { ok: true, record, records: st.records });
+  }
+  if (p.startsWith('/api/analysis/records/') && method === 'DELETE') {
+    const parts = decodeURIComponent(p.slice('/api/analysis/records/'.length)).split('/');
+    const metric = parts[0] === 'pace' || parts[0] === 'power' ? parts[0] : null;
+    const key = Math.round(Number(parts[1]));
+    if (!metric || !Number.isFinite(key)) return sendError(res, 400, 'record', 'Record non valido.');
+    const st = await getState(user.id);
+    st.records = (st.records || []).filter((r) => !(r?.metric === metric && Number(r.key) === key));
+    await saveState(user.id, st);
+    await audit(user.id, 'analysis.record.delete', 'record', `${metric}-${key}`, null);
+    return sendJson(res, 200, { ok: true, records: st.records });
+  }
+
+  if (p === '/api/plan/weeks' && method === 'GET') {
+    const rawPage = url.searchParams.get('page');
+    const page = rawPage === null ? 0 : /^(0|[1-9]\d*)$/.test(rawPage) ? Number(rawPage) : NaN;
+    if (!Number.isInteger(page) || page < 0 || page > MAX_ARCHIVE_PAGE) {
+      return sendError(res, 400, 'archive_page', 'Pagina archivio non valida.');
+    }
+    const currentFrom = isoDay(0);
+    const st = await getState(user.id);
+    const [weekNotes, weekTags] = await Promise.all([
+      listWeekNotes(user.id),
+      listWeekTags(user.id)
+    ]);
+    const weeks = buildWeekArchive({
+      currentFrom,
+      page,
+      events: st.intervals.events,
+      activities: st.intervals.activities,
+      analyses: st.analyses,
+      notes: weekNotes,
+      tags: weekTags
+    });
+    const hasMore = page < MAX_ARCHIVE_PAGE && hasOlderWeekArchiveData({
+      currentFrom,
+      page,
+      events: st.intervals.events,
+      activities: st.intervals.activities,
+      notes: weekNotes,
+      tags: weekTags
+    });
+    return sendJson(res, 200, { ok: true, currentFrom, page, hasMore, weeks });
+  }
   if (p === '/api/plan/week' && method === 'GET') {
     const days = Math.max(1, Math.min(28, Number(url.searchParams.get('days')) || 7));
     const raw = String(url.searchParams.get('from') || '');
@@ -736,13 +1345,47 @@ async function handleRequest(req, res) {
     const start = new Date(`${from}T12:00:00Z`);
     const to = Number.isNaN(start.getTime()) ? from : new Date(start.getTime() + (days - 1) * 86400000).toISOString().slice(0, 10);
     const st = await getState(user.id);
+    const weekNotes = await listWeekNotes(user.id, [from]);
+    const weekTags = await listWeekTags(user.id, [from]);
     return sendJson(res, 200, {
       ok: true,
       from, to,
+      note: weekNotes[from] || '',
+      tag: weekTags[from] || '',
       comparison: weekPlanVsActual(st.intervals.events, st.intervals.activities, st.analyses, from, to),
       check: checkWeek({ events: st.intervals.events.filter((e) => e.date >= from && e.date <= to), activities: st.intervals.activities, wellness: st.intervals.wellness, weightKg: st.profile?.weightKg, proteinPerKg: st.diet?.proteinPerKg }),
       rules: COACH_RULES
     });
+  }
+  const weekNotePath = p.match(/^\/api\/plan\/week\/notes\/([^/]+)$/);
+  if (weekNotePath && (method === 'PUT' || method === 'DELETE')) {
+    let periodStart = null;
+    try { periodStart = normalizeWeekPeriodStart(decodeURIComponent(weekNotePath[1])); } catch { /* percorso codificato non valido */ }
+    if (!periodStart) return sendError(res, 400, 'period', 'Data di inizio periodo non valida.');
+    if (method === 'PUT') {
+      const body = await readJson(req, 8 * 1024);
+      const note = normalizeWeekNote(body?.note);
+      if (!note) return sendError(res, 400, 'note', 'La nota deve contenere da 1 a 2000 caratteri.');
+      const saved = await saveWeekNote(user.id, periodStart, note);
+      return sendJson(res, 200, { ok: true, ...saved });
+    }
+    await deleteWeekNote(user.id, periodStart);
+    return sendJson(res, 200, { ok: true });
+  }
+  const weekTagPath = p.match(/^\/api\/plan\/week\/tags\/([^/]+)$/);
+  if (weekTagPath && (method === 'PUT' || method === 'DELETE')) {
+    let periodStart = null;
+    try { periodStart = normalizeWeekPeriodStart(decodeURIComponent(weekTagPath[1])); } catch { /* percorso codificato non valido */ }
+    if (!periodStart) return sendError(res, 400, 'period', 'Data di inizio periodo non valida.');
+    if (method === 'PUT') {
+      const body = await readJson(req, 8 * 1024);
+      const tag = normalizeWeekTag(body?.tag);
+      if (!tag) return sendError(res, 400, 'tag', 'Etichetta non valida: usa gara o scarico.');
+      const saved = await saveWeekTag(user.id, periodStart, tag);
+      return sendJson(res, 200, { ok: true, ...saved });
+    }
+    await deleteWeekTag(user.id, periodStart);
+    return sendJson(res, 200, { ok: true });
   }
   if (p === '/api/plan/propose' && method === 'POST') {
     const body = await readJson(req);
@@ -848,6 +1491,147 @@ async function handleRequest(req, res) {
     const st = await getState(user.id);
     const ad = adherence(st, Math.max(3, Math.min(30, Number(url.searchParams.get('days')) || 7)));
     return sendJson(res, 200, { ok: true, adherence: ad, insights: nutritionInsights({ adherence: ad, goal: st.diet?.goal || 'performance', plan: null, weightTrendKg: null }) });
+  }
+
+  if (p === '/api/recipes' && method === 'GET') {
+    const st = await getState(user.id);
+    const recipes = (Array.isArray(st.recipes) ? st.recipes : []).map((r) => {
+      const computed = computeRecipe(r);
+      return { ...r, totals: computed.totals, perServing: computed.perServing };
+    });
+    return sendJson(res, 200, { ok: true, recipes });
+  }
+  if (p === '/api/recipes' && method === 'POST') {
+    const body = await readJson(req, 64 * 1024);
+    const check = validateRecipe(body);
+    if (!check.ok) return sendError(res, 400, 'recipe', check.errors[0]);
+    const st = await getState(user.id);
+    const recipes = Array.isArray(st.recipes) ? st.recipes : [];
+    const id = crypto.randomUUID();
+    if (recipes.length >= LIMITS.recipes) return sendError(res, 400, 'recipe_limit', `Hai raggiunto il limite di ${LIMITS.recipes} ricette: eliminane una per salvarne altre.`);
+    const recipe = { id, ...check.value, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+    st.recipes = [...recipes, recipe];
+    await saveState(user.id, st);
+    const computed = computeRecipe(recipe);
+    return sendJson(res, 200, { ok: true, recipe: { ...recipe, totals: computed.totals, perServing: computed.perServing } });
+  }
+  if (p.startsWith('/api/recipes/') && p.endsWith('/add') && method === 'POST') {
+    const recipeId = decodeURIComponent(p.slice('/api/recipes/'.length, -'/add'.length));
+    const body = await readJson(req, 8 * 1024);
+    const st = await getState(user.id);
+    const recipe = (Array.isArray(st.recipes) ? st.recipes : []).find((r) => r.id === recipeId);
+    if (!recipe) return sendError(res, 404, 'not_found', 'Ricetta non trovata.');
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(body.date || '')) ? String(body.date) : isoDay(0);
+    const servings = Math.max(0.25, Math.min(50, Number(body.servings) || 1));
+    const entry = recipeToDiaryEntry(recipe, { servings, meal: body.meal, date });
+    const old = st.nutrition?.[date] || { meals: [], waterMl: 0 };
+    const meals = [...(Array.isArray(old.meals) ? old.meals : []), entry];
+    st.nutrition = { ...(st.nutrition || {}), [date]: { ...old, meals } };
+    await saveState(user.id, st);
+    return sendJson(res, 200, { ok: true, entry, date });
+  }
+  if (p.startsWith('/api/recipes/') && method === 'PATCH') {
+    const recipeId = decodeURIComponent(p.slice('/api/recipes/'.length));
+    const body = await readJson(req, 64 * 1024);
+    const st = await getState(user.id);
+    const recipes = Array.isArray(st.recipes) ? st.recipes : [];
+    const current = recipes.find((r) => r.id === recipeId);
+    if (!current) return sendError(res, 404, 'not_found', 'Ricetta non trovata.');
+    const check = validateRecipe({ ...current, ...body });
+    if (!check.ok) return sendError(res, 400, 'recipe', check.errors[0]);
+    const updated = { ...current, ...check.value, updatedAt: new Date().toISOString() };
+    st.recipes = recipes.map((r) => (r.id === recipeId ? updated : r));
+    await saveState(user.id, st);
+    const computed = computeRecipe(updated);
+    return sendJson(res, 200, { ok: true, recipe: { ...updated, totals: computed.totals, perServing: computed.perServing } });
+  }
+  if (p.startsWith('/api/recipes/') && method === 'DELETE') {
+    const recipeId = decodeURIComponent(p.slice('/api/recipes/'.length));
+    const st = await getState(user.id);
+    const recipes = Array.isArray(st.recipes) ? st.recipes : [];
+    if (!recipes.some((r) => r.id === recipeId)) return sendError(res, 404, 'not_found', 'Ricetta non trovata.');
+    st.recipes = recipes.filter((r) => r.id !== recipeId);
+    await saveState(user.id, st);
+    return sendJson(res, 200, { ok: true });
+  }
+
+  if (p === '/api/saved-meals' && method === 'GET') {
+    const st = await getState(user.id);
+    const meals = (Array.isArray(st.savedMeals) ? st.savedMeals : []).map((m) => ({ ...m, totals: savedMealTotals(m) }));
+    return sendJson(res, 200, { ok: true, meals });
+  }
+  if (p === '/api/saved-meals' && method === 'POST') {
+    const body = await readJson(req, 64 * 1024);
+    const st = await getState(user.id);
+    const savedMeals = Array.isArray(st.savedMeals) ? st.savedMeals : [];
+    if (savedMeals.length >= LIMITS.savedMeals) return sendError(res, 400, 'saved_meal_limit', `Hai raggiunto il limite di ${LIMITS.savedMeals} pasti salvati.`);
+    if (body.fromDiary === true) {
+      const day = /^\d{4}-\d{2}-\d{2}$/.test(String(body.date || '')) ? String(body.date) : isoDay(0);
+      const dayMeals = st.nutrition?.[day]?.meals || [];
+      const built = savedMealFromDiary(dayMeals, { name: body.name, meal: body.meal });
+      if (!built.ok) return sendError(res, 400, 'saved_meal', built.errors[0]);
+      const meal = { id: crypto.randomUUID(), ...built.value, fromDate: day, createdAt: new Date().toISOString() };
+      st.savedMeals = [...savedMeals, meal];
+      await saveState(user.id, st);
+      return sendJson(res, 200, { ok: true, meal: { ...meal, totals: savedMealTotals(meal) } });
+    }
+    const check = validateSavedMeal(body);
+    if (!check.ok) return sendError(res, 400, 'saved_meal', check.errors[0]);
+    const meal = { id: crypto.randomUUID(), ...check.value, createdAt: new Date().toISOString() };
+    st.savedMeals = [...savedMeals, meal];
+    await saveState(user.id, st);
+    return sendJson(res, 200, { ok: true, meal: { ...meal, totals: savedMealTotals(meal) } });
+  }
+  if (p.startsWith('/api/saved-meals/') && p.endsWith('/add') && method === 'POST') {
+    const mealId = decodeURIComponent(p.slice('/api/saved-meals/'.length, -'/add'.length));
+    const body = await readJson(req, 8 * 1024);
+    const st = await getState(user.id);
+    const saved = (Array.isArray(st.savedMeals) ? st.savedMeals : []).find((m) => m.id === mealId);
+    if (!saved) return sendError(res, 404, 'not_found', 'Pasto salvato non trovato.');
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(body.date || '')) ? String(body.date) : isoDay(0);
+    const servings = Math.max(0.25, Math.min(50, Number(body.servings) || 1));
+    const entries = savedMealToDiaryEntries(saved, { servings, meal: body.meal });
+    const old = st.nutrition?.[date] || { meals: [], waterMl: 0 };
+    const meals = [...(Array.isArray(old.meals) ? old.meals : []), ...entries];
+    st.nutrition = { ...(st.nutrition || {}), [date]: { ...old, meals } };
+    await saveState(user.id, st);
+    return sendJson(res, 200, { ok: true, entries, date });
+  }
+  if (p.startsWith('/api/saved-meals/') && method === 'DELETE') {
+    const mealId = decodeURIComponent(p.slice('/api/saved-meals/'.length));
+    const st = await getState(user.id);
+    const savedMeals = Array.isArray(st.savedMeals) ? st.savedMeals : [];
+    if (!savedMeals.some((m) => m.id === mealId)) return sendError(res, 404, 'not_found', 'Pasto salvato non trovato.');
+    st.savedMeals = savedMeals.filter((m) => m.id !== mealId);
+    await saveState(user.id, st);
+    return sendJson(res, 200, { ok: true });
+  }
+
+  if (p === '/api/recovery' && method === 'GET') {
+    const st = await getState(user.id);
+    const checkins = Array.isArray(st.checkins) ? st.checkins : [];
+    return sendJson(res, 200, {
+      ok: true,
+      checkin: latestCheckin(checkins),
+      checkins: [...checkins],
+      trends: recoveryTrends(st.intervals?.wellness || []),
+      subjective: subjectiveTrend(checkins),
+      fields: SUBJECTIVE,
+      metrics: METRICS,
+      windows: WINDOWS,
+      sourceLabels: SOURCE_LABELS
+    });
+  }
+  if (p === '/api/recovery/checkin' && method === 'POST') {
+    const body = await readJson(req, 16 * 1024);
+    const check = validateCheckin(body);
+    if (!check.ok) return sendError(res, 400, 'checkin', check.errors[0]);
+    const st = await getState(user.id);
+    st.checkins = upsertCheckin(st.checkins, check.value);
+    await saveState(user.id, st);
+    const trends = recoveryTrends(st.intervals?.wellness || []);
+    const checkin = st.checkins.find((item) => item.date === check.value.date) || check.value;
+    return sendJson(res, 200, { ok: true, checkin, checkins: [...st.checkins], trends, subjective: subjectiveTrend(st.checkins) });
   }
   if (p === '/api/focus' && method === 'GET') {
     const st = await getState(user.id);
@@ -1040,6 +1824,7 @@ async function handleRequest(req, res) {
 }
 
 async function handle(req, res) {
+  rememberRuntimeOrigin(req);
   return withGraphQLContext(() => handleRequest(req, res));
 }
 
@@ -1054,13 +1839,19 @@ async function serveStatic(req, res, pathname) {
   try {
     const data = await fs.readFile(file);
     const ext = path.extname(file).toLowerCase();
-    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': ext === '.html' ? 'no-store' : 'public, max-age=3600', 'X-Content-Type-Options': 'nosniff' });
+    const cache = ext === '.html' ? 'no-store' : decoded.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'public, max-age=3600';
+    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': cache, 'X-Content-Type-Options': 'nosniff' });
     res.end(req.method === 'HEAD' ? undefined : data);
   } catch {
+    if (isAsset) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(req.method === 'HEAD' ? undefined : 'Not found');
+      return;
+    }
     try {
       const html = await fs.readFile(path.join(DIST_DIR, 'index.html'));
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-      res.end(html);
+      res.end(req.method === 'HEAD' ? undefined : html);
     } catch {
       res.writeHead(503, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end('<!doctype html><title>Health Athlete AI Hub</title><body style="font-family:system-ui;padding:32px"><h1>Health Athlete AI Hub</h1><p>Build web non trovata. Esegui Run per costruire l\'app.</p></body>');
@@ -1081,11 +1872,13 @@ setInterval(async () => {
       cronMarks.nightly = day;
       const r = await withGraphQLAdmin(() => runNightly());
       console.log('[cron] sync notturno', r.synced, 'ok,', r.errors, 'errori');
+      const alerts = await withGraphQLAdmin(() => runTrainingAlerts());
+      console.log('[cron] alert training', alerts.sent, 'inviati,', alerts.simulated, 'simulati,', alerts.failed, 'falliti');
     }
     if (now.getDay() === 0 && now.getHours() >= 18 && cronMarks.weekly !== day) {
       cronMarks.weekly = day;
       const r = await withGraphQLAdmin(() => runWeeklyRecap());
-      console.log('[cron] recap settimanale', r.sent, 'inviati,', r.failed, 'falliti');
+      console.log('[cron] recap settimanale', r.sent, 'inviati,', r.simulated, 'simulati,', r.failed, 'falliti');
     }
   } catch (err) { console.error('[cron] errore', err.message); }
 }, 20 * 60 * 1000);
