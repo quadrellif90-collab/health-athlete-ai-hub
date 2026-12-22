@@ -5,31 +5,55 @@ on:
     branches: [health-athlete-ai-hub, main]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   server:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Installa dipendenze
-        run: npm install --no-audit --no-fund
-      - name: Sintassi dei moduli del server
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Installa dipendenze (lockfile)
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Sintassi di tutti i moduli del server
         run: npm run check
-      - name: Test (node:test)
+      - name: Test (node:test, inclusi HTTP demo-mode)
         run: npm test
 
   web:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Installa dipendenze web
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Installa dipendenze web (lockfile)
         working-directory: web
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
+      - name: Audit dipendenze web (blocca su high/critical)
+        working-directory: web
+        run: npm audit --audit-level=high
       - name: Typecheck e build
         working-directory: web
         run: npm run build
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build immagine Docker di produzione
+        run: docker build -t health-athlete-ai-hub:ci .
