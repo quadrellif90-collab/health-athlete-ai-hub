@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ComponentType, type FormEvent, type KeyboardEvent } from 'react';
+import { installBannerMode, isIosSafari, isStandalone } from './pwa-install.mjs';
 import { api, loadConfig, demoLogin, exchangeNhostCallback, getToken, setToken, getStateVersion, setStateVersion, googleLoginUrl, type Config } from './api';
 // Viste pesanti caricate a richiesta: login e shell restano leggeri,
 // i chunk arrivano quando apri la sezione (cache immutabile sugli asset).
@@ -299,6 +300,65 @@ function ProfileCard({ state, save, toast }: { state: Any; save: (s: Any) => Pro
   );
 }
 
+// Banner "Installa app" PWA: pulsante quando il browser offre
+// beforeinstallprompt, istruzioni Safari su iPhone/iPad, nascosto se
+// già standalone o chiuso di recente (14 giorni). Niente push promesse.
+function InstallBanner() {
+  const [promptEvent, setPromptEvent] = useState<any>(null);
+  const [dismissedAt, setDismissedAt] = useState<number>(() => {
+    try { return Number(localStorage.getItem('hah-install-dismissed')) || 0; } catch { return 0; }
+  });
+  const [installed, setInstalled] = useState(false);
+  useEffect(() => {
+    const onPrompt = (e: any) => { e.preventDefault(); setPromptEvent(e); };
+    const onInstalled = () => { setInstalled(true); setPromptEvent(null); };
+    window.addEventListener('beforeinstallprompt', onPrompt);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onPrompt);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, []);
+  const standalone = installed || isStandalone({
+    displayModeStandalone: typeof window !== 'undefined' && !!window.matchMedia?.('(display-mode: standalone)').matches,
+    navigatorStandalone: !!(navigator as any).standalone
+  });
+  const mode = installBannerMode({
+    standalone,
+    hasPrompt: !!promptEvent,
+    iosSafari: isIosSafari(navigator.userAgent, navigator.maxTouchPoints || 0),
+    dismissedAt
+  });
+  if (!mode) return null;
+  const dismiss = () => {
+    const now = Date.now();
+    setDismissedAt(now);
+    try { localStorage.setItem('hah-install-dismissed', String(now)); } catch { /* ignore */ }
+  };
+  const install = async () => {
+    if (!promptEvent) return;
+    try {
+      await promptEvent.prompt();
+      const choice = await promptEvent.userChoice.catch(() => null);
+      if (choice?.outcome === 'accepted') setInstalled(true);
+      else dismiss();
+    } catch { dismiss(); }
+    setPromptEvent(null);
+  };
+  return (
+    <div className="install-banner" role="region" aria-label="Installa l’app">
+      <div className="install-text">
+        <strong>Installa Health Athlete</strong>
+        <span>{mode === 'ios'
+          ? 'Su iPhone: tocca Condividi, poi «Aggiungi alla schermata Home».'
+          : 'Aprila dalla schermata Home, a schermo intero e più veloce.'}</span>
+      </div>
+      {mode === 'prompt' && <button className="btn primary" type="button" onClick={install}>Installa app</button>}
+      <button className="btn small install-close" type="button" onClick={dismiss} aria-label="Chiudi avviso installazione">Non ora</button>
+    </div>
+  );
+}
+
 function Login({ config, onDemo, onGoogle, error, busy }: { config: Config; onDemo: (r: 'athlete' | 'coach' | 'owner') => void; onGoogle: () => void; error: string; busy: boolean }) {
   return (
     <div className="login-screen">
@@ -322,6 +382,7 @@ function Login({ config, onDemo, onGoogle, error, busy }: { config: Config; onDe
         )}
         {config.demo && <p className="hint">Modalità demo locale attiva: tutti i dati sono fittizi e non persistono.</p>}
         {error && <p className="error">{error}</p>}
+        <InstallBanner />
         <div className="login-foot"><span>Gratis</span><span>Nessun abbonamento</span><span>Dati tuoi</span><span>AI BYOK</span></div>
       </div>
     </div>
@@ -1285,6 +1346,7 @@ export default function App() {
       <nav className="tabs" aria-label="Sezioni" role="tablist" onKeyDown={tabKeyNav}>
           {tabs.map(([id, label]) => <button key={id} id={`tab-${id}`} role="tab" aria-selected={tab === id} aria-controls={`panel-${id}`} tabIndex={tab === id ? 0 : -1} className={tab === id ? 'active' : ''} onClick={() => selectTab(id)}>{label}</button>)}
       </nav>
+      <InstallBanner />
       <main className="main">
         <Suspense fallback={<p className="hint" role="status">Carico la sezione…</p>}>
         {tab === 'today' && <div role="tabpanel" id="panel-today" aria-labelledby="tab-today"><TodayView state={state} save={saveState} toast={notify} onGoConnect={() => selectTab('connect')} /></div>}

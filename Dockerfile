@@ -6,6 +6,10 @@ COPY server.mjs ./
 COPY server ./server
 COPY tests ./tests
 COPY web/src/*.mjs ./web/src/
+COPY web/scripts ./web/scripts
+COPY web/public ./web/public
+COPY web/index.html ./web/index.html
+COPY web/package.json ./web/package.json
 COPY nhost ./nhost
 COPY scripts ./scripts
 RUN npm run lint && npm run check && npm test

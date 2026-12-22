@@ -12,3 +12,8 @@ coverage/
 npm-debug.log*
 .DS_Store
 *.tsbuildinfo
+# Icone PWA generate a build-time (web/scripts/generate-icons.mjs)
+web/public/icon-192.png
+web/public/icon-512.png
+web/public/icon-maskable-512.png
+web/public/apple-touch-icon.png

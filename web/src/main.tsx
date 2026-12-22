@@ -17,8 +17,22 @@ function report(message: string, where: string, stack?: string) {
 window.addEventListener('error', (e) => report(e.message || 'Errore', `${e.filename || ''}:${e.lineno || 0}`, e.error?.stack));
 window.addEventListener('unhandledrejection', (e) => report(String((e.reason && e.reason.message) || e.reason || 'Promise rifiutata'), 'unhandledrejection', e.reason?.stack));
 
-if ('serviceWorker' in navigator && window.location.protocol === 'https:') {
-  window.addEventListener('load', () => { navigator.serviceWorker.register('/sw.js').catch(() => {}); });
+// PWA: service worker solo in produzione HTTPS (mai in dev/demo locale).
+// Nuova versione: si attiva subito (skipWaiting nel SW) e la pagina si
+// ricarica una sola volta, così non restano gusci vecchi in giro.
+if (import.meta.env.PROD && 'serviceWorker' in navigator && window.location.protocol === 'https:') {
+  window.addEventListener('load', () => {
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || reloading) return; // prima installazione: niente ricarica
+      reloading = true;
+      window.location.reload();
+    });
+    navigator.serviceWorker.register('/sw.js')
+      .then((reg) => { reg.update().catch(() => {}); })
+      .catch(() => {});
+  });
 }
 
 

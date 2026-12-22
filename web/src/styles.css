@@ -743,3 +743,13 @@ table.data tbody tr:hover { background: rgba(var(--moss-rgb), 0.06); }
 .week-goal-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; margin-top: 10px; }
 .week-goal-form label { display: flex; flex: 1 1 160px; flex-direction: column; gap: 4px; color: var(--muted); font-size: 11px; font-weight: 600; }
 .week-goal-form input { min-height: 44px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); color: var(--ink); font-size: 16px; }
+
+/* Banner installazione PWA (Pulse, target >=44px, safe area) */
+.install-banner { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; max-width: 1180px; margin: 10px auto 0; padding: 12px 14px; background: var(--hero-bg); color: var(--hero-ink); border-radius: var(--radius); box-shadow: var(--shadow-card); }
+.login-card .install-banner { margin: 14px 0 4px; }
+.install-text { flex: 1 1 220px; display: grid; gap: 2px; }
+.install-text strong { font-family: var(--font-display); font-size: 15px; }
+.install-text span { color: var(--hero-muted); font-size: 13px; }
+.install-banner .btn.primary { background: var(--volt); color: #0a2e2a; border-color: var(--volt); min-height: 44px; }
+.install-banner .install-close { background: transparent; color: var(--hero-ink); border-color: rgba(238, 244, 248, 0.35); min-height: 44px; }
+@media (max-width: 720px) { .install-banner { margin-left: 14px; margin-right: 14px; } .login-card .install-banner { margin-left: 0; margin-right: 0; } }
