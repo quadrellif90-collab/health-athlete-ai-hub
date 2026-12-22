@@ -22,6 +22,26 @@ const addDays = (s: string, n: number) => { const d = new Date(s + 'T12:00:00');
 const fmt = (v: any, digits = 0) => v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? '—' : new Intl.NumberFormat('it-IT', { maximumFractionDigits: digits }).format(Number(v));
 const dateIt = (s: string) => { try { return new Intl.DateTimeFormat('it-IT', { weekday: 'short', day: 'numeric', month: 'short' }).format(new Date(s + 'T12:00:00')); } catch { return s; } };
 const sportOf = (a: Any) => a.sportGroup || a.group || 'Altro';
+/** Freschezza dati in italiano: età ultimo sync riuscito e prossimo tentativo. */
+function freshnessText(conn: Any): string {
+  const meta = conn?.syncMeta || {};
+  const last = meta.lastSuccessAt || conn?.lastSyncAt;
+  let base = 'mai sincronizzato';
+  if (last) {
+    const mins = Math.max(0, Math.round((Date.now() - new Date(last).getTime()) / 60000));
+    base = mins < 2 ? 'aggiornato ora' : mins < 60 ? `aggiornato ${mins} min fa` : mins < 1440 ? `aggiornato ${Math.round(mins / 60)} h fa` : `aggiornato ${Math.round(mins / 1440)} g fa`;
+  }
+  if (meta.nextAttemptAt && new Date(meta.nextAttemptAt).getTime() > Date.now()) {
+    const when = new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit' }).format(new Date(meta.nextAttemptAt));
+    return `${base} · prossimo tentativo automatico alle ${when}`;
+  }
+  return base;
+}
+function toolDiagnostics(meta: Any): string {
+  const tools = Array.isArray(meta?.tools) ? meta.tools : [];
+  if (!tools.length) return '';
+  return tools.map((t: Any) => `${t.name}: ${t.status === 'ok' ? `${t.rows || 0} giorni` : t.status === 'empty' ? 'nessun dato riconoscibile' : `errore${t.error ? ` (${t.error})` : ''}`}`).join(' · ');
+}
 const MODE_LABELS: Record<string, string> = { solo: 'Solo', ai: 'Coach AI', coach: 'Coach umano', team: 'Squadra' };
 const modeLabel = (mode: string) => MODE_LABELS[mode] || mode;
 const categoryLabel = (value: any) => ({ WORKOUT: 'Allenamento', RACE_A: 'Gara A', RACE_B: 'Gara B', RACE_C: 'Gara C', SICK: 'Malattia', INJURED: 'Infortunio', HOLIDAY: 'Ferie', NOTE: 'Nota' } as Record<string, string>)[String(value || '').toUpperCase()] || String(value || 'Allenamento');
@@ -346,7 +366,7 @@ function TodayView({ state, save, toast, onGoConnect }: { state: Any; save: (s: 
   }
   return (
     <section>
-      <div className="view-head"><p className="kicker">OGGI · {dateIt(todayStr())}</p><h1>Come stai oggi.</h1><p>{r.score === null ? 'Readiness non disponibile: registra recupero o collega una sorgente.' : r.score >= 80 ? 'Pronto a spingere' : r.score >= 65 ? 'Giorno buono per lavorare' : r.score >= 50 ? 'Tieni la seduta controllata' : 'Meglio scaricare o Z2'}.</p></div>
+      <div className="view-head"><p className="kicker">OGGI · {dateIt(todayStr())}</p><h1>Come stai oggi.</h1>{!!Object.keys(state.syncMeta || {}).length && <p className="mini">Dati {Object.entries(state.syncMeta).map(([provider, meta]: [string, Any]) => `${provider === 'intervals' ? 'Intervals.icu' : provider.replace(/^mcp:/, '')}: ${freshnessText({ syncMeta: meta })}`).join(' · ')}</p>}<p>{r.score === null ? 'Readiness non disponibile: registra recupero o collega una sorgente.' : r.score >= 80 ? 'Pronto a spingere' : r.score >= 65 ? 'Giorno buono per lavorare' : r.score >= 50 ? 'Tieni la seduta controllata' : 'Meglio scaricare o Z2'}.</p></div>
       <div className="grid two">
         <article className="card ink">
           <div className="card-head"><span className="kicker">Pronto</span><span className="pill light">{r.source}</span></div>
@@ -917,7 +937,8 @@ function McpSourcesCard({ toast, onRefresh }: { toast: (s: string) => void; onRe
           <div>
             <strong>{s.label}</strong>
             <span>{s.url || '—'}{s.tool ? ` · strumento ${s.tool}` : ''}{s.tools ? ` · ${s.tools} strumenti` : ''}{s.oauth ? ' · OAuth' : ''}</span>
-            <span>{s.status === 'error' ? 'Errore nell’ultimo sync' : 'Collegato'} · ultimo sync {s.lastSyncAt ? dateIt(String(s.lastSyncAt).slice(0, 10)) : '—'}</span>
+            <span>{s.status === 'error' ? 'Errore nell’ultimo sync' : 'Collegato'} · {freshnessText(s)}</span>
+            {!!toolDiagnostics(s.syncMeta) && <span>Strumenti benessere: {toolDiagnostics(s.syncMeta)}</span>}
             {s.lastError && <span style={{ color: '#b04a32' }}>{s.lastError}</span>}
           </div>
           <div className="row">
@@ -1061,7 +1082,7 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
         <article className="card">
           <div className="card-head"><span className="kicker">Intervals.icu</span><span className={`pill${intervals ? ' good' : ''}`}>{intervals ? 'Collegato' : 'Da collegare'}</span></div>
           {intervals?.demo ? <p className="hint">Connessione demo: i dati qui sono di esempio. Con la tua API key reale, Intervals.icu porta wellness, attività e calendario.</p> : <form onSubmit={connect} className="form"><label>Athlete ID<input value={athleteId} onChange={(e) => setAthleteId(e.target.value)} placeholder="i123456" autoComplete="off" /></label><label>API key<input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="La tua API key personale" autoComplete="off" /></label><div className="row"><button className="btn primary" type="submit" disabled={busy}>{busy ? 'Sincronizzo…' : 'Collega e sincronizza'}</button>{intervals && <button type="button" className="btn" onClick={() => sync(false)} disabled={busy}>Sync ora</button>}{intervals && <button type="button" className="btn small" onClick={() => sync(true)} disabled={busy}>Sync completo</button>}</div></form>}
-          {intervals && <div className="row" style={{ marginTop: 12 }}><span className="mini">Ultimo sync: {intervals.lastSyncAt ? dateIt(String(intervals.lastSyncAt).slice(0, 10)) : '—'}</span><button className="btn small" onClick={disconnect}>Scollega</button></div>}
+          {intervals && <div className="row" style={{ marginTop: 12 }}><span className="mini">Dati {freshnessText({ ...intervals, syncMeta: state.syncMeta?.intervals })}</span><button className="btn small" onClick={disconnect}>Scollega</button></div>}
         </article>
         <article className="card">
           <div className="card-head"><span className="kicker">Fonti gratuite</span><span className="pill good">Senza chiave</span></div>
@@ -1092,7 +1113,7 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
       </article>
       <article className="card">
         <div className="card-head"><span className="kicker">Stato connessioni</span><span className="mini">{conns.length}</span></div>
-        {conns.length ? conns.map((c: Any) => <div className="link-row" key={c.id || c.provider}><div><strong>{c.provider === 'intervals' ? 'Intervals.icu' : (c.athleteRef || c.provider)}</strong><span>{c.status === 'connected' ? 'Collegato' : c.status === 'error' ? 'Errore' : c.status} · {c.category === 'recovery' ? 'Recupero' : c.category === 'training' ? 'Allenamento' : c.category}{c.lastSyncAt ? ` · ${dateIt(String(c.lastSyncAt).slice(0, 10))}` : ''}</span>{c.lastError && <span style={{ color: '#b04a32' }}>{c.lastError}</span>}</div></div>) : <p className="empty-mini">Nessuna connessione. Collega Intervals.icu o un server MCP per iniziare.</p>}
+        {conns.length ? conns.map((c: Any) => <div className="link-row" key={c.id || c.provider}><div><strong>{c.provider === 'intervals' ? 'Intervals.icu' : (c.athleteRef || c.provider)}</strong><span>{c.status === 'connected' ? 'Collegato' : c.status === 'error' ? 'Errore' : c.status} · {c.category === 'recovery' ? 'Recupero' : c.category === 'training' ? 'Allenamento' : c.category}{` · ${freshnessText({ ...c, syncMeta: state.syncMeta?.[c.provider] })}`}</span>{!!toolDiagnostics(state.syncMeta?.[c.provider]) && <span>Strumenti: {toolDiagnostics(state.syncMeta?.[c.provider])}</span>}{c.lastError && <span style={{ color: '#b04a32' }}>{c.lastError}</span>}</div></div>) : <p className="empty-mini">Nessuna connessione. Collega Intervals.icu o un server MCP per iniziare.</p>}
         {me.encryption?.ephemeral && <p className="hint" style={{ color: '#c0392b' }}>TOKEN_ENCRYPTION_KEY non impostata: in sviluppo i nuovi token usano una chiave temporanea e si perdono al riavvio. In produzione login e nuove cifrature restano disattivati finché non la imposti.</p>}
       </article>
       <SyncRunsPanel key={syncReload} toast={toast} />
@@ -1148,6 +1169,8 @@ export default function App() {
   const [threadId, setThreadId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Any[]>([]);
   const [coachAthlete, setCoachAthlete] = useState<Any>(null);
+  const [autoSyncing, setAutoSyncing] = useState(false);
+  const autoSyncDone = useRef(false);
   const shellTopRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -1231,6 +1254,19 @@ export default function App() {
     }
   }
   async function refresh() { try { await loadMe(); } catch (e: any) { notify(e.message); } }
+  // Sync invisibile all'apertura: connessioni stantie (>6h) si aggiornano in
+  // background senza bloccare la UI; indicatore discreto in header.
+  useEffect(() => {
+    if (!me || me.demo || autoSyncDone.current) return;
+    autoSyncDone.current = true;
+    let alive = true;
+    setAutoSyncing(true);
+    api('/api/connections/auto-sync', { method: 'POST', body: '{}' })
+      .then(async (d) => { if (alive && d.synced > 0) await loadMe(); })
+      .catch(() => {})
+      .finally(() => { if (alive) setAutoSyncing(false); });
+    return () => { alive = false; };
+  }, [me?.user?.id]);
 
   if (loading) return <div className="boot">Carico Health Athlete AI Hub…</div>;
   if (error || !config) return <div className="boot error">{error || 'Configurazione non disponibile'}</div>;
@@ -1243,7 +1279,7 @@ export default function App() {
       <div className="shell-top" ref={shellTopRef}>
         <header className="topbar">
           <div className="brand"><span className="mark">HAH</span><div><strong>Health Athlete</strong><span>AI HUB</span></div></div>
-          <div className="top-right"><span className="pill">{modeLabel(mode)}</span><span className="pill">{me.demo ? 'Demo' : 'Account'}</span><button className="btn small" onClick={logout}>Esci</button></div>
+          <div className="top-right"><span className="pill">{modeLabel(mode)}</span><span className="pill">{me.demo ? 'Demo' : 'Account'}</span>{autoSyncing && <span className="pill" role="status">Aggiorno i dati…</span>}<button className="btn small" onClick={logout}>Esci</button></div>
         </header>
       </div>
       <nav className="tabs" aria-label="Sezioni" role="tablist" onKeyDown={tabKeyNav}>

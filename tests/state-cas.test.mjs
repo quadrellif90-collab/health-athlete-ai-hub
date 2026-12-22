@@ -159,3 +159,20 @@ test('CAS stato: migrazione additiva reversibile e metadata allineati', async ()
   assert.match(section, /columns: \[data, version\]/);
   assert.match(section, /columns: \[data, version, updated_at\]/);
 });
+
+test('CAS stato: fallback totale anche con messaggio GraphQL generico (bug settimana 502)', async () => {
+  await withMockGraphQL((query) => {
+    if (query.startsWith('query') && query.includes('data version')) {
+      return { errors: [{ message: 'permission denied: field not accessible for role user' }] };
+    }
+    if (query.startsWith('query')) return { data: { user_state: [{ data: { profile: { name: 'A' } } }] } };
+    if (query.includes('update_user_state')) return { errors: [{ message: 'field not accessible' }] };
+    if (query.includes('insert_user_state_one')) return { data: { insert_user_state_one: { user_id: 'athlete-1' } } };
+    throw new Error(`Query inattesa: ${query}`);
+  }, async () => {
+    const { state, version } = await getStateWithVersion('athlete-1');
+    assert.equal(version, null);
+    assert.equal(state.profile.name, 'A');
+    assert.equal(await saveState('athlete-1', { profile: { name: 'B' } }, { expectedVersion: 5 }), null);
+  });
+});

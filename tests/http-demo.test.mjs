@@ -68,7 +68,7 @@ test('HTTP demo: /api/health e /api/config dichiarano demo', async () => {
   assert.equal(health.status, 200);
   const healthBody = await health.json();
   assert.equal(healthBody.ok, true);
-  assert.equal(healthBody.version, '1.0.0');
+  assert.equal(healthBody.version, '1.1.0');
   assert.equal(healthBody.components.database, 'demo-in-memoria');
   assert.equal(typeof healthBody.uptimeSec, 'number');
   assert.ok(health.headers.get('x-request-id'));
@@ -247,6 +247,36 @@ test('HTTP demo: asset statico con ETag, 304 e gzip se la build web esiste', asy
   await res.arrayBuffer();
   const cached = await fetch(`${base}/`, { headers: { 'If-None-Match': etag } });
   assert.equal(cached.status, 304);
+});
+
+test('HTTP demo: auto-sync all’apertura salta demo e dichiara freschezza', async () => {
+  const login = await fetch(`${base}/api/demo-login`, { method: 'POST', headers: mutatingHeaders(), body: JSON.stringify({ role: 'athlete' }) });
+  const { accessToken } = await login.json();
+  const auth = { Authorization: `Bearer ${accessToken}` };
+  const res = await fetch(`${base}/api/connections/auto-sync`, { method: 'POST', headers: mutatingHeaders(auth), body: '{}' });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.ok, true);
+  assert.ok(Array.isArray(body.results));
+  assert.ok(body.results.every((r) => r.skipped === 'demo' || r.ok || r.skipped));
+  const conns = await fetch(`${base}/api/connections`, { headers: auth });
+  const connsBody = await conns.json();
+  assert.ok(connsBody.connections.every((c) => c.freshness && typeof c.freshness.stale === 'boolean'));
+});
+
+test('HTTP demo: cron con chiave è idempotente a doppia chiamata', async () => {
+  const call = () => fetch(`${base}/api/cron`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-cron-key': 'segreto-cron-di-test-lungo-almeno-32-caratteri' },
+    body: '{}'
+  });
+  const [a, b] = await Promise.all([call(), call()]);
+  assert.equal(a.status, 200);
+  assert.equal(b.status, 200);
+  const bodyA = await a.json();
+  const bodyB = await b.json();
+  assert.equal(bodyA.ok, true);
+  assert.deepEqual(bodyA.nightly, bodyB.nightly);
 });
 
 test('HTTP demo: SIGTERM chiude il processo con exit 0 (deploy senza tagli)', async () => {

@@ -319,8 +319,8 @@ export function plannedWorkoutForActivity(events, workouts, activity) {
 
 /** Settimana pianificata contro settimana svolta, giorno per giorno. */
 export function weekPlanVsActual(events, activities, analyses, from, to) {
-  const acts = (Array.isArray(activities) ? activities : []).filter((a) => a.date >= from && a.date <= to);
-  const evs = (Array.isArray(events) ? events : []).filter((e) => e.date >= from && e.date <= to);
+  const acts = (Array.isArray(activities) ? activities : []).filter((a) => a && a.date >= from && a.date <= to);
+  const evs = (Array.isArray(events) ? events : []).filter((e) => e && e.date >= from && e.date <= to);
   const byDate = new Map();
   for (const a of acts) {
     if (!byDate.has(a.date)) byDate.set(a.date, []);
@@ -329,7 +329,7 @@ export function weekPlanVsActual(events, activities, analyses, from, to) {
   const rows = evs.map((e) => {
     const same = (byDate.get(e.date) || []).filter((a) => (a.sportGroup || '') === (e.sportGroup || '') || !e.sportGroup);
     const match = same[0] || (byDate.get(e.date) || [])[0] || null;
-    const analysis = match ? (analyses || []).find((x) => x.activityId === match.id) || null : null;
+    const analysis = match ? (analyses || []).find((x) => x && x.activityId === match.id) || null : null;
     return { date: e.date, ...planVsActual(e, match, analysis), analyzed: Boolean(analysis) };
   });
   const plannedLoad = evs.reduce((s, e) => s + (num(e.load) || 0), 0);
@@ -340,7 +340,7 @@ export function weekPlanVsActual(events, activities, analyses, from, to) {
     rows,
     plannedLoad: r0(plannedLoad),
     actualLoad: r0(actualLoad),
-    unplanned: acts.filter((a) => !evs.some((e) => e.date === a.date)).map((a) => ({ ...a, analyzed: (analyses || []).some((x) => x.activityId === a.id) })),
+    unplanned: acts.filter((a) => !evs.some((e) => e.date === a.date)).map((a) => ({ ...a, analyzed: (analyses || []).some((x) => x && x.activityId === a.id) })),
     compliance: plannedLoad ? r1(actualLoad / plannedLoad) : null,
     source: 'calendario + attività'
   };
@@ -386,9 +386,9 @@ export const COACH_RULES = [
 ];
 
 export function checkWeek({ events, activities, wellness, weightKg, proteinPerKg, hardThreshold = 60 }) {
-  const evs = Array.isArray(events) ? events.slice().sort((a, b) => String(a.date).localeCompare(String(b.date))) : [];
-  const acts = Array.isArray(activities) ? activities : [];
-  const w = Array.isArray(wellness) ? wellness : [];
+  const evs = (Array.isArray(events) ? events.filter((e) => e && e.date) : []).slice().sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  const acts = (Array.isArray(activities) ? activities : []).filter(Boolean);
+  const w = (Array.isArray(wellness) ? wellness : []).filter(Boolean);
   const findings = [];
   const days = evs.map((e) => e.date);
 
@@ -414,7 +414,7 @@ export function checkWeek({ events, activities, wellness, weightKg, proteinPerKg
   const recent = w.filter((x) => String(x.date) >= cutoff);
   const prevCut = addDays(iso(), -14);
   const prev = w.filter((x) => String(x.date) >= prevCut && String(x.date) < cutoff);
-  const load = (rows) => (Array.isArray(activities) ? activities : []).filter((a) => rows.some((r) => String(r.date) === String(a.date))).reduce((s, a) => s + (num(a.load) || 0), 0);
+  const load = (rows) => (Array.isArray(activities) ? activities : []).filter((a) => a && rows.some((r) => String(r.date) === String(a.date))).reduce((s, a) => s + (num(a.load) || 0), 0);
   const thisLoad = load(recent);
   const lastLoad = load(prev);
   if (lastLoad > 0 && thisLoad / lastLoad > 1.1) findings.push({ rule: 'ramp', severity: 'high', message: `Carico +${Math.round((thisLoad / lastLoad - 1) * 100)}% sulla settimana prima: oltre il +10%.` });

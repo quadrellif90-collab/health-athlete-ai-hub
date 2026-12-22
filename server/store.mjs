@@ -214,9 +214,11 @@ export async function getStateWithVersion(userId) {
       recordStateVersion(userId, version);
       return { state: withDefaults(row?.data), version };
     } catch (err) {
-      if (!isMissingStateVersionColumn(err)) throw err;
+      // Fallback totale: qualunque errore sulla query con `version` (colonna o
+      // metadata non applicati, permessi, formato messaggio ignoto) ripiega
+      // sulla query legacy; se anche quella fallisce, l'errore vero emerge lì.
       stateVersionSupport = false;
-      logEvent('warn', 'state-cas-non-attivo', { message: 'Colonna user_state.version assente o non esposta dai metadata: fallback legacy finché migrazione e metadata non sono applicati su Nhost e il server riavviato.' });
+      logEvent('warn', 'state-cas-non-attivo', { message: 'Query user_state.version fallita: fallback legacy finché migrazione e metadata CAS non sono applicati su Nhost e il server riavviato.', cause: (err.graphqlMessages || []).join(' | ').slice(0, 300) || String(err.message || err) });
     }
   }
   const data = await graphQLRequest('query($userId: uuid!) { user_state(where: {user_id: {_eq: $userId}}, limit: 1) { data } }', { userId });
@@ -320,12 +322,11 @@ export async function saveState(userId, data, options = {}) {
     }
   } catch (err) {
     if (err?.code === 'state_conflict') throw err;
-    if (isMissingStateVersionColumn(err)) {
-      stateVersionSupport = false;
-      logEvent('warn', 'state-cas-non-attivo', { message: 'Colonna user_state.version assente o non esposta dai metadata: fallback legacy finché migrazione e metadata non sono applicati su Nhost e il server riavviato.' });
-      return saveStateLegacy(userId, next);
-    }
-    throw err;
+    // Fallback totale come in lettura: mai 502 per CAS non ancora applicato.
+    // Se anche la scrittura legacy fallisce, riemerge l'errore legacy vero.
+    stateVersionSupport = false;
+    logEvent('warn', 'state-cas-non-attivo', { message: 'Scrittura CAS fallita: fallback legacy finché migrazione e metadata CAS non sono applicati su Nhost e il server riavviato.', cause: (err.graphqlMessages || []).join(' | ').slice(0, 300) || String(err.message || err) });
+    return saveStateLegacy(userId, next);
   }
 }
 
@@ -373,10 +374,17 @@ export async function listWeekNotes(userId, periodStarts = null) {
     return Object.fromEntries(notes.map((entry) => [entry.periodStart, entry.note]));
   }
 
-  const data = periods
-    ? await graphQLRequest('query($userId: uuid!, $periodStarts: [date!]!) { week_notes(where: {user_id: {_eq: $userId}, period_start: {_in: $periodStarts}}) { period_start note } }', { userId, periodStarts: periods })
-    : await graphQLRequest('query($userId: uuid!) { week_notes(where: {user_id: {_eq: $userId}}, order_by: {period_start: asc}) { period_start note } }', { userId });
-  return Object.fromEntries(rows(data, 'week_notes').map((entry) => [entry.period_start, entry.note]));
+  try {
+    const data = periods
+      ? await graphQLRequest('query($userId: uuid!, $periodStarts: [date!]!) { week_notes(where: {user_id: {_eq: $userId}, period_start: {_in: $periodStarts}}) { period_start note } }', { userId, periodStarts: periods })
+      : await graphQLRequest('query($userId: uuid!) { week_notes(where: {user_id: {_eq: $userId}}, order_by: {period_start: asc}) { period_start note } }', { userId });
+    return Object.fromEntries(rows(data, 'week_notes').map((entry) => [entry.period_start, entry.note]));
+  } catch (err) {
+    // Tabella/metadata non ancora applicati su Nhost: la settimana si carica
+    // senza note, mai 502. Causa sanitizzata nei log.
+    logEvent('warn', 'week-notes-non-disponibili', { cause: (err.graphqlMessages || []).join(' | ').slice(0, 300) || String(err.message || err) });
+    return {};
+  }
 }
 
 export async function saveWeekNote(userId, periodStart, note) {
@@ -406,10 +414,15 @@ export async function listWeekTags(userId, periodStarts = null) {
     return Object.fromEntries(tags.map((entry) => [entry.periodStart, entry.tag]));
   }
 
-  const data = periods
-    ? await graphQLRequest('query($userId: uuid!, $periodStarts: [date!]!) { week_tags(where: {user_id: {_eq: $userId}, period_start: {_in: $periodStarts}}) { period_start tag } }', { userId, periodStarts: periods })
-    : await graphQLRequest('query($userId: uuid!) { week_tags(where: {user_id: {_eq: $userId}}, order_by: {period_start: asc}) { period_start tag } }', { userId });
-  return Object.fromEntries(rows(data, 'week_tags').map((entry) => [entry.period_start, entry.tag]));
+  try {
+    const data = periods
+      ? await graphQLRequest('query($userId: uuid!, $periodStarts: [date!]!) { week_tags(where: {user_id: {_eq: $userId}, period_start: {_in: $periodStarts}}) { period_start tag } }', { userId, periodStarts: periods })
+      : await graphQLRequest('query($userId: uuid!) { week_tags(where: {user_id: {_eq: $userId}}, order_by: {period_start: asc}) { period_start tag } }', { userId });
+    return Object.fromEntries(rows(data, 'week_tags').map((entry) => [entry.period_start, entry.tag]));
+  } catch (err) {
+    logEvent('warn', 'week-tags-non-disponibili', { cause: (err.graphqlMessages || []).join(' | ').slice(0, 300) || String(err.message || err) });
+    return {};
+  }
 }
 
 export async function saveWeekTag(userId, periodStart, tag) {

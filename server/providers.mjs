@@ -1,4 +1,5 @@
 import { readResponseJson, readResponseText } from './provider-http.mjs';
+import { withRetry } from './sync-policy.mjs';
 
 const INTERVALS_BASE = 'https://intervals.icu/api/v1';
 const num = (v) => { if (v === null || v === undefined || v === '') return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
@@ -17,7 +18,7 @@ export function sportGroup(type) {
   return 'Altro';
 }
 
-async function intervalsGet(athleteId, apiKey, suffix) {
+async function intervalsGetOnce(athleteId, apiKey, suffix) {
   const url = `${INTERVALS_BASE}/athlete/${encodeURIComponent(athleteId)}${suffix}`;
   const auth = 'Basic ' + Buffer.from(`API_KEY:${apiKey}`, 'utf8').toString('base64');
   const res = await fetch(url, { headers: { Authorization: auth, Accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(20000) });
@@ -31,6 +32,11 @@ async function intervalsGet(athleteId, apiKey, suffix) {
     throw err;
   }
   return data;
+}
+
+/** GET Intervals con retry limitato solo su errori transitori (429/5xx/timeout). */
+async function intervalsGet(athleteId, apiKey, suffix) {
+  return withRetry(() => intervalsGetOnce(athleteId, apiKey, suffix));
 }
 
 function normWellness(w) {

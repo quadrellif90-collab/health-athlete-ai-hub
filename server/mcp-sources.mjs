@@ -8,6 +8,7 @@ import { readResponseText } from './provider-http.mjs';
 import { isoDayInTimezone, DEFAULT_TIMEZONE } from './timezone.mjs';
 import { logEvent } from './observability.mjs';
 import { APP_VERSION } from './version.mjs';
+import { withRetry } from './sync-policy.mjs';
 
 const PROTOCOL_VERSION = '2025-03-26';
 const CLIENT_INFO = { name: 'health-athlete-ai-hub', version: APP_VERSION };
@@ -18,9 +19,10 @@ const num = (v) => { if (v === null || v === undefined || v === '') return null;
 const round1 = (v) => { const n = num(v); return n === null ? null : Math.round(n * 10) / 10; };
 const round2 = (v) => { const n = num(v); return n === null ? null : Math.round(n * 100) / 100; };
 
-function fail(status, message, detail) {
+function fail(status, message, detail, upstreamStatus) {
   const err = new Error(message);
   err.status = status;
+  if (upstreamStatus) err.upstreamStatus = upstreamStatus;
   if (detail) err.detail = String(detail).slice(0, 500);
   return err;
 }
@@ -148,7 +150,7 @@ function parseMessage(text, contentType) {
   return last;
 }
 
-async function rpc(url, token, payload, options = {}) {
+async function rpcOnce(url, token, payload, options = {}) {
   const headers = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' };
   // Solo Authorization Bearer (standard MCP): niente X-API-Key, che un redirect
   // inoltrerebbe al target anche cross-origin.
@@ -166,7 +168,7 @@ async function rpc(url, token, payload, options = {}) {
       signal: AbortSignal.timeout(Number(options.timeout) || 20000)
     });
   } catch (err) {
-    throw fail(502, `Server MCP non raggiungibile: ${String(err?.message || err)}`);
+    throw fail(502, `Server MCP non raggiungibile: ${String(err?.message || err)}`, null, 502);
   }
   const sessionId = (res.headers && typeof res.headers.get === 'function' ? res.headers.get('mcp-session-id') : '') || '';
   const text = await readResponseText(res, { label: 'del server MCP' });
@@ -174,11 +176,16 @@ async function rpc(url, token, payload, options = {}) {
     const parsed = jsonRpcMessage(text);
     const detail = parsed?.error?.message || String(text || '').slice(0, 200) || res.statusText || 'errore';
     if (res.status === 401 || res.status === 403) throw fail(401, `Il server MCP ha rifiutato il token (${res.status}). Se il server accetta solo il login OAuth, serve un token o una API key generati dal suo pannello.`);
-    throw fail(502, cleanProviderError(detail), `Server MCP ${res.status}: ${detail}`);
+    throw fail(502, cleanProviderError(detail), `Server MCP ${res.status}: ${detail}`, res.status);
   }
   const message = parseMessage(text, res.headers && typeof res.headers.get === 'function' ? res.headers.get('content-type') : '');
-  if (message?.error) throw fail(502, cleanProviderError(message.error.message), `Server MCP: ${message.error.message || 'errore JSON-RPC'}`);
+  if (message?.error) throw fail(502, cleanProviderError(message.error.message), `Server MCP: ${message.error.message || 'errore JSON-RPC'}`, 400);
   return { result: message?.result ?? null, sessionId };
+}
+
+/** RPC con retry limitato solo su errori transitori (429/5xx/timeout/rete). */
+async function rpc(url, token, payload, options = {}) {
+  return withRetry(() => rpcOnce(url, token, payload, options), { sleep: options.retrySleep, random: options.retryRandom });
 }
 
 async function openSession(url, token, options) {
@@ -223,7 +230,7 @@ export async function mcpCallTool(url, token, name, args = {}, options = {}) {
   }, { ...options, sessionId });
   if (out.result?.isError) {
     const detail = Array.isArray(out.result.content) ? out.result.content.map((c) => c?.text).filter(Boolean).join(' ').slice(0, 200) : '';
-    throw fail(502, cleanProviderError(detail, toolName), detail || `isError senza dettaglio da ${toolName}`);
+    throw fail(502, cleanProviderError(detail, toolName), detail || `isError senza dettaglio da ${toolName}`, 400);
   }
   return out.result;
 }
@@ -270,21 +277,21 @@ export function argsForTool(tool, days, options = {}) {
 
 const WELLNESS_KEYS = ['sleepHours', 'sleepQuality', 'sleepScore', 'hrv', 'restingHr', 'weightKg', 'steps', 'stress', 'mood', 'fatigue', 'soreness', 'readiness', 'ctl', 'atl'];
 
-const DATE_KEYS = ['date', 'day', 'startdate', 'start_date', 'localdate', 'local_date', 'calendardate', 'calendar_date', 'statsdate', 'stats_date', 'summarydate', 'summary_date', 'cdate', 'timestamp', 'datetime', 'start'];
+const DATE_KEYS = ['date', 'day', 'startdate', 'start_date', 'localdate', 'local_date', 'calendardate', 'calendar_date', 'statsdate', 'stats_date', 'summarydate', 'summary_date', 'cdate', 'timestamp', 'datetime', 'start', 'sleepdate', 'sleep_date', 'measurementdate', 'measurement_date', 'recordeddate', 'recorded_date', 'daydate', 'summary_day'];
 
 const FIELD_ALIASES = {
-  sleepHours: ['sleephours', 'sleep_hours', 'sleep', 'sleepduration', 'sleep_duration', 'sleepdurationseconds', 'sleepdurationinseconds', 'sleeptimeseconds', 'sleep_time_seconds', 'totalsleeptimeseconds', 'total_sleep_time_seconds', 'totalsleeptime', 'total_sleep', 'totalsleep', 'hours_slept', 'hoursslept', 'time_asleep', 'timeasleep', 'asleep', 'asleep_duration', 'asleepseconds', 'sleep_seconds', 'sleep_secs', 'sleep_minutes', 'sleepmins'],
+  sleepHours: ['sleephours', 'sleep_hours', 'sleep', 'sleepduration', 'sleep_duration', 'sleepdurationseconds', 'sleepdurationinseconds', 'sleeptimeseconds', 'sleep_time_seconds', 'totalsleeptimeseconds', 'total_sleep_time_seconds', 'totalsleeptime', 'total_sleep', 'totalsleep', 'hours_slept', 'hoursslept', 'time_asleep', 'timeasleep', 'asleep', 'asleep_duration', 'asleepseconds', 'sleep_seconds', 'sleep_secs', 'sleep_minutes', 'sleepmins', 'totalsleepminutes', 'total_sleep_minutes', 'sleepdurationminutes', 'sleep_duration_minutes', 'durationminutes', 'duration_minutes', 'totalsleepduration', 'asleepminutes', 'minutesasleep', 'minutes_asleep'],
   sleepQuality: ['sleepquality', 'sleep_quality'],
-  sleepScore: ['sleepscore', 'sleep_score', 'sleep_score_value', 'overallscore'],
-  hrv: ['hrv', 'hrvrmssd', 'hrv_rmssd', 'hrvrmssdms', 'rmssd', 'hrvavg', 'hrvaverage', 'hrv_ms', 'lastnightavg', 'lastnightaverage', 'hrvlastnightavg', 'overnightavg', 'hrvvalue'],
-  restingHr: ['restinghr', 'resting_hr', 'restingheartrate', 'resting_heart_rate', 'restingheartrateinbpm', 'rhr', 'resthr'],
-  weightKg: ['weightkg', 'weight_kg', 'weight', 'bodyweight', 'body_weight', 'weight_g', 'weightgrams', 'bodymass', 'body_mass'],
+  sleepScore: ['sleepscore', 'sleep_score', 'sleep_score_value', 'overallscore', 'sleepscorevalue', 'score'],
+  hrv: ['hrv', 'hrvrmssd', 'hrv_rmssd', 'hrvrmssdms', 'rmssd', 'hrvavg', 'hrvaverage', 'hrv_ms', 'lastnightavg', 'lastnightaverage', 'hrvlastnightavg', 'overnightavg', 'hrvvalue', 'weeklyaverage', 'weekly_average', 'averagehrv', 'avghrv', 'hrvaveragevalue', 'baseline', 'balancedlow', 'lastnight', 'overnight', 'rmssdvalue', 'hrvtrend', 'trendvalue'],
+  restingHr: ['restinghr', 'resting_hr', 'restingheartrate', 'resting_heart_rate', 'restingheartrateinbpm', 'rhr', 'resthr', 'averagerestingheartrate', 'average_resting_heart_rate', 'restingheartratevalue', 'restingvalue', 'minrestingheartrate'],
+  weightKg: ['weightkg', 'weight_kg', 'weight', 'bodyweight', 'body_weight', 'weight_g', 'weightgrams', 'bodymass', 'body_mass', 'masskg', 'mass_kg', 'bodymasskg', 'body_mass_kg', 'weightvalue', 'latestweight', 'currentweight'],
   steps: ['steps', 'stepcount', 'step_count', 'totalsteps', 'total_steps', 'dailysteps', 'daily_steps', 'totalstepcount'],
   stress: ['stress', 'stresslevel', 'stress_level', 'averagestresslevel', 'average_stress_level', 'avgstresslevel', 'overallstresslevel', 'stressscore', 'stress_score'],
   mood: ['mood', 'moodscore', 'mood_score'],
   fatigue: ['fatigue'],
   soreness: ['soreness'],
-  readiness: ['readiness', 'readinessscore', 'readiness_score', 'trainingreadiness', 'training_readiness', 'trainingreadinessscore', 'recoveryscore', 'recovery_score', 'recovery', 'readinesslevel', 'bodybatterymostrecentvalue', 'bodybatteryhighestvalue', 'bodybattery', 'body_battery'],
+  readiness: ['readiness', 'readinessscore', 'readiness_score', 'trainingreadiness', 'training_readiness', 'trainingreadinessscore', 'recoveryscore', 'recovery_score', 'recovery', 'readinesslevel', 'bodybatterymostrecentvalue', 'bodybatteryhighestvalue', 'bodybattery', 'body_battery', 'bodybatteryvalue', 'body_battery_value', 'currentbodybattery', 'bodybatterycurrentvalue', 'bodybatteryendvalue', 'endvalue', 'chargedvalue', 'bodybatterycharged', 'mostrecentvalue', 'currentvalue', 'level', 'value'],
   ctl: ['ctl', 'fitness'],
   atl: ['atl', 'fatigue_load']
 };
@@ -388,7 +395,7 @@ function weightFrom(found) {
   if (!found) return null;
   const n = num(numericValue(found, ['value', 'kg', 'kilograms', 'weight']));
   if (n === null || n <= 0) return null;
-  const kg = /gram|_g$|^g$/.test(found.key) ? n / 1000 : n;
+  const kg = /gram|_g$|^g$/.test(found.key) || n > 300 ? n / 1000 : n; // Garmin dateWeightList: grammi
   if (kg < 20 || kg > 300) return null;
   return round2(kg);
 }
@@ -433,6 +440,27 @@ export function wellnessRow(raw, source = 'mcp') {
     atl: bounded('atl', numericValue(findField(map, FIELD_ALIASES.atl))),
     source
   };
+  if (row.readiness === null) {
+    // get_body_battery reale: {date, charged, drained, events[]}. Readiness
+    // derivata dichiarata dalla carica (charged 0-100), o ultimo valore events.
+    const charged = num(numericValue(findField(map, ['charged'])));
+    if (charged !== null) row.readiness = bounded('readiness', charged);
+    if (row.readiness === null && Array.isArray(raw?.events) && raw.events.length) {
+      const values = raw.events.map((e) => num(e?.value ?? e?.level ?? e?.bodyBattery ?? e?.body_battery)).filter((v) => v !== null);
+      if (values.length) row.readiness = bounded('readiness', values[values.length - 1]);
+    }
+  }
+  if (row.sleepHours === null) {
+    // Fasi sonno (deep+rem+light) in minuti/secondi: somma reale, non stima.
+    const phase = (names) => num(numericValue(findField(map, names)));
+    const deep = phase(['deepsleepminutes', 'deep_sleep_minutes', 'deepsleep', 'deep']);
+    const rem = phase(['remsleepminutes', 'rem_sleep_minutes', 'remsleep', 'rem']);
+    const light = phase(['lightsleepminutes', 'light_sleep_minutes', 'lightsleep', 'light']);
+    if (deep !== null || rem !== null || light !== null) {
+      const totalMin = (deep || 0) + (rem || 0) + (light || 0);
+      row.sleepHours = boundedSleep(totalMin > 24 ? totalMin / 60 : totalMin);
+    }
+  }
   if (!WELLNESS_KEYS.some((key) => row[key] !== null)) return null;
   return row;
 }
@@ -459,16 +487,56 @@ function toolPayload(result) {
     const parsed = parseTextPayload(item.text);
     if (parsed !== null) return parsed?.result && typeof parsed.result === 'object' && !Array.isArray(parsed) ? parsed.result : parsed;
   }
-  if (texts.length) return { __testoNonJson: true };
+  if (texts.length) return parseWellnessText(texts.map((t) => t.text).join('\n'));
   return result;
+}
+
+/** Testo non-JSON (sleep/hrv/heart missingmcp): pattern prudenti, solo valori espliciti. */
+export function parseWellnessText(text) {
+  const raw = String(text || '');
+  const rowsByDate = new Map();
+  const dateMatches = [...raw.matchAll(/(\d{4}-\d{2}-\d{2})/g)];
+  const segments = dateMatches.length
+    ? dateMatches.map((m, i) => ({ date: m[1], text: raw.slice(m.index, dateMatches[i + 1]?.index ?? raw.length) }))
+    : [{ date: null, text: raw }];
+  for (const segment of segments) {
+    const t = segment.text;
+    const row = { date: segment.date };
+    const sleepHm = t.match(/(?:sleep|sonno)[^\d]{0,40}(\d+)\s*(?:h|ore|hours?)\s*(\d{1,2})?\s*(?:m|min)?/i);
+    const sleepMin = t.match(/(?:total\s*sleep|sleep\s*duration|durata\s*sonno)[^\d]{0,30}(\d{2,4})\s*(?:min|minutes|minuti)/i);
+    if (sleepHm) row.totalSleepMinutes = Number(sleepHm[1]) * 60 + Number(sleepHm[2] || 0);
+    else if (sleepMin) row.totalSleepMinutes = Number(sleepMin[1]);
+    const score = t.match(/(?:sleep\s*score|punteggio\s*sonno)[^\d]{0,20}(\d{1,3})/i);
+    if (score) row.sleepScore = Number(score[1]);
+    const hrv = t.match(/hrv[^\d]{0,30}(\d+(?:[.,]\d+)?)\s*(?:ms)?/i);
+    if (hrv) row.hrv = Number(hrv[1].replace(',', '.'));
+    const rhr = t.match(/(?:resting\s*heart\s*rate|fc\s*a\s*riposo|frequenza\s*cardiaca\s*a\s*riposo)[^\d]{0,30}(\d{2,3})\s*(?:bpm)?/i);
+    if (rhr) row.restingHeartRate = Number(rhr[1]);
+    const weight = t.match(/(?:weight|peso)[^\d]{0,20}(\d+(?:[.,]\d+)?)\s*kg/i);
+    if (weight) row.weightKg = Number(weight[1].replace(',', '.'));
+    const battery = t.match(/body\s*battery[^\d]{0,30}(\d{1,3})/i);
+    if (battery) row.bodyBatteryValue = Number(battery[1]);
+    if (Object.keys(row).length > 1) rowsByDate.set(row.date || 'senza-data', row);
+  }
+  const rows = [...rowsByDate.values()];
+  return rows.length ? rows : { __testoNonJson: true };
 }
 
 function rowsArray(payload) {
   if (Array.isArray(payload)) return payload;
   if (!payload || typeof payload !== 'object') return [];
-  const preferred = ['data', 'days', 'results', 'entries', 'items', 'records', 'rows', 'wellness', 'daily', 'metrics', 'values', 'result'];
+  const preferred = ['data', 'days', 'results', 'entries', 'items', 'records', 'rows', 'wellness', 'daily', 'metrics', 'values', 'result', 'summaries', 'summary', 'sleep', 'hrv', 'heartrates', 'heart_rates', 'bodybattery', 'body_battery', 'trend', 'history', 'measurements', 'samples', 'dateweightlist', 'date_weight_list', 'weightlist'];
   for (const key of preferred) {
     if (Array.isArray(payload[key])) return payload[key];
+  }
+  const lowerKeys = Object.fromEntries(Object.keys(payload).map((k) => [k.toLowerCase(), k]));
+  for (const key of preferred) {
+    const real = lowerKeys[key];
+    if (real && Array.isArray(payload[real])) return payload[real];
+  }
+  // get_body_composition: totalAverage {from, until, weight} senza lista giorni.
+  if (payload.totalAverage && typeof payload.totalAverage === 'object') {
+    return [{ date: payload.totalAverage.until || payload.totalAverage.from, weight: payload.totalAverage.weight, bmi: payload.totalAverage.bmi }];
   }
   // Mai l'array content del protocollo MCP: non è un elenco di giorni.
   const firstArray = Object.entries(payload).find(([key, value]) => key !== 'content' && Array.isArray(value) && value.some((v) => v && typeof v === 'object'))?.[1];
@@ -600,6 +668,11 @@ async function callToolWindow(target, token, def, { window, tz, source, fetchImp
       stats.skipped += parsed.skipped;
       stats.total += parsed.total;
       (parsed.shapeKeys || []).forEach((k) => stats.shapeKeys.add(k));
+      if (parsed.shapeKeys?.length) {
+        stats.shapeKeysByTool = stats.shapeKeysByTool || {};
+        const bucket = stats.shapeKeysByTool[def.name] || (stats.shapeKeysByTool[def.name] = new Set());
+        parsed.shapeKeys.forEach((k) => bucket.add(k));
+      }
       parsed.rows.forEach((row) => {
         rowsFound += 1;
         const previous = byDate.get(row.date) || { date: row.date, source };
@@ -638,6 +711,7 @@ export async function syncMcpSource({ url, token, tool, days, source, fetchImpl,
   const stats = { skipped: 0, total: 0, shapeKeys: new Set() };
   const tried = [];
   const used = [];
+  const toolResults = [];
   let lastError = null;
   let succeeded = 0;
   // Budget chiamate: più strumenti a data singola = finestra per strumento ridotta.
@@ -655,6 +729,7 @@ export async function syncMcpSource({ url, token, tool, days, source, fetchImpl,
     succeeded += out.succeeded;
     if (out.lastError) lastError = out.lastError;
     if (out.rowsFound) used.push(def.name);
+    toolResults.push({ name: def.name, status: out.rowsFound ? 'ok' : (out.lastError ? 'error' : 'empty'), rows: out.rowsFound, error: out.lastError ? String(out.lastError.message || out.lastError).slice(0, 200) : null });
   }
   // Benessere dedicato senza righe: un tentativo col ripiego prima di dichiarare errore.
   if (!byDate.size && fallback && !tried.includes(fallback.name)) {
@@ -663,22 +738,34 @@ export async function syncMcpSource({ url, token, tool, days, source, fetchImpl,
     succeeded += out.succeeded;
     if (out.lastError) lastError = out.lastError;
     if (out.rowsFound) used.push(fallback.name);
+    toolResults.push({ name: fallback.name, status: out.rowsFound ? 'ok' : (out.lastError ? 'error' : 'empty'), rows: out.rowsFound, error: out.lastError ? String(out.lastError.message || out.lastError).slice(0, 200) : null });
   }
   const rows = [...byDate.values()].sort((a, b) => String(a.date).localeCompare(String(b.date))).slice(-MAX_ROWS);
   if (!rows.length) {
     // Diagnostica sicura: sole chiavi degli elementi, mai valori personali.
     const keys = [...stats.shapeKeys].slice(0, 80).join(',').slice(0, 280);
-    logEvent('warn', 'mcp-sync-forma-non-riconosciuta', { tool: tried.join('+'), total: stats.total, keys });
-    if (lastError && !succeeded) {
-      throw fail(lastError.status || 502, `${lastError.message} Strumenti provati: ${tried.join(', ')}.`, lastError.detail);
+    // Chiavi separate per strumento: la forma esatta di ognuno, mai valori.
+    for (const [toolName, bucket] of Object.entries(stats.shapeKeysByTool || {})) {
+      logEvent('warn', 'mcp-sync-forma-non-riconosciuta', { tool: toolName, total: stats.total, keys: [...bucket].slice(0, 80).join(',').slice(0, 280) });
     }
-    throw fail(422, `Nessuno strumento di benessere ha restituito un dato riconoscibile (sonno, HRV, FC a riposo, readiness) su ${stats.total} elementi. Strumenti provati: ${tried.join(', ')}. Se il server espone solo statistiche attività (distanza, calorie), collega un server con sonno/HRV o scegli un altro strumento da Integrazioni.`, `chiavi elementi: ${keys}`);
+    if (!Object.keys(stats.shapeKeysByTool || {}).length) {
+      logEvent('warn', 'mcp-sync-forma-non-riconosciuta', { tool: tried.join('+'), total: stats.total, keys });
+    }
+    if (lastError && !succeeded) {
+      const err = fail(lastError.status || 502, `${lastError.message} Strumenti provati: ${tried.join(', ')}.`, lastError.detail);
+      err.toolResults = toolResults;
+      throw err;
+    }
+    const emptyErr = fail(422, `Nessuno strumento di benessere ha restituito un dato riconoscibile (sonno, HRV, FC a riposo, readiness) su ${stats.total} elementi. Strumenti provati: ${tried.join(', ')}. Se il server espone solo statistiche attività (distanza, calorie), collega un server con sonno/HRV o scegli un altro strumento da Integrazioni.`, `chiavi elementi: ${keys}`);
+    emptyErr.toolResults = toolResults;
+    throw emptyErr;
   }
   return {
     fetchedAt: new Date().toISOString(),
     tool: used[0] || tried[0],
     toolsUsed: used,
     triedTools: tried,
+    toolResults,
     days: window,
     rows,
     skipped: stats.skipped,

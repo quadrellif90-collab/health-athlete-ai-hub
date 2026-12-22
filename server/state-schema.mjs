@@ -3,7 +3,7 @@
  * - Rifiuta non-oggetti e array.
  * - Valida i tipi dei campi top-level noti e applica cap generosi sugli array
  *   (rifiuto esplicito, mai troncamento silenzioso).
- * - I campi server-owned (intervals.*, trainingAlerts, preferences.mcpTokenVersion)
+ * - I campi server-owned (intervals.*, trainingAlerts, syncMeta, preferences.mcpTokenVersion)
  *   non sono sovrascrivibili dal client: vengono preservati quelli correnti,
  *   così il client esistente che rimanda l'intero stato continua a funzionare.
  * - Le chiavi sconosciute (legacy) vengono preservate per non perdere dati.
@@ -122,6 +122,7 @@ export function validateClientState(input, current) {
   // ma il valore che conta è sempre quello corrente sul server.
   out.intervals = cur.intervals;
   out.trainingAlerts = cur.trainingAlerts;
+  out.syncMeta = cur.syncMeta;
   if (isPlainObject(out.preferences) || isPlainObject(cur.preferences)) {
     out.preferences = { ...(out.preferences || {}) };
     if (cur.preferences && cur.preferences.mcpTokenVersion !== undefined) {

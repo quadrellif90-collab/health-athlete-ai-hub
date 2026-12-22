@@ -43,6 +43,7 @@ import { mcpTokenFor, parseMcpToken, normalizeMcpTokenVersion } from './server/m
 import { resolveRuntimeConfig } from './server/runtime-config.mjs';
 import { createUserLock } from './server/user-lock.mjs';
 import { validateClientState } from './server/state-schema.mjs';
+import { syncDecision, recordSyncMeta } from './server/sync-policy.mjs';
 import { nutritionTargets, resolveWeight } from './server/nutrition-targets.mjs';
 import { createRequestId, logEvent, healthPayload } from './server/observability.mjs';
 import { shouldGzip, etagFor, ifNoneMatchMatches } from './server/static-assets.mjs';
@@ -217,8 +218,28 @@ function syncOldestFrom(lastSyncAt) {
 function resourceErrorList(resources) {
   return (resources || []).map((r) => `${r.resource}: ${r.error}`).join('; ');
 }
+/** Registra esito sync in state.syncMeta (server-owned): freschezza, backoff, diagnostica strumenti. */
+async function recordSyncOutcome(userId, provider, outcome) {
+  try {
+    await mutateState(userId, (state) => {
+      const all = state.syncMeta && typeof state.syncMeta === 'object' ? state.syncMeta : {};
+      state.syncMeta = { ...all, [provider]: recordSyncMeta(all[provider], outcome) };
+      return { state };
+    });
+  } catch { /* meta best-effort: mai far fallire un sync riuscito */ }
+}
+const syncInFlight = new Map();
+/** Un solo sync per utente+provider alla volta: i duplicati condividono la stessa promessa. */
+function dedupeSync(userId, provider, fn) {
+  const key = `${userId}:${provider}`;
+  if (syncInFlight.has(key)) return syncInFlight.get(key);
+  const promise = Promise.resolve().then(fn).finally(() => syncInFlight.delete(key));
+  syncInFlight.set(key, promise);
+  return promise;
+}
+
 /** Esegue un sync Intervals.icu e registra l'esecuzione. Incrementale e idempotente. */
-async function runIntervalsSync(userId, athleteRef, apiKey, options = {}) {
+async function runIntervalsSyncInner(userId, athleteRef, apiKey, options = {}) {
   const trigger = options.trigger === 'scheduled' ? 'scheduled' : 'manual';
   const startedAt = new Date().toISOString();
   const conn = await getConnection(userId, 'intervals');
@@ -263,9 +284,20 @@ async function runIntervalsSync(userId, athleteRef, apiKey, options = {}) {
     return { ok: false, runId, status: 'error', trigger, error: message };
   }
 }
+async function runIntervalsSync(userId, athleteRef, apiKey, options = {}) {
+  return dedupeSync(userId, 'intervals', async () => {
+    const result = await runIntervalsSyncInner(userId, athleteRef, apiKey, options);
+    await recordSyncOutcome(userId, 'intervals', result.ok && result.status === 'ok'
+      ? { ok: true, at: result.fetchedAt || new Date().toISOString() }
+      : { ok: false, error: result.error || 'Sync parziale: vedi cronologia.' });
+    return result;
+  });
+}
+
 /** Sorgenti MCP collegate, con URL e strumento scelti (letti dalla colonna scopes). */
 async function mcpSources(userId) {
   const conns = (await listConnections(userId)).filter((c) => isMcpProvider(c.provider));
+  const syncMeta = (await getState(userId).catch(() => null))?.syncMeta || {};
   const out = [];
   for (const conn of conns) {
     const full = await getConnection(userId, conn.provider);
@@ -279,7 +311,9 @@ async function mcpSources(userId) {
       oauth: meta.oauth === true,
       status: conn.status,
       lastSyncAt: conn.lastSyncAt,
-      lastError: conn.lastError
+      lastError: conn.lastError,
+      syncMeta: syncMeta[conn.provider] || null,
+      freshness: syncDecision({ lastSyncAt: conn.lastSyncAt, meta: syncMeta[conn.provider] })
     });
   }
   return out;
@@ -328,7 +362,7 @@ async function mcpAccessToken(userId, provider, conn, stored) {
   return next.accessToken;
 }
 /** Esegue un sync da un server MCP e registra l'esecuzione come quelle di Intervals.icu. */
-async function runMcpSync(userId, provider, options = {}) {
+async function runMcpSyncInner(userId, provider, options = {}) {
   const trigger = options.trigger === 'scheduled' ? 'scheduled' : 'manual';
   const startedAt = new Date().toISOString();
   const conn = await getConnection(userId, provider);
@@ -379,13 +413,24 @@ async function runMcpSync(userId, provider, options = {}) {
       range,
       resources: [{ resource: (data.toolsUsed?.length ? data.toolsUsed.join('+') : tool), ok: true, imported: data.rows.length, error: null }]
     });
-    return { ok: true, runId, status: 'ok', trigger, state: merged, stateVersion, counts, range, rows: data.rows.length, skipped: data.skipped, tool };
+    return { ok: true, runId, status: 'ok', trigger, state: merged, stateVersion, counts, range, rows: data.rows.length, skipped: data.skipped, tool, toolResults: data.toolResults || [], triedTools: data.triedTools || [] };
   } catch (err) {
     // UI/stato: messaggio pulito; dettaglio tecnico grezzo solo nei log sanitizzati.
     if (err?.detail) logEvent('error', 'mcp-sync-provider-error', { provider, tool, detail: err.detail });
-    return await recordError(String(err?.message || err));
+    const recorded = await recordError(String(err?.message || err));
+    return { ...recorded, toolResults: err?.toolResults || [] };
   }
 }
+async function runMcpSync(userId, provider, options = {}) {
+  return dedupeSync(userId, provider, async () => {
+    const result = await runMcpSyncInner(userId, provider, options);
+    await recordSyncOutcome(userId, provider, result.ok
+      ? { ok: true, tools: result.toolResults?.length ? result.toolResults : null }
+      : { ok: false, error: result.error, tools: result.toolResults?.length ? result.toolResults : null });
+    return result;
+  });
+}
+
 /** Chiave e sigillo dello state OAuth: viaggia nel browser, quindi cifrato e autenticato. */
 function oauthStateKey() {
   return crypto.createHash('sha256').update(`hah-mcp-oauth:${MCP_SECRET}`).digest();
@@ -621,7 +666,7 @@ async function forwardSentry(dsn, payload) {
       redirect: 'error', signal: AbortSignal.timeout(8000)
     });
     if (!res.ok) logEvent('error', 'sentry-forward-failed', { status: res.status });
-  } catch (err) { logEvent('error', 'sentry-forward-failed', { message: String(err.message || err) }); }
+  } catch (err) { logEvent('error', 'sentry-forward-failed', { errorName: err.name || 'Error', message: String(err.message || err), stack: String(err.stack || '').split('\n').slice(0, 4).join(' | ') }); }
 }
 
 async function handleRequest(req, res) {
@@ -737,7 +782,7 @@ async function handleRequest(req, res) {
   if (!user) return sendError(res, 401, 'auth', 'Accedi per usare Health Athlete AI Hub.');
 
   if (method === 'POST') {
-    const syncPaths = ['/api/connections/intervals', '/api/connections/intervals/sync', '/api/connections/mcp/tools', '/api/connections/mcp', '/api/connections/mcp/sync', '/api/connections/mcp/oauth/start', '/api/connections/sync-runs/retry', '/api/connections/intervals/sync-runs/retry'];
+    const syncPaths = ['/api/connections/intervals', '/api/connections/intervals/sync', '/api/connections/mcp/tools', '/api/connections/mcp', '/api/connections/mcp/sync', '/api/connections/mcp/oauth/start', '/api/connections/sync-runs/retry', '/api/connections/intervals/sync-runs/retry', '/api/connections/auto-sync'];
     if (syncPaths.includes(p) && !enforceRateLimit(req, res, RATE_LIMITERS.sync, user.id)) return;
     if ((p === '/api/coach/accept' || p === '/api/teams/join') && !enforceRateLimit(req, res, RATE_LIMITERS.invite, user.id)) return;
     if (/^\/api\/chat\/threads\/[^/]+\/messages$/.test(p) && !enforceRateLimit(req, res, RATE_LIMITERS.chat, user.id)) return;
@@ -823,7 +868,11 @@ async function handleAuthed(req, res, url, p, method, user) {
     return sendJson(res, 200, { ok: true, state: result.state, stateVersion: result.stateVersion });
   }
 
-  if (p === '/api/connections' && method === 'GET') return sendJson(res, 200, { ok: true, connections: await listConnections(user.id) });
+  if (p === '/api/connections' && method === 'GET') {
+    const conns = await listConnections(user.id);
+    const syncMeta = (await getState(user.id).catch(() => null))?.syncMeta || {};
+    return sendJson(res, 200, { ok: true, connections: conns.map((c) => ({ ...c, syncMeta: syncMeta[c.provider] || null, freshness: syncDecision({ lastSyncAt: c.lastSyncAt, meta: syncMeta[c.provider] }) })) });
+  }
 
   if (p === '/api/connections/intervals' && method === 'POST') {
     const body = await readJson(req);
@@ -972,6 +1021,32 @@ async function handleAuthed(req, res, url, p, method, user) {
     const result = await runMcpSync(user.id, provider, { tool: body?.tool, trigger: 'manual' });
     if (!result.ok) return sendJson(res, 200, { ok: true, status: 'error', error: result.error, runId: result.runId || null });
     return sendJson(res, 200, { ok: true, state: result.state, stateVersion: result.stateVersion ?? null, status: result.status, counts: result.counts, range: result.range, rows: result.rows, skipped: result.skipped, runId: result.runId });
+  }
+  if (p === '/api/connections/auto-sync' && method === 'POST') {
+    // Sync invisibile all'apertura: solo connessioni stantie (>6h) e fuori
+    // backoff; duplicati condivisi via dedupeSync, esito per provider.
+    const conns = await listConnections(user.id);
+    const syncMeta = (await getState(user.id).catch(() => null))?.syncMeta || {};
+    const results = [];
+    for (const conn of conns) {
+      if (conn.demo) { results.push({ provider: conn.provider, skipped: 'demo' }); continue; }
+      const decision = syncDecision({ lastSyncAt: conn.lastSyncAt, meta: syncMeta[conn.provider] });
+      if (!decision.due) { results.push({ provider: conn.provider, skipped: decision.reason, nextAttemptAt: decision.nextAttemptAt }); continue; }
+      if (conn.provider === 'intervals') {
+        const full = await getConnection(user.id, 'intervals');
+        const apiKey = full ? decryptSecret(full.encryptedSecret) : null;
+        if (!apiKey || !full?.athleteRef) { results.push({ provider: conn.provider, skipped: 'credenziali' }); continue; }
+        const r = await runIntervalsSync(user.id, full.athleteRef, apiKey, { trigger: 'scheduled' });
+        results.push({ provider: conn.provider, ok: r.ok && r.status === 'ok', status: r.status, error: r.error || null });
+      } else if (isMcpProvider(conn.provider)) {
+        const r = await runMcpSync(user.id, conn.provider, { trigger: 'scheduled' });
+        results.push({ provider: conn.provider, ok: r.ok, status: r.status, error: r.error || null, toolResults: r.toolResults || [] });
+      } else {
+        results.push({ provider: conn.provider, skipped: 'non-supportato' });
+      }
+    }
+    const { state, version } = await getStateWithVersion(user.id);
+    return sendJson(res, 200, { ok: true, results, synced: results.filter((r) => r.ok).length, state, stateVersion: version });
   }
   if ((p === '/api/connections/sync-runs' || p === '/api/connections/intervals/sync-runs') && method === 'GET') {
     const limit = Number(url.searchParams.get('limit')) || 12;
@@ -1293,8 +1368,8 @@ async function handleAuthed(req, res, url, p, method, user) {
     const weeks = buildWeekArchive({
       currentFrom,
       page,
-      events: st.intervals.events,
-      activities: st.intervals.activities,
+      events: st.intervals?.events || [],
+      activities: st.intervals?.activities || [],
       analyses: st.analyses,
       notes: weekNotes,
       tags: weekTags,
@@ -1303,8 +1378,8 @@ async function handleAuthed(req, res, url, p, method, user) {
     const hasMore = page < MAX_ARCHIVE_PAGE && hasOlderWeekArchiveData({
       currentFrom,
       page,
-      events: st.intervals.events,
-      activities: st.intervals.activities,
+      events: st.intervals?.events || [],
+      activities: st.intervals?.activities || [],
       notes: weekNotes,
       tags: weekTags
     });
@@ -1319,7 +1394,7 @@ async function handleAuthed(req, res, url, p, method, user) {
     const st = await getState(user.id);
     const weekNotes = await listWeekNotes(user.id, [from]);
     const weekTags = await listWeekTags(user.id, [from]);
-    const comparison = weekPlanVsActual(st.intervals.events, st.intervals.activities, st.analyses, from, to);
+    const comparison = weekPlanVsActual(st.intervals?.events || [], st.intervals?.activities || [], st.analyses || [], from, to);
     return sendJson(res, 200, {
       ok: true,
       from, to,
@@ -1328,8 +1403,8 @@ async function handleAuthed(req, res, url, p, method, user) {
       comparison,
       sportLoad: weekSportLoad(comparison),
       sessionGoal: sessionGoalProgress(comparison, st.preferences?.weeklySessionGoal),
-      recovery: recoverySummary(st.intervals.wellness, from, to),
-      check: checkWeek({ events: st.intervals.events.filter((e) => e.date >= from && e.date <= to), activities: st.intervals.activities, wellness: st.intervals.wellness, weightKg: resolveWeight(st).kg, proteinPerKg: st.diet?.proteinPerKg }),
+      recovery: recoverySummary(st.intervals?.wellness || [], from, to),
+      check: checkWeek({ events: (st.intervals?.events || []).filter((e) => e && e.date >= from && e.date <= to), activities: st.intervals?.activities || [], wellness: st.intervals?.wellness || [], weightKg: resolveWeight(st).kg, proteinPerKg: st.diet?.proteinPerKg }),
       rules: COACH_RULES
     });
   }
@@ -1914,7 +1989,7 @@ const server = http.createServer(async (req, res) => {
   try { await handle(req, res); }
   catch (err) {
     const status = err.status || 500;
-    if (status >= 500) logEvent('error', 'richiesta-fallita', { requestId: req.requestId, method: req.method, path: String(req.url || '').split('?')[0], status, durationMs: Date.now() - startedAt, message: String(err.message || err) });
+    if (status >= 500) logEvent('error', 'richiesta-fallita', { requestId: req.requestId, method: req.method, path: String(req.url || '').split('?')[0], status, durationMs: Date.now() - startedAt, errorName: err.name || 'Error', message: String(err.message || err), stack: String(err.stack || '').split('\n').slice(0, 4).join(' | ') });
     if (!res.headersSent) sendError(res, err.status || 500, err.status && err.status < 500 && err.code ? err.code : 'server', err.status && err.status < 500 ? String(err.message || 'Errore') : 'Errore interno del server.');
     else { try { res.end(); } catch { /* ignore */ } }
   }
