@@ -1102,9 +1102,10 @@ async function handleAuthed(req, res, url, p, method, user) {
     try {
       const data = await weatherLookup(url.searchParams.get('lat'), url.searchParams.get('lon'));
       const st = await getState(user.id);
-      st.weather = { ...data, fetchedAt: new Date().toISOString() };
+      const fetchedAt = new Date().toISOString();
+      st.weather = { ...data, fetchedAt };
       await saveState(user.id, st);
-      return sendJson(res, 200, { ok: true, ...data });
+      return sendJson(res, 200, { ok: true, ...st.weather });
     } catch (err) { return sendError(res, 502, 'weather', err.message || 'Meteo non disponibile.'); }
   }
   if (p === '/api/foods/library' && method === 'GET') {

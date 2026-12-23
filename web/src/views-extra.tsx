@@ -2415,6 +2415,8 @@ export function WeatherCard({ state, save, toast }: { state: Any; save: (s: Any)
   }
   const code = Number(current?.weather_code);
   const label = code === 0 ? 'Sereno' : code <= 3 ? 'Poco nuvoloso' : code <= 48 ? 'Nebbia' : code <= 67 ? 'Pioggia' : code <= 77 ? 'Neve' : code <= 82 ? 'Rovesci' : 'Temporale';
+  const fetchedRaw = typeof w?.fetchedAt === 'string' ? w.fetchedAt : '';
+  const fetchedDate = /^\d{4}-\d{2}-\d{2}/.test(fetchedRaw) ? fetchedRaw.slice(0, 10) : '';
   return (
     <article className="card">
       <div className="card-head"><span className="kicker">Meteo per uscire</span><button className="btn small" onClick={fetchWeather} disabled={busy}>{busy ? '…' : w ? 'Aggiorna' : 'Usa posizione'}</button></div>
@@ -2422,7 +2424,7 @@ export function WeatherCard({ state, save, toast }: { state: Any; save: (s: Any)
         <div className="display sm">{fmt(current.temperature_2m)}°<span className="unit">{label} · percepita {fmt(current.apparent_temperature)}°</span></div>
         <div className="metrics"><div><strong>{fmt(current.precipitation, 1)} mm</strong><span>Pioggia</span></div><div><strong>{fmt(current.wind_speed_10m)} km/h</strong><span>Vento</span></div><div><strong>{w.daily?.temperature_2m_max?.[0] != null ? `${fmt(w.daily.temperature_2m_min?.[0])}–${fmt(w.daily.temperature_2m_max?.[0])}°` : '—'}</strong><span>Oggi</span></div></div>
         {w.daily?.precipitation_probability_max?.[0] != null && <p className="hint">Pioggia probabile {fmt(w.daily.precipitation_probability_max[0])}% · vento max {fmt(w.daily.wind_speed_10m_max?.[0])} km/h. Con pioggia o vento forte meglio una seduta indoor o sposta di un giorno.</p>}
-        <p className="hint">Fonte Open-Meteo (senza chiave), aperto il {String(w.fetchedAt || '').slice(0, 10)}.</p>
+        <p className="hint">Fonte Open-Meteo (senza chiave), {fetchedDate ? `aperto il ${fetchedDate}.` : 'data non disponibile.'}</p>
       </div> : <p className="empty-mini">Tocca «Usa posizione» per meteo, pioggia e vento di oggi: serve per decidere seduta all’aperto o rullo.</p>}
     </article>
   );
