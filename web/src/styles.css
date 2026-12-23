@@ -447,6 +447,15 @@ table.data td { padding: 6px; border-bottom: 1px solid var(--line); }
 .timeline-readout { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding: 6px 8px; border-radius: 8px; background: rgba(var(--ink-rgb), 0.06); font-size: 11px; color: var(--ink); }
 .timeline-readout strong { font-family: ui-monospace, monospace; font-size: 12px; }
 .timeline-readout span { font-size: 10px; color: var(--muted); }
+/* Tempo per zona (potenza e FC) dagli stream misurati */
+.zone-time { margin: 12px 0 4px; }
+.zone-channel { margin-top: 10px; }
+.zone-bars { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; }
+.zone-bars li { display: grid; grid-template-columns: minmax(100px, 1.2fr) minmax(48px, 1.5fr) auto; align-items: center; gap: 8px; min-height: 32px; font-size: 11px; }
+.zone-name { font-weight: 600; overflow-wrap: anywhere; }
+.zone-track { height: 8px; border-radius: 999px; background: rgba(var(--ink-rgb), 0.08); overflow: hidden; }
+.zone-fill { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, rgba(var(--moss-rgb), 0.82), var(--moss)); }
+.zone-value { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .repetition-groups { margin: 12px 0 4px; }
 .repetition-group { padding: 10px 0; border-top: 1px solid var(--line); }
 .repetition-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 8px; }

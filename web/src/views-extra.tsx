@@ -582,6 +582,54 @@ function WorkoutTimeline({ comparison }: { comparison: Any }) {
   );
 }
 
+/* ---------------- Analisi: tempo per zona di potenza e FC ---------------- */
+const ZONE_TITLES: Record<string, string> = { power: 'Tempo per zona di potenza', hr: 'Tempo per zona di frequenza cardiaca' };
+function ZoneChannel({ channel, kind }: { channel: Any; kind: 'power' | 'hr' }) {
+  if (!channel) return null;
+  const title = ZONE_TITLES[kind] || 'Tempo per zona';
+  if (!channel.available) {
+    const missing = channel.reason === 'soglia'
+      ? (kind === 'power' ? 'manca FTP nel profilo atleta' : 'mancano LTHR e FC massima nel profilo atleta')
+      : 'nessun campione valido nello stream';
+    return (
+      <div className="zone-channel" role="group" aria-label={`${title}: dati non disponibili`}>
+        <div className="card-head"><span className="kicker">{title}</span><span className="pill">dati non disponibili</span></div>
+        <p className="hint">Dati non disponibili: {missing}.</p>
+      </div>
+    );
+  }
+  const zones: Any[] = Array.isArray(channel.zones) ? channel.zones : [];
+  if (!zones.length) return null;
+  return (
+    <div className="zone-channel" role="group" aria-label={`${title}: ${channel.reference} ${fmt(channel.referenceValue)} ${channel.unit}`}>
+      <div className="card-head"><span className="kicker">{title}</span><span className="pill">stream Intervals.icu</span></div>
+      <p className="hint">Zona di riferimento: {channel.reference} {fmt(channel.referenceValue)} {channel.unit} · tempo attivo {fmt(channel.activeMin, 1)} min · fonte: stream Intervals.icu.</p>
+      <ul className="zone-bars">
+        {zones.map((zone: Any) => {
+          const pct = Math.max(0, Math.min(100, Number(zone.pct) || 0));
+          return (
+            <li key={zone.index} aria-label={`Z${zone.index} ${zone.label}: ${fmt(zone.minutes, 1)} minuti, ${fmt(zone.pct, 1)}% del tempo attivo`}>
+              <span className="zone-name">Z{zone.index} {zone.label}</span>
+              <span className="zone-track" aria-hidden="true"><span className="zone-fill" style={{ width: `${Math.max(1, pct)}%` }} /></span>
+              <span className="zone-value">{fmt(zone.minutes, 1)}′ · {fmt(zone.pct, 1)}%</span>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+function ZoneTimeChart({ zones }: { zones: Any }) {
+  if (!zones || (!zones.power && !zones.hr)) return null;
+  return (
+    <section className="zone-time" aria-label="Tempo trascorso per zona dagli stream misurati">
+      <ZoneChannel channel={zones.power} kind="power" />
+      <ZoneChannel channel={zones.hr} kind="hr" />
+      <p className="hint">Calcolato solo dai campioni reali dello stream; i canali assenti non sono stimati.</p>
+    </section>
+  );
+}
+
 /* ---------------- Allenamento: settimana, piano vs fatto ---------------- */
 
 const WEEK_ALIGNMENT_KEY = 'hah.weekAlignment';
@@ -2189,6 +2237,7 @@ export function AnalysisPanel({ state, toast, refresh, focus, onFocusHandled }: 
               /> : null}
               {s.stepComparison.recentMedian?.fatigue?.lowPower ? <p className="hint fatigue">Potenza di lavoro più bassa del solito (−{fmt(s.stepComparison.recentMedian.fatigue.pctBelow, 1)}% / {fmt(s.stepComparison.recentMedian.fatigue.deltaW, 1)} W rispetto alla mediana delle ultime {s.stepComparison.recentMedian.compared?.length || 4} uscite simili).</p> : null}
             </section>}
+            <ZoneTimeChart zones={s.zones} />
             {s.powerBests?.length ? <table className="data"><thead><tr><th>Durata</th><th>Best effort</th></tr></thead><tbody>{s.powerBests.map((b: Any) => <tr key={b.seconds} className={recordState({ ...b, metric: 'power', key: b.seconds })}><td>{b.seconds >= 3600 ? `${b.seconds / 3600} h` : `${b.seconds / 60}′`}</td><td>{fmt(b.value)} W{b.pr?.isRecord ? <span className="pr-badge">PR</span> : b.pr?.beaten ? <span className="pr-badge new">PR!</span> : null}</td></tr>)}</tbody></table> : null}
             {s.paceBests?.length ? <table className="data"><thead><tr><th>Distanza</th><th>Tempo</th><th>Passo</th></tr></thead><tbody>{s.paceBests.map((b: Any) => <tr key={b.distance} className={recordState({ ...b, metric: 'pace', key: b.distance })}><td>{b.distance >= 1000 ? `${b.distance / 1000} km` : `${b.distance} m`}</td><td>{clock(b.seconds)}</td><td>{clock(Math.round(b.seconds / (b.distance / 1000)))} /km{b.pr?.isRecord ? <span className="pr-badge">PR</span> : b.pr?.beaten ? <span className="pr-badge new">PR!</span> : null}</td></tr>)}</tbody></table> : null}
             {s.criticalPower && <p className="hint">CP {fmt(s.criticalPower.cp)} W · W′ {fmt(s.criticalPower.wPrime / 1000, 1)} kJ · stimati da {s.criticalPower.from.short / 60}′ e {s.criticalPower.from.long / 60}′.</p>}

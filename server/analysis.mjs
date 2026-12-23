@@ -205,6 +205,80 @@ export function racePredictions(reference, targets = DISTANCES) {
     });
 }
 
+const POWER_ZONE_LIMITS = [55, 75, 90, 105, 120, 150];
+const POWER_ZONE_LABELS = ['Recupero attivo', 'Resistenza', 'Tempo', 'Soglia', 'VO2max', 'Anaerobico', 'Neuromuscolare'];
+const HR_LTHR_ZONE_LIMITS = [85, 90, 95, 100];
+const HR_MAX_ZONE_LIMITS = [60, 70, 80, 90];
+const HR_ZONE_LABELS = ['Recupero', 'Aerobico', 'Tempo', 'Soglia', 'VO2max'];
+
+/**
+ * Tempo trascorso in ogni zona dai soli campioni reali dello stream.
+ * Ogni campione vale la durata reale dello stream tempo (fallback: passo
+ * mediano dello stream); i valori non validi vengono saltati.
+ */
+function zonesFor(values, time, { accept, limits, labels, reference, referenceValue, unit }) {
+  const fallback = sampleStep(time);
+  const seconds = labels.map(() => 0);
+  let activeSec = 0;
+  for (let i = 0; i < values.length; i++) {
+    const value = num(values[i]);
+    if (value === null || !accept(value)) continue;
+    const current = i < time.length ? num(time[i]) : null;
+    const next = i + 1 < time.length ? num(time[i + 1]) : null;
+    const duration = current !== null && next !== null && next > current && next - current <= 60 ? next - current : fallback;
+    const pct = (value / referenceValue) * 100;
+    let index = limits.findIndex((limit) => pct <= limit);
+    if (index === -1) index = limits.length;
+    seconds[index] += duration;
+    activeSec += duration;
+  }
+  if (!(activeSec > 0)) return { available: false, reason: 'nessun-campione' };
+  return {
+    available: true,
+    reference,
+    referenceValue: r1(referenceValue),
+    unit,
+    activeSec: Math.round(activeSec),
+    activeMin: r1(activeSec / 60),
+    zones: labels.map((label, i) => ({
+      index: i + 1,
+      label,
+      seconds: Math.round(seconds[i]),
+      minutes: r1(seconds[i] / 60),
+      pct: r1((seconds[i] / activeSec) * 100)
+    }))
+  };
+}
+
+/**
+ * Tempo per zona di potenza e FC dagli stream misurati: potenza in % dell’FTP
+ * del profilo, FC in % dell’LTHR (o della FC massima se manca l’LTHR). I canali
+ * assenti restano null; se manca la soglia nel profilo = dati non disponibili.
+ */
+export function zoneDistribution(rawStreams, profile = {}) {
+  const streams = normalizeStreams(rawStreams);
+  const time = Array.isArray(streams.time) ? streams.time : [];
+  const watts = Array.isArray(streams.watts) ? streams.watts : Array.isArray(streams.power) ? streams.power : [];
+  const hr = Array.isArray(streams.heartrate) ? streams.heartrate : Array.isArray(streams.hr) ? streams.hr : [];
+  const ftp = num(profile?.ftp);
+  const lthr = num(profile?.lthr);
+  const hrMax = num(profile?.hrMax);
+  const power = watts.length
+    ? (ftp > 0
+      ? zonesFor(watts, time, { accept: (value) => value >= 0, limits: POWER_ZONE_LIMITS, labels: POWER_ZONE_LABELS, reference: 'FTP', referenceValue: ftp, unit: 'W' })
+      : { available: false, reason: 'soglia' })
+    : null;
+  const heartRate = hr.length
+    ? (lthr > 0
+      ? zonesFor(hr, time, { accept: (value) => value > 30, limits: HR_LTHR_ZONE_LIMITS, labels: HR_ZONE_LABELS, reference: 'LTHR', referenceValue: lthr, unit: 'bpm' })
+      : (hrMax > 0
+        ? zonesFor(hr, time, { accept: (value) => value > 30, limits: HR_MAX_ZONE_LIMITS, labels: HR_ZONE_LABELS, reference: 'FC massima', referenceValue: hrMax, unit: 'bpm' })
+        : { available: false, reason: 'soglia' }))
+    : null;
+  if (!power && !heartRate) return null;
+  return { power, hr: heartRate, source: 'stream Intervals.icu' };
+}
+
 /**
  * Analisi completa di un'attività: aggrega stream e riepilogo.
  * Ritorna solo numeri con provenienza dichiarata.
@@ -259,6 +333,7 @@ export function activityAnalysis(activity, streams, profile = {}) {
     paceBests,
     vo2max: vo2,
     racePredictions: ref ? racePredictions(ref) : [],
+    zones: zoneDistribution(s, profile),
     source: 'intervals stream'
   };
 }

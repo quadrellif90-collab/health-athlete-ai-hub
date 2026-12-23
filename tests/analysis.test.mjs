@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bestEfforts, bestDistanceEfforts, criticalPower, decoupling, vo2maxFromPace, vo2maxFromPower, racePredictions, activityAnalysis, analysisSummary, normalizeStreams, compareWorkoutSteps, compareActivityInstances, earlierWorkoutInstance, completedIntervalBests, workoutIntervalPerformanceTrend, workoutCompletionConsistency, recentMedianComparison, measuredWorkoutTemplate, beatsPersonalRecord, withPersonalRecordFlags, fatigueNote, monthlyLoadBars, weeklyLoadBars, weeklyWorkPowerTrend, bestEffortTables, bestEffortRangeComparison, seasonMedianWorkPower, lowPowerSessionCount } from '../server/analysis.mjs';
+import { bestEfforts, bestDistanceEfforts, criticalPower, decoupling, vo2maxFromPace, vo2maxFromPower, racePredictions, activityAnalysis, analysisSummary, normalizeStreams, compareWorkoutSteps, compareActivityInstances, earlierWorkoutInstance, completedIntervalBests, workoutIntervalPerformanceTrend, workoutCompletionConsistency, recentMedianComparison, measuredWorkoutTemplate, beatsPersonalRecord, withPersonalRecordFlags, fatigueNote, monthlyLoadBars, weeklyLoadBars, weeklyWorkPowerTrend, bestEffortTables, bestEffortRangeComparison, seasonMedianWorkPower, lowPowerSessionCount, zoneDistribution } from '../server/analysis.mjs';
 
 function ramp(seconds, step, fn) {
   const time = [];
@@ -865,4 +865,95 @@ test('la sintesi riporta i best effort per durata e distanza con attività e dat
   const empty = analysisSummary([{ activityId: 'a3', date: '2026-03-09' }]);
   assert.deepEqual(empty.powerBests, []);
   assert.deepEqual(empty.paceBests, []);
+});
+
+
+test('tempo per zona: potenza in % FTP dai soli campioni reali dello stream', () => {
+  const time = Array.from({ length: 600 }, (_, i) => i);
+  const watts = [
+    ...Array.from({ length: 240 }, () => 100),
+    ...Array.from({ length: 180 }, () => 150),
+    ...Array.from({ length: 120 }, () => 190),
+    ...Array.from({ length: 60 }, () => 400)
+  ];
+  const result = zoneDistribution({ time, watts }, { ftp: 200 });
+  assert.equal(result.source, 'stream Intervals.icu');
+  assert.equal(result.hr, null, 'canale FC assente omesso');
+  assert.equal(result.power.available, true);
+  assert.equal(result.power.reference, 'FTP');
+  assert.equal(result.power.referenceValue, 200);
+  assert.equal(result.power.unit, 'W');
+  assert.equal(result.power.activeMin, 10);
+  assert.equal(result.power.zones.length, 7);
+  assert.deepEqual(result.power.zones.map((z) => [z.index, z.label, z.minutes, z.pct]), [
+    [1, 'Recupero attivo', 4, 40],
+    [2, 'Resistenza', 3, 30],
+    [3, 'Tempo', 0, 0],
+    [4, 'Soglia', 2, 20],
+    [5, 'VO2max', 0, 0],
+    [6, 'Anaerobico', 0, 0],
+    [7, 'Neuromuscolare', 1, 10]
+  ]);
+  assert.equal(result.power.zones.reduce((sum, z) => sum + z.pct, 0), 100);
+});
+
+test('tempo per zona: FC da LTHR, poi FC massima, altrimenti dati non disponibili', () => {
+  const time = Array.from({ length: 600 }, (_, i) => i);
+  const hr = [
+    ...Array.from({ length: 120 }, () => 120),
+    ...Array.from({ length: 120 }, () => 140),
+    ...Array.from({ length: 120 }, () => 150),
+    ...Array.from({ length: 120 }, () => 156),
+    ...Array.from({ length: 120 }, () => 164)
+  ];
+  const withLthr = zoneDistribution({ time, hr }, { lthr: 160, hrMax: 190 });
+  assert.equal(withLthr.power, null);
+  assert.equal(withLthr.hr.available, true);
+  assert.equal(withLthr.hr.reference, 'LTHR');
+  assert.equal(withLthr.hr.referenceValue, 160);
+  assert.equal(withLthr.hr.unit, 'bpm');
+  assert.equal(withLthr.hr.activeMin, 10);
+  assert.deepEqual(withLthr.hr.zones.map((z) => [z.label, z.minutes, z.pct]), [
+    ['Recupero', 2, 20],
+    ['Aerobico', 2, 20],
+    ['Tempo', 2, 20],
+    ['Soglia', 2, 20],
+    ['VO2max', 2, 20]
+  ]);
+
+  const maxOnly = zoneDistribution({ time, hr }, { hrMax: 190 });
+  assert.equal(maxOnly.hr.reference, 'FC massima');
+  assert.equal(maxOnly.hr.referenceValue, 190);
+  const missing = zoneDistribution({ time, hr }, {});
+  assert.deepEqual(missing.hr, { available: false, reason: 'soglia' });
+  assert.equal(zoneDistribution({ time }, { ftp: 200, lthr: 160 }), null, 'nessun canale = nessun grafico');
+  const noFtp = zoneDistribution({ time, watts: Array.from({ length: 600 }, () => 150) }, { lthr: 160 });
+  assert.deepEqual(noFtp.power, { available: false, reason: 'soglia' });
+  assert.equal(noFtp.hr, null);
+});
+
+test('tempo per zona: ignora campioni non validi e usa la durata reale dello stream tempo', () => {
+  const time = Array.from({ length: 10 }, (_, i) => i * 2);
+  const watts = [100, null, 100, -50, 100, 100, 100, 100, 100, 100];
+  const result = zoneDistribution({ time, watts }, { ftp: 200 });
+  assert.equal(result.power.activeSec, 16, '8 campioni validi da 2 s');
+  assert.equal(result.power.activeMin, 0.3);
+  const empty = zoneDistribution({ time: [0, 1], watts: [null, null] }, { ftp: 200 });
+  assert.deepEqual(empty.power, { available: false, reason: 'nessun-campione' });
+});
+
+test('activityAnalysis salva il tempo per zona con FTP e LTHR del profilo', () => {
+  const time = Array.from({ length: 120 }, (_, i) => i);
+  const a = activityAnalysis(
+    { id: 'int-z', date: '2026-01-03', type: 'Ride', sportGroup: 'Bici' },
+    { time, watts: time.map(() => 160), hr: time.map(() => 140) },
+    { weightKg: 75, ftp: 200, lthr: 160 }
+  );
+  assert.equal(a.zones.source, 'stream Intervals.icu');
+  assert.equal(a.zones.power.available, true);
+  assert.equal(a.zones.power.reference, 'FTP');
+  assert.equal(a.zones.power.activeMin, 2);
+  assert.equal(a.zones.hr.available, true);
+  assert.equal(a.zones.hr.reference, 'LTHR');
+  assert.equal(a.zones.hr.activeMin, 2);
 });
