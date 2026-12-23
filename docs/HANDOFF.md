@@ -297,6 +297,8 @@ Il Dockerfile fa: `verify` (`npm ci` da lockfile + check glob di tutti i moduli 
 
 ## 7. Dove guardare per continuare
 
+- QA ambiente reale (2026-12-23, sola lettura, 1.2.0): [QA-REALE-2026-12-23.md](QA-REALE-2026-12-23.md) — esiti, anomalie A1–A8 con evidenza e correzione proposta, e i cinque ticket aperti nella roadmap dell'app (08fe4055, d109c673, d65ce4e2, 15ffd6fc, 86f5aba6). Da riconfermare con l'app a schermo: offset sticky (A1), data meteo (A2), timeout di Revisione (A3), header a 430 px (A5), callback OAuth (A6), `/.git/config` (A7). Non verificati con credenziali reali: OAuth Garmin/WHOOP, cancellazione account, isolamento fra due account.
+
 - Stato, roadmap e decisioni: questo file + [README.md](../README.md).
 - API e variabili: [README.md](../README.md#api).
 - UI e design system: `web/src/styles.css`, `web/src/App.tsx`, `web/src/views-extra.tsx`.
