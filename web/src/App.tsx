@@ -234,6 +234,7 @@ function ProfileCard({ state, save, toast }: { state: Any; save: (s: Any) => Pro
   const [hrMax, setHrMax] = useState(profile.hrMax == null ? '' : String(profile.hrMax));
   const detectedTz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Rome'; } catch { return 'Europe/Rome'; } })();
   const [timezone, setTimezone] = useState(profile.timezone || detectedTz);
+  const [busy, setBusy] = useState(false);
   const timezoneOptions = (() => {
     const common = ['Europe/Rome', 'Europe/London', 'Europe/Paris', 'Europe/Berlin', 'Europe/Madrid', 'America/New_York', 'America/Chicago', 'America/Denver', 'America/Los_Angeles', 'Asia/Tokyo', 'Australia/Sydney', 'UTC'];
     try {
@@ -255,6 +256,7 @@ function ProfileCard({ state, save, toast }: { state: Any; save: (s: Any) => Pro
   };
   async function saveProfile(e: FormEvent) {
     e.preventDefault();
+    if (busy) return;
     // Salvataggio parziale consentito: si validano solo i campi compilati.
     const year = birthYear.trim() ? Number(birthYear) : null;
     if (year !== null && (!Number.isInteger(year) || year < 1900 || year > currentYear)) { toast(`Anno di nascita tra 1900 e ${currentYear}`); return; }
@@ -272,8 +274,13 @@ function ProfileCard({ state, save, toast }: { state: Any; save: (s: Any) => Pro
     const paceValue = parsePaceValue(pace);
     if (paceValue !== null && Number.isNaN(paceValue)) { toast('Passo soglia: usa il formato min:sec (es. 4:30)'); return; }
     const next = { ...state, profile: { ...profile, sex: sex === 'M' || sex === 'F' ? sex : null, birthYear: year, heightCm: height, weightKg: weight, ftp: ftpValue, lthr: lthrValue, hrMax: hrMaxValue, thresholdPaceSecPerKm: paceValue, timezone } };
-    await save(next);
-    toast('Profilo atleta salvato');
+    setBusy(true);
+    try {
+      await save(next);
+      toast('Profilo atleta salvato');
+    } catch (err: any) {
+      toast(err?.message || 'Profilo non salvato: riprova.');
+    } finally { setBusy(false); }
   }
   return (
     <article className="card">
@@ -295,7 +302,7 @@ function ProfileCard({ state, save, toast }: { state: Any; save: (s: Any) => Pro
           <label>Passo soglia /km<input value={pace} onChange={(e) => setPace(e.target.value)} placeholder="4:30" autoComplete="off" autoCapitalize="off" spellCheck={false} /></label>
         </div>
         <div className="form-row"><label>Fuso orario<select value={timezone} onChange={(e) => setTimezone(e.target.value)}>{timezoneOptions.map((tz: string) => <option key={tz} value={tz}>{tz}{tz === detectedTz ? ' (rilevato)' : ''}</option>)}</select></label></div>
-        <div className="row"><button className="btn primary" type="submit">Salva profilo</button><span className="mini">Il peso più recente nelle misure ha precedenza su questo.</span></div>
+        <div className="row"><button className="btn primary" type="submit" disabled={busy}>{busy ? 'Salvo…' : 'Salva profilo'}</button><span className="mini">Il peso più recente nelle misure ha precedenza su questo.</span></div>
       </form>
     </article>
   );
@@ -310,6 +317,8 @@ function InstallBanner() {
     try { return Number(localStorage.getItem('hah-install-dismissed')) || 0; } catch { return 0; }
   });
   const [installed, setInstalled] = useState(false);
+  const [installing, setInstalling] = useState(false);
+  const [installError, setInstallError] = useState('');
   useEffect(() => {
     const onPrompt = (e: any) => { e.preventDefault(); setPromptEvent(e); };
     const onInstalled = () => { setInstalled(true); setPromptEvent(null); };
@@ -337,14 +346,17 @@ function InstallBanner() {
     try { localStorage.setItem('hah-install-dismissed', String(now)); } catch { /* ignore */ }
   };
   const install = async () => {
-    if (!promptEvent) return;
+    if (!promptEvent || installing) return;
+    setInstalling(true); setInstallError('');
     try {
       await promptEvent.prompt();
       const choice = await promptEvent.userChoice.catch(() => null);
       if (choice?.outcome === 'accepted') setInstalled(true);
       else dismiss();
-    } catch { dismiss(); }
-    setPromptEvent(null);
+      setPromptEvent(null);
+    } catch {
+      setInstallError('Installa non disponibile ora: riprova.');
+    } finally { setInstalling(false); }
   };
   return (
     <div className="install-banner" role="region" aria-label="Installa l’app">
@@ -354,8 +366,9 @@ function InstallBanner() {
           ? 'Su iPhone: tocca Condividi, poi «Aggiungi alla schermata Home».'
           : 'Aprila dalla schermata Home, a schermo intero e più veloce.'}</span>
       </div>
-      {mode === 'prompt' && <button className="btn primary" type="button" onClick={install}>Installa app</button>}
-      <button className="btn small install-close" type="button" onClick={dismiss} aria-label="Chiudi avviso installazione">Non ora</button>
+      {mode === 'prompt' && <button className="btn primary" type="button" onClick={install} disabled={installing}>{installing ? 'Apro…' : 'Installa app'}</button>}
+      <button className="btn small install-close" type="button" onClick={dismiss} disabled={installing} aria-label="Chiudi avviso installazione">Non ora</button>
+      {installError && <span role="alert" style={{ flexBasis: '100%', fontSize: 12 }}>{installError}</span>}
     </div>
   );
 }
@@ -381,6 +394,7 @@ function Login({ config, onDemo, onGoogle, error, busy }: { config: Config; onDe
         ) : (
           <p className="hint" role="status">Accesso non disponibile: configura Nhost Auth e GraphQL (demo solo in sviluppo).</p>
         )}
+        {config.demo && busy ? <p className="hint" role="status">Accesso in corso…</p> : null}
         {config.demo && <p className="hint">Modalità demo locale attiva: tutti i dati sono fittizi e non persistono.</p>}
         {error && <p className="error">{error}</p>}
         <InstallBanner />
@@ -528,7 +542,7 @@ function NutritionView({ state, save, toast, refresh }: { state: Any; save: (s: 
   const [barcode, setBarcode] = useState('');
   const [mealType, setMealType] = useState('colazione');
   const [results, setResults] = useState<Any[]>([]);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState('');
   const [grams, setGrams] = useState('100');
   const diet = state?.diet || {};
   const [goal, setGoal] = useState(diet.goal || 'performance');
@@ -541,47 +555,71 @@ function NutritionView({ state, save, toast, refresh }: { state: Any; save: (s: 
   const tg = targets(state);
   const ad = adaptiveTdee(state, tg.bmr);
   async function search() {
+    if (busy) return;
     if (!q.trim() && !barcode.trim()) { toast('Scrivi un alimento o un barcode'); return; }
-    setBusy(true);
+    setBusy('search');
     try { const data = await api(`/api/foods/search?q=${encodeURIComponent(q)}&barcode=${encodeURIComponent(barcode)}`); setResults(data.foods || []); if (!data.foods?.length) toast('Nessun alimento trovato'); }
     catch (e: any) { toast(e.message || 'Ricerca non riuscita'); }
-    finally { setBusy(false); }
+    finally { setBusy(''); }
   }
   async function addFood(food: Any) {
+    if (busy) return;
+    setBusy(`food:${food.name}`);
     const g = Math.max(10, Math.min(2000, Number(grams) || 100));
     const f = g / 100;
     const scale = (v: Any) => v === null || v === undefined ? null : Math.round((Number(v) || 0) * f * 10) / 10;
     const old = state?.nutrition?.[day] || { meals: [], waterMl: 0 };
     const meals = [...(old.meals || []), { id: Math.random().toString(36).slice(2), meal: mealType, name: `${food.name} (${g} g)`, grams: g, kcal: Math.round((Number(food.kcal) || 0) * f), protein: scale(food.protein), carbs: scale(food.carbs), fat: scale(food.fat), fiber: scale(food.fiber), sugar: scale(food.sugar), sodium: scale(food.sodium), saturatedFat: scale(food.saturatedFat), caffeine: scale(food.caffeine) }];
     const next = { ...state, nutrition: { ...(state.nutrition || {}), [day]: { ...old, meals } } };
-    await save(next);
-    toast(`${food.name} (${g} g) aggiunto`);
+    try {
+      await save(next);
+      toast(`${food.name} (${g} g) aggiunto`);
+    } catch (e: any) { toast(e.message || 'Alimento non aggiunto: riprova.'); }
+    finally { setBusy(''); }
   }
   async function saveDiet(e: FormEvent) {
     e.preventDefault();
+    if (busy) return;
     const n = (v: string, d: number) => { const x = Number(v); return Number.isFinite(x) ? x : d; };
     const next = { ...state, diet: { ...(state.diet || {}), goal, proteinPerKg: Math.min(4, Math.max(1, n(ppk, 1.8))), fatPerKg: Math.min(2, Math.max(0.4, n(fpk, 0.9))), waterTargetMl: Math.min(6000, Math.max(1000, n(waterMl, 2500))) } };
-    await save(next);
-    toast('Obiettivo aggiornato');
+    setBusy('diet');
+    try {
+      await save(next);
+      toast('Obiettivo aggiornato');
+    } catch (e: any) { toast(e.message || 'Obiettivo non salvato: riprova.'); }
+    finally { setBusy(''); }
   }
   async function saveCheckin(e: FormEvent) {
     e.preventDefault();
+    if (busy) return;
     const delta = Math.max(-300, Math.min(300, Math.round(Number(ck) || 0)));
     const checkins = [...(state?.diet?.checkins || []), { date: day, deltaKcal: delta }].slice(-24);
     const next = { ...state, diet: { ...(state.diet || {}), checkins } };
-    await save(next);
-    setCk('');
-    toast(`Check-in: ${delta >= 0 ? '+' : ''}${delta} kcal`);
+    setBusy('checkin');
+    try {
+      await save(next);
+      setCk('');
+      toast(`Check-in: ${delta >= 0 ? '+' : ''}${delta} kcal`);
+    } catch (e: any) { toast(e.message || 'Check-in non salvato: riprova.'); }
+    finally { setBusy(''); }
   }
   async function addWater() {
+    if (busy) return;
+    setBusy('water');
     const old = state?.nutrition?.[day] || { meals: [], waterMl: 0 };
     const next = { ...state, nutrition: { ...(state.nutrition || {}), [day]: { ...old, waterMl: (Number(old.waterMl) || 0) + 250 } } };
-    await save(next);
+    try { await save(next); }
+    catch (e: any) { toast(e.message || 'Acqua non salvata: riprova.'); }
+    finally { setBusy(''); }
   }
   async function removeMeal(id: string) {
+    if (busy) return;
+    setBusy(`meal:${id}`);
     const old = state?.nutrition?.[day] || { meals: [], waterMl: 0 };
     const next = { ...state, nutrition: { ...(state.nutrition || {}), [day]: { ...old, meals: (old.meals || []).filter((m: Any) => m.id !== id) } } };
-    await save(next);
+    try { await save(next); toast('Pasto eliminato'); }
+    catch (e: any) { toast(e.message || 'Pasto non eliminato: riprova.'); }
+    finally { setBusy(''); }
   }
   return (
     <section>
@@ -599,19 +637,19 @@ function NutritionView({ state, save, toast, refresh }: { state: Any; save: (s: 
           <div className="macro"><div><span>Proteine</span><span>{fmt(nut.protein)} / {fmt(tg.protein)} g</span></div><div className="progress"><span style={{ width: `${Math.min(100, tg.protein ? nut.protein / tg.protein * 100 : 0)}%`, background: 'var(--flame)' }} /></div></div>
           <div className="macro"><div><span>Carboidrati</span><span>{fmt(nut.carbs)} / {fmt(tg.carbs)} g</span></div><div className="progress"><span style={{ width: `${Math.min(100, tg.carbs ? nut.carbs / tg.carbs * 100 : 0)}%`, background: 'var(--moss)' }} /></div></div>
           <div className="macro"><div><span>Grassi</span><span>{fmt(nut.fat)} / {fmt(tg.fat)} g</span></div><div className="progress"><span style={{ width: `${Math.min(100, tg.fat ? nut.fat / tg.fat * 100 : 0)}%`, background: 'var(--gold)' }} /></div></div>
-          <div className="row" style={{ marginTop: 14 }}><button className="btn small" onClick={addWater}>+250 ml acqua</button><span className="mini">{fmt(nut.waterMl)} ml</span></div>
+          <div className="row" style={{ marginTop: 14 }}><button className="btn small" onClick={addWater} disabled={!!busy}>{busy === 'water' ? 'Aggiungo…' : '+250 ml acqua'}</button><span className="mini">{fmt(nut.waterMl)} ml</span></div>
         </article>
         <article className="card">
           <div className="card-head"><span className="kicker">Aggiungi cibo</span><span className="mini">Open Food Facts free</span></div>
           <div className="form-row"><input aria-label="Cerca alimento" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cerca alimento (es. yogurt greco)" /><input aria-label="Barcode" value={barcode} onChange={(e) => setBarcode(e.target.value)} placeholder="Barcode" inputMode="numeric" /></div>
-          <div className="row"><select aria-label="Pasto" value={mealType} onChange={(e) => setMealType(e.target.value)}><option value="colazione">Colazione</option><option value="pranzo">Pranzo</option><option value="cena">Cena</option><option value="spuntino">Spuntino</option></select><input aria-label="Porzione in grammi" value={grams} onChange={(e) => setGrams(e.target.value)} placeholder="Porzione g" inputMode="numeric" style={{ maxWidth: 110 }} /><button className="btn primary" onClick={search} disabled={busy}>{busy ? 'Cerco…' : 'Cerca'}</button></div>
-          {results.length > 0 && <div className="search-results">{results.slice(0, 8).map((f, i) => <button className="food-result" key={`${f.barcode || f.name}-${i}`} onClick={() => addFood(f)}><strong>{f.name}</strong><span>{f.brand || 'Open Food Facts'} · {fmt(f.kcal)} kcal · P {fmt(f.protein)} C {fmt(f.carbs)} G {fmt(f.fat)}{f.fiber != null ? ` · fibre ${fmt(f.fiber, 1)}` : ''}{f.sodium != null ? ` · sodio ${fmt(f.sodium, 2)}` : ''}</span></button>)}</div>}
+          <div className="row"><select aria-label="Pasto" value={mealType} onChange={(e) => setMealType(e.target.value)}><option value="colazione">Colazione</option><option value="pranzo">Pranzo</option><option value="cena">Cena</option><option value="spuntino">Spuntino</option></select><input aria-label="Porzione in grammi" value={grams} onChange={(e) => setGrams(e.target.value)} placeholder="Porzione g" inputMode="numeric" style={{ maxWidth: 110 }} /><button className="btn primary" onClick={search} disabled={!!busy}>{busy === 'search' ? 'Cerco…' : 'Cerca'}</button></div>
+          {results.length > 0 && <div className="search-results">{results.slice(0, 8).map((f, i) => <button className="food-result" key={`${f.barcode || f.name}-${i}`} onClick={() => addFood(f)} disabled={!!busy} aria-busy={busy === `food:${f.name}`}><strong>{f.name}</strong><span>{f.brand || 'Open Food Facts'} · {fmt(f.kcal)} kcal · P {fmt(f.protein)} C {fmt(f.carbs)} G {fmt(f.fat)}{f.fiber != null ? ` · fibre ${fmt(f.fiber, 1)}` : ''}{f.sodium != null ? ` · sodio ${fmt(f.sodium, 2)}` : ''}{busy === `food:${f.name}` ? ' · aggiungo…' : ''}</span></button>)}</div>}
           <p className="hint">Per 100 g. Open Food Facts: controlla l’etichetta.</p>
         </article>
       </div>
       <article className="card">
         <div className="card-head"><span className="kicker">Pasti di oggi</span><span className="mini">{nut.meals.length}</span></div>
-        {nut.meals.length ? nut.meals.map((m: Any) => <div className="meal" key={m.id}><div><strong>{m.name}</strong><span>{m.meal} · {fmt(m.kcal)} kcal · P {fmt(m.protein)} · C {fmt(m.carbs)} · G {fmt(m.fat)}</span></div><button className="x" onClick={() => removeMeal(m.id)} aria-label={`Elimina ${m.name}`}>×</button></div>) : <p className="empty-mini">Nessun pasto registrato oggi.</p>}
+        {nut.meals.length ? nut.meals.map((m: Any) => <div className="meal" key={m.id}><div><strong>{m.name}</strong><span>{m.meal} · {fmt(m.kcal)} kcal · P {fmt(m.protein)} · C {fmt(m.carbs)} · G {fmt(m.fat)}</span></div><button className="x" onClick={() => removeMeal(m.id)} disabled={!!busy} aria-busy={busy === `meal:${m.id}`} aria-label={`Elimina ${m.name}`}>{busy === `meal:${m.id}` ? '…' : '×'}</button></div>) : <p className="empty-mini">Nessun pasto registrato oggi.</p>}
       </article>
       <div className="grid two">
         <article className="card">
@@ -619,7 +657,7 @@ function NutritionView({ state, save, toast, refresh }: { state: Any; save: (s: 
           {ad ? <div>
             <div className="display sm">{fmt(ad.tdee)}<span className="unit">kcal / giorno</span></div>
             <p className="hint">Media {fmt(ad.avgIntake)} kcal in {ad.intakeDays} giorni; {ad.deltaKg > 0 ? '+' : ''}{fmt(ad.deltaKg, 2)} kg dal {dateIt(ad.from)} al {dateIt(ad.to)}. Stima, non valore clinico.</p>
-            <form onSubmit={saveCheckin} className="form-row"><input aria-label="Correzione kcal" value={ck} onChange={(e) => setCk(e.target.value)} placeholder="Correzione kcal (-300…300)" inputMode="numeric" /><button className="btn" type="submit">Salva check-in</button></form>
+            <form onSubmit={saveCheckin} className="form-row"><input aria-label="Correzione kcal" value={ck} onChange={(e) => setCk(e.target.value)} placeholder="Correzione kcal (-300…300)" inputMode="numeric" /><button className="btn" type="submit" disabled={!!busy}>{busy === 'checkin' ? 'Salvo…' : 'Salva check-in'}</button></form>
             {ad.lastCheck && <p className="hint">Ultimo check-in {dateIt(ad.lastCheck.date)}: {Number(ad.lastCheck.deltaKcal) >= 0 ? '+' : ''}{fmt(ad.lastCheck.deltaKcal)} kcal sull’obiettivo.</p>}
           </div> : <p className="empty-mini">Servono almeno 4 giorni di diario e 3 pesate negli ultimi 14 giorni: la stima TDEE compare qui.</p>}
         </article>
@@ -628,7 +666,7 @@ function NutritionView({ state, save, toast, refresh }: { state: Any; save: (s: 
           <form onSubmit={saveDiet} className="form">
             <div className="form-row"><select value={goal} onChange={(e) => setGoal(e.target.value)}><option value="performance">Performance</option><option value="maintain">Mantenimento</option><option value="cut">Cut</option><option value="gain">Massa</option></select><label>Proteine g/kg<input type="number" step="0.1" value={ppk} onChange={(e) => setPpk(e.target.value)} /></label></div>
             <div className="form-row"><label>Grassi g/kg<input type="number" step="0.1" value={fpk} onChange={(e) => setFpk(e.target.value)} /></label><label>Acqua ml<input type="number" step="100" value={waterMl} onChange={(e) => setWaterMl(e.target.value)} /></label></div>
-            <button className="btn primary" type="submit">Salva obiettivo</button>
+            <button className="btn primary" type="submit" disabled={!!busy}>{busy === 'diet' ? 'Salvo…' : 'Salva obiettivo'}</button>
           </form>
         </article>
       </div>
@@ -644,22 +682,32 @@ function BodyView({ state, save, toast }: { state: Any; save: (s: Any) => Promis
   const lastTrend = trend[trend.length - 1] || null;
   const hrv = hrvStatus(state);
   const sl = sleepStatus(state);
+  const [busy, setBusy] = useState('');
   async function add(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (busy) return;
     const form = e.currentTarget;
     const fd = new FormData(form);
     const num = (v: any) => { const s = String(v || '').trim(); const n = Number(s); return s && Number.isFinite(n) ? n : null; };
     const item = { id: Math.random().toString(36).slice(2), date: String(fd.get('date') || todayStr()), weightKg: num(fd.get('weightKg')), waistCm: num(fd.get('waistCm')), chestCm: num(fd.get('chestCm')), notes: String(fd.get('notes') || '') };
     if (item.weightKg == null && item.waistCm == null && item.chestCm == null) { toast('Aggiungi almeno una misura'); return; }
     const next = { ...state, body: { ...(state.body || {}), measurements: [...rows, item] } };
-    await save(next);
-    form.reset();
-    toast('Misura salvata');
+    setBusy('add');
+    try {
+      await save(next);
+      form.reset();
+      toast('Misura salvata');
+    } catch (err: any) { toast(err?.message || 'Misura non salvata: riprova.'); }
+    finally { setBusy(''); }
   }
   async function del(id: string) {
+    if (busy) return;
     if (!window.confirm('Eliminare questa misura?')) return;
+    setBusy(`del:${id}`);
     const next = { ...state, body: { ...(state.body || {}), measurements: rows.filter((r: Any) => r.id !== id) } };
-    await save(next);
+    try { await save(next); toast('Misura eliminata'); }
+    catch (err: any) { toast(err?.message || 'Misura non eliminata: riprova.'); }
+    finally { setBusy(''); }
   }
   return (
     <section>
@@ -672,7 +720,7 @@ function BodyView({ state, save, toast }: { state: Any; save: (s: Any) => Promis
             <div className="form-row"><label>Data<input type="date" name="date" defaultValue={todayStr()} /></label><label>Peso kg<input type="number" step="0.1" name="weightKg" placeholder="75.0" /></label></div>
             <div className="form-row"><label>Vita cm<input type="number" step="0.5" name="waistCm" placeholder="82" /></label><label>Torace cm<input type="number" step="0.5" name="chestCm" placeholder="98" /></label></div>
             <label>Note<input name="notes" placeholder="Mattino, a digiuno" /></label>
-            <button className="btn primary" type="submit">Salva misura</button>
+            <button className="btn primary" type="submit" disabled={!!busy}>{busy === 'add' ? 'Salvo…' : 'Salva misura'}</button>
           </form>
         </article>
       </div>
@@ -685,7 +733,7 @@ function BodyView({ state, save, toast }: { state: Any; save: (s: Any) => Promis
       </article>
       <article className="card">
         <div className="card-head"><span className="kicker">Misure recenti</span><span className="mini">{rows.length}</span></div>
-        {rows.length ? rows.slice(0, 12).map((m: Any) => <div className="meal" key={m.id}><div><strong>{dateIt(m.date)}</strong><span>{[m.weightKg != null ? `${fmt(m.weightKg, 1)} kg` : '', m.waistCm != null ? `vita ${fmt(m.waistCm, 1)} cm` : '', m.chestCm != null ? `torace ${fmt(m.chestCm, 1)} cm` : '', m.notes].filter(Boolean).join(' · ')}</span></div><button className="x" onClick={() => del(m.id)} aria-label="Elimina misura">×</button></div>) : <p className="empty-mini">Nessuna misura manuale.</p>}
+        {rows.length ? rows.slice(0, 12).map((m: Any) => <div className="meal" key={m.id}><div><strong>{dateIt(m.date)}</strong><span>{[m.weightKg != null ? `${fmt(m.weightKg, 1)} kg` : '', m.waistCm != null ? `vita ${fmt(m.waistCm, 1)} cm` : '', m.chestCm != null ? `torace ${fmt(m.chestCm, 1)} cm` : '', m.notes].filter(Boolean).join(' · ')}</span></div><button className="x" onClick={() => del(m.id)} disabled={!!busy} aria-busy={busy === `del:${m.id}`} aria-label="Elimina misura">{busy === `del:${m.id}` ? '…' : '×'}</button></div>) : <p className="empty-mini">Nessuna misura manuale.</p>}
       </article>
     </section>
   );
@@ -694,12 +742,13 @@ function BodyView({ state, save, toast }: { state: Any; save: (s: Any) => Promis
 function ChatPanel({ providers, threads, threadId, setThreadId, messages, setMessages, onRefresh, toast }: { providers: Any[]; threads: Any[]; threadId: string | null; setThreadId: (s: string | null) => void; messages: Any[]; setMessages: (a: Any[]) => void; onRefresh: () => Promise<void>; toast: (s: string) => void }) {
   const [text, setText] = useState('');
   const [providerId, setProviderId] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState('');
+  const [threadBusy, setThreadBusy] = useState(false);
   const [error, setError] = useState('');
   const messagesRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!threadId) { setMessages([]); return; }
-    api(`/api/chat/threads/${threadId}`).then((d) => setMessages(d.messages || [])).catch(() => setMessages([]));
+    api(`/api/chat/threads/${threadId}`).then((d) => setMessages(d.messages || [])).catch((e: any) => { setMessages([]); setError(e?.message || 'Messaggi non caricati: riprova.'); });
   }, [threadId]);
   useEffect(() => {
     const element = messagesRef.current;
@@ -715,13 +764,15 @@ function ChatPanel({ providers, threads, threadId, setThreadId, messages, setMes
     setThreadId(id);
   }
   async function newThread() {
-    setError('');
+    if (threadBusy) return;
+    setError(''); setThreadBusy(true);
     try { const d = await api('/api/chat/threads', { method: 'POST', body: JSON.stringify({ title: 'Coach', providerId: providerId || null }) }); setThreadId(d.thread.id); setMessages([]); await onRefresh(); }
     catch (e: any) { const message = e.message || 'Nuova chat non riuscita: riprova.'; setError(message); toast(message); }
+    finally { setThreadBusy(false); }
   }
   async function send() {
     if (!text.trim() || busy) return;
-    setBusy(true); setError('');
+    setBusy('send'); setError('');
     const msg = text.trim();
     setText('');
     let tid = threadId;
@@ -744,17 +795,17 @@ function ChatPanel({ providers, threads, threadId, setThreadId, messages, setMes
       if (optimistic && tid) {
         api(`/api/chat/threads/${tid}`).then((d) => setMessages(d.messages || [])).catch(() => {});
       }
-    } finally { setBusy(false); }
+    } finally { setBusy(''); }
   }
   return (
     <article className="card">
-      <div className="card-head"><span className="kicker">Coach AI</span><button className="btn small" onClick={newThread}>Nuova chat</button></div>
+      <div className="card-head"><span className="kicker">Coach AI</span><button className="btn small" onClick={newThread} disabled={threadBusy || !!busy}>{threadBusy ? 'Creo…' : 'Nuova chat'}</button></div>
       <div className="chat-layout">
         <div className="threads">{threads.length ? threads.map((t) => <button key={t.id} className={`thread${threadId === t.id ? ' active' : ''}`} onClick={() => openThread(t.id)}>{t.title}</button>) : <p className="empty-mini">Nessun thread: scrivi la prima domanda.</p>}</div>
         <div className="chat">
           <div className="messages" ref={messagesRef} aria-live="polite">{messages.length ? messages.map((m: Any) => <div className={`msg ${m.role}`} key={m.id}><strong>{m.role === 'user' ? 'Tu' : 'Coach'}</strong><p>{m.content}</p></div>) : <p className="empty-mini">Chiedi: “Come sto oggi?”, “Adatta la settimana”, “Cosa mangio prima della soglia?”. Il coach locale funziona senza chiave.</p>}</div>
           {error && <p className="error" role="alert">{error}</p>}
-          <div className="chat-input"><textarea aria-label="Scrivi al coach" value={text} onChange={(e) => setText(e.target.value)} rows={2} placeholder="Scrivi al coach…" /><select aria-label="Provider del coach" value={providerId} onChange={(e) => { setProviderId(e.target.value); setError(''); }}><option value="">Coach locale</option>{providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select><button className="btn primary" onClick={send} disabled={busy}>{busy ? '…' : 'Invia'}</button></div>
+          <div className="chat-input"><textarea aria-label="Scrivi al coach" value={text} onChange={(e) => setText(e.target.value)} rows={2} placeholder="Scrivi al coach…" /><select aria-label="Provider del coach" value={providerId} onChange={(e) => { setProviderId(e.target.value); setError(''); }}><option value="">Coach locale</option>{providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select><button className="btn primary" onClick={send} disabled={!!busy || !text.trim()}>{busy ? 'Invio…' : 'Invia'}</button></div>
         </div>
       </div>
     </article>
@@ -778,6 +829,13 @@ function CoachView({ me, state, onRefresh, toast, threads, setThreads, threadId,
   const [oauthPending, setOauthPending] = useState<Any>(null);
   const [oauthCode, setOauthCode] = useState('');
   const [scopeDrafts, setScopeDrafts] = useState<Record<string, string[]>>({});
+  const [modeBusy, setModeBusy] = useState('');
+  const [inviteBusy, setInviteBusy] = useState(false);
+  const [codeBusy, setCodeBusy] = useState(false);
+  const [linkBusy, setLinkBusy] = useState('');
+  const [rosterBusy, setRosterBusy] = useState(false);
+  const [athleteBusy, setAthleteBusy] = useState('');
+  const [providerBusy, setProviderBusy] = useState('');
   useEffect(() => {
     coachRoster();
     const params = new URLSearchParams(window.location.search);
@@ -805,32 +863,77 @@ function CoachView({ me, state, onRefresh, toast, threads, setThreads, threadId,
       } else if (saved) window.localStorage.removeItem(AI_OAUTH_PENDING_KEY);
     } catch { /* storage non disponibile */ }
   }, []);
-  async function saveMode(v: string) { setMode(v); try { await api('/api/profile', { method: 'PATCH', body: JSON.stringify({ mode: v }) }); await onRefresh(); toast(`Modalità: ${modeLabel(v)}`); } catch (e: any) { toast(e.message); } }
-  async function inviteCoach() { try { const d = await api('/api/coach/invite', { method: 'POST' }); setInvite(d.link); if (!d.existing) toast('Codice invito creato'); else toast('Hai già un coach attivo'); } catch (e: any) { toast(e.message); } }
-  async function acceptCode() { if (!code.trim()) return; try { await api('/api/coach/accept', { method: 'POST', body: JSON.stringify({ code }) }); setCode(''); toast('Coach collegato'); await onRefresh(); } catch (e: any) { toast(e.message); } }
-  async function revoke(id: string) { if (!window.confirm('Revocare l’accesso del coach ai tuoi dati?')) return; try { await api(`/api/coach/revoke/${id}`, { method: 'POST' }); toast('Consenso revocato'); await onRefresh(); } catch (e: any) { toast(e.message); } }
+  async function saveMode(v: string) {
+    if (modeBusy) return;
+    if (v === mode) { toast(`Modalità: ${modeLabel(v)}`); return; }
+    setModeBusy(v);
+    try { await api('/api/profile', { method: 'PATCH', body: JSON.stringify({ mode: v }) }); setMode(v); await onRefresh(); toast(`Modalità: ${modeLabel(v)}`); }
+    catch (e: any) { toast(e.message || 'Modalità non salvata: riprova.'); }
+    finally { setModeBusy(''); }
+  }
+  async function inviteCoach() {
+    if (inviteBusy) return;
+    setInviteBusy(true);
+    try { const d = await api('/api/coach/invite', { method: 'POST' }); setInvite(d.link); if (!d.existing) toast('Codice invito creato'); else toast('Hai già un coach attivo'); }
+    catch (e: any) { toast(e.message || 'Invito non creato: riprova.'); }
+    finally { setInviteBusy(false); }
+  }
+  async function acceptCode() {
+    if (codeBusy) return;
+    if (!code.trim()) { toast('Scrivi il codice coach'); return; }
+    setCodeBusy(true);
+    try { await api('/api/coach/accept', { method: 'POST', body: JSON.stringify({ code }) }); setCode(''); toast('Coach collegato'); await onRefresh(); }
+    catch (e: any) { toast(e.message || 'Codice coach non valido: riprova.'); }
+    finally { setCodeBusy(false); }
+  }
+  async function revoke(id: string) {
+    if (linkBusy) return;
+    if (!window.confirm('Revocare l’accesso del coach ai tuoi dati?')) return;
+    setLinkBusy(`revoke:${id}`);
+    try { await api(`/api/coach/revoke/${id}`, { method: 'POST' }); toast('Consenso revocato'); await onRefresh(); }
+    catch (e: any) { toast(e.message || 'Revoca non riuscita: riprova.'); }
+    finally { setLinkBusy(''); }
+  }
   async function consent(linkId: string, scopes: string[]) {
+    if (linkBusy) return;
+    setLinkBusy(`consent:${linkId}`);
     try {
       await api(`/api/coach/consent/${linkId}`, { method: 'POST', body: JSON.stringify({ scopes }) });
       await onRefresh();
       setScopeDrafts((drafts) => { const next = { ...drafts }; delete next[linkId]; return next; });
       toast('Consensi aggiornati');
-    } catch (e: any) { toast(e.message); }
+    } catch (e: any) { toast(e.message || 'Consensi non salvati: riprova.'); }
+    finally { setLinkBusy(''); }
   }
-  async function coachRoster() { try { const d = await api('/api/coach/roster'); setRoster(d.roster || []); } catch { setRoster([]); } }
-  async function openAthlete(id: string) { try { const d = await api(`/api/coach/athlete/${id}`); setCoachAthlete(d); } catch (e: any) { toast(e.message); } }
+  async function coachRoster() {
+    if (rosterBusy) return;
+    setRosterBusy(true);
+    try { const d = await api('/api/coach/roster'); setRoster(d.roster || []); }
+    catch (e: any) { setRoster([]); toast(e.message || 'Roster non caricato: riprova.'); }
+    finally { setRosterBusy(false); }
+  }
+  async function openAthlete(id: string) {
+    if (athleteBusy) return;
+    setAthleteBusy(id);
+    try { const d = await api(`/api/coach/athlete/${id}`); setCoachAthlete(d); }
+    catch (e: any) { toast(e.message || 'Atleta non caricato: riprova.'); }
+    finally { setAthleteBusy(''); }
+  }
   async function addProvider() {
+    if (providerBusy) return;
     if (!pName.trim()) { setPError('Dai un nome al provider.'); toast('Dai un nome al provider'); return; }
-    setPError('');
+    setPError(''); setProviderBusy('add');
     try {
       await api('/api/ai/providers', { method: 'POST', body: JSON.stringify({ name: pName, kind: pKind, baseUrl: pBase, model: pModel, apiKey: pKey }) });
       setPName(''); setPKey(''); setPBase(''); setPModel('');
       toast('Provider salvato'); await onRefresh();
     } catch (e: any) { const message = e.message || 'Salvataggio del provider non riuscito'; setPError(message); toast(message); }
+    finally { setProviderBusy(''); }
   }
   async function startOAuth() {
+    if (providerBusy || oauthBusy) return;
     setPError('');
-    if (!pName.trim()) { setPError('Dai un nome al provider prima di accedere con OAuth.'); return; }
+    if (!pName.trim()) { setPError('Dai un nome al provider prima di accedere con OAuth.'); toast('Dai un nome al provider'); return; }
     setOauthBusy('start');
     try {
       const d = await api('/api/ai/oauth/start', { method: 'POST', body: JSON.stringify({ name: pName, kind: pKind, model: pModel }) });
@@ -847,8 +950,8 @@ function CoachView({ me, state, onRefresh, toast, threads, setThreads, threadId,
     finally { setOauthBusy(''); }
   }
   async function finishOAuth() {
-    if (!oauthPending?.pending) return;
-    if (!oauthCode.trim()) { setPError('Incolla il codice mostrato da Claude dopo l’accesso.'); return; }
+    if (!oauthPending?.pending || oauthBusy) return;
+    if (!oauthCode.trim()) { setPError('Incolla il codice mostrato da Claude dopo l’accesso.'); toast('Incolla il codice OAuth'); return; }
     setOauthBusy('finish'); setPError('');
     try {
       const d = await api('/api/ai/oauth/finish', { method: 'POST', body: JSON.stringify({ code: oauthCode, pending: oauthPending.pending }) });
@@ -864,7 +967,14 @@ function CoachView({ me, state, onRefresh, toast, threads, setThreads, threadId,
     try { window.localStorage.removeItem(AI_OAUTH_PENDING_KEY); } catch { /* storage non disponibile */ }
     setOauthPending(null); setOauthCode(''); setPError('');
   }
-  async function delProvider(id: string) { if (!window.confirm('Rimuovere questo provider AI? La chiave salvata viene eliminata.')) return; try { await api(`/api/ai/providers/${id}`, { method: 'DELETE' }); toast('Provider rimosso'); await onRefresh(); } catch (e: any) { toast(e.message); } }
+  async function delProvider(id: string) {
+    if (providerBusy) return;
+    if (!window.confirm('Rimuovere questo provider AI? La chiave salvata viene eliminata.')) return;
+    setProviderBusy(`del:${id}`);
+    try { await api(`/api/ai/providers/${id}`, { method: 'DELETE' }); toast('Provider rimosso'); await onRefresh(); }
+    catch (e: any) { toast(e.message || 'Provider non rimosso: riprova.'); }
+    finally { setProviderBusy(''); }
+  }
   const links = me.links || [];
   const scopeLabels: Record<string, string> = { activities: 'Allenamenti', wellness: 'Benessere e corpo', nutrition: 'Nutrizione', notes: 'Regole e note', chat: 'Chat AI', plans: 'Piani' };
   const linkStatusLabels: Record<string, string> = { pending: 'in attesa', active: 'attivo', revoked: 'revocato' };
@@ -878,10 +988,10 @@ function CoachView({ me, state, onRefresh, toast, threads, setThreads, threadId,
       <div className="grid two">
         <article className="card">
           <div className="card-head"><span className="kicker">Modalità</span><span className="pill">{modeLabel(mode)}</span></div>
-          <div className="mode-grid">{[['solo', 'Solo'], ['ai', 'Coach AI'], ['coach', 'Coach umano'], ['team', 'Squadra']].map(([v, l]) => <button key={v} className={`mode${mode === v ? ' active' : ''}`} onClick={() => saveMode(v)}>{l}</button>)}</div>
+          <div className="mode-grid">{[['solo', 'Solo'], ['ai', 'Coach AI'], ['coach', 'Coach umano'], ['team', 'Squadra']].map(([v, l]) => <button key={v} className={`mode${mode === v ? ' active' : ''}`} onClick={() => saveMode(v)} disabled={!!modeBusy} aria-busy={modeBusy === v}>{modeBusy === v ? 'Salvo…' : l}</button>)}</div>
           <p className="hint">Cambi quando vuoi; decidi tu cosa condividere.</p>
           <div className="card-head" style={{ marginTop: 16 }}><span className="kicker">Coach umano</span></div>
-          <div className="row"><button className="btn" onClick={inviteCoach}>Crea invito per un coach</button></div>
+          <div className="row"><button className="btn" onClick={inviteCoach} disabled={inviteBusy}>{inviteBusy ? 'Creo invito…' : 'Crea invito per un coach'}</button></div>
           {invite && <div className="code-box"><span>{invite.inviteCode || invite.code || '—'}</span><small>Il coach lo inserisce in “Accetta codice coach”.</small></div>}
           {links.length > 0 && <div style={{ marginTop: 12 }}>{links.map((l: Any) => {
             const selectedScopes: string[] = scopeDrafts[l.id] ?? l.scopes ?? [];
@@ -889,19 +999,19 @@ function CoachView({ me, state, onRefresh, toast, threads, setThreads, threadId,
               <div className="coach-link-main"><strong>{l.coach?.displayName || l.coach?.email || (l.status === 'pending' ? 'Invito in attesa' : 'Coach')}</strong><span>{linkStatusLabels[l.status] || l.status}{l.inviteCode ? ` · ${l.inviteCode}` : ''}</span>
                 {l.status === 'active' && <fieldset className="consent-list"><legend>Ambiti condivisi</legend>{allScopes.map((scope) => <label key={scope}><input type="checkbox" checked={selectedScopes.includes(scope)} onChange={(e) => setScopeDrafts((drafts) => { const current = drafts[l.id] ?? l.scopes ?? []; return { ...drafts, [l.id]: e.target.checked ? [...current, scope] : current.filter((item: string) => item !== scope) }; })} />{scopeLabels[scope]}</label>)}</fieldset>}
               </div>
-              {l.status === 'active' && <div className="row"><button className="btn small" onClick={() => consent(l.id, selectedScopes)} disabled={!scopeDrafts[l.id]} aria-label="Salva gli ambiti condivisi">Salva</button><button className="x" onClick={() => revoke(l.id)} aria-label="Revoca accesso al coach">×</button></div>}
+              {l.status === 'active' && <div className="row"><button className="btn small" onClick={() => consent(l.id, selectedScopes)} disabled={!scopeDrafts[l.id] || !!linkBusy} aria-busy={linkBusy === `consent:${l.id}`} aria-label="Salva gli ambiti condivisi">{linkBusy === `consent:${l.id}` ? 'Salvo…' : 'Salva'}</button><button className="x" onClick={() => revoke(l.id)} disabled={!!linkBusy} aria-busy={linkBusy === `revoke:${l.id}`} aria-label="Revoca accesso al coach">{linkBusy === `revoke:${l.id}` ? '…' : '×'}</button></div>}
             </div>;
           })}</div>}
-          <div className="form-row" style={{ marginTop: 12 }}><input aria-label="Codice coach" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="Codice coach" /><button className="btn" onClick={acceptCode}>Accetta codice coach</button></div>
+          <div className="form-row" style={{ marginTop: 12 }}><input aria-label="Codice coach" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="Codice coach" /><button className="btn" onClick={acceptCode} disabled={codeBusy}>{codeBusy ? 'Collego…' : 'Accetta codice coach'}</button></div>
         </article>
         <article className="card">
           <div className="card-head"><span className="kicker">I tuoi coach AI</span><span className="mini">BYOK · free</span></div>
-          {me.aiProviders?.length ? me.aiProviders.map((p: Any) => <div className="link-row" key={p.id}><div><strong>{p.name}</strong><span>{providerKindLabels[p.kind] || p.kind}{p.model ? ` · ${p.model}` : ''}{p.oauth ? ' · OAuth' : p.hasKey ? ' · chiave salvata' : ''}</span></div>{p.kind !== 'local' && <button className="btn small" onClick={() => delProvider(p.id)}>Rimuovi</button>}</div>) : <p className="empty-mini">Nessun provider: il Coach locale è sempre disponibile, gratis.</p>}
+          {me.aiProviders?.length ? me.aiProviders.map((p: Any) => <div className="link-row" key={p.id}><div><strong>{p.name}</strong><span>{providerKindLabels[p.kind] || p.kind}{p.model ? ` · ${p.model}` : ''}{p.oauth ? ' · OAuth' : p.hasKey ? ' · chiave salvata' : ''}</span></div>{p.kind !== 'local' && <button className="btn small" onClick={() => delProvider(p.id)} disabled={!!providerBusy}>{providerBusy === `del:${p.id}` ? 'Rimuovo…' : 'Rimuovi'}</button>}</div>) : <p className="empty-mini">Nessun provider: il Coach locale è sempre disponibile, gratis.</p>}
           <div className="form" style={{ marginTop: 12 }}>
             <div className="form-row"><input aria-label="Nome provider" value={pName} onChange={(e) => setPName(e.target.value)} placeholder="Nome (es. Claude)" /><select aria-label="Tipo provider" value={pKind} onChange={(e) => { setPKind(e.target.value); setPError(''); }}><option value="openai">OpenAI</option><option value="anthropic">Anthropic Claude</option><option value="google">Google Gemini</option><option value="groq">Groq</option><option value="openrouter">OpenRouter</option><option value="mistral">Mistral</option></select></div>
             <div className="form-row"><input aria-label="Base URL provider" value={pBase} onChange={(e) => setPBase(e.target.value)} placeholder="Base URL ufficiale provider (opzionale)" /><input aria-label="Modello provider" value={pModel} onChange={(e) => setPModel(e.target.value)} placeholder="Modello (es. claude-3-5-haiku-latest)" /></div>
             <input aria-label="API key del provider" type="password" value={pKey} onChange={(e) => setPKey(e.target.value)} placeholder="API key (resta cifrata sul server)" autoComplete="off" />
-            <div className="row"><button className="btn primary" onClick={addProvider}>Salva provider</button>{canOAuth && !oauthPending && <button type="button" className="btn" onClick={startOAuth} disabled={!!oauthBusy}>{oauthBusy === 'start' ? 'Apro l’accesso…' : 'Accedi con OAuth'}</button>}</div>
+            <div className="row"><button className="btn primary" onClick={addProvider} disabled={!!providerBusy || !!oauthBusy}>{providerBusy === 'add' ? 'Salvo…' : 'Salva provider'}</button>{canOAuth && !oauthPending && <button type="button" className="btn" onClick={startOAuth} disabled={!!providerBusy || !!oauthBusy}>{oauthBusy === 'start' ? 'Apro l’accesso…' : 'Accedi con OAuth'}</button>}</div>
             {oauthPending && <div className="code-box" style={{ marginTop: 4 }}>
               <p className="hint">Accesso {providerKindLabels[oauthPending.kind] || oauthPending.kind} aperto: dopo il consenso copia il codice mostrato e incollalo qui.</p>
               <input aria-label="Codice OAuth del provider" value={oauthCode} onChange={(e) => setOauthCode(e.target.value)} placeholder="Codice (codice#state)" autoComplete="off" />
@@ -915,8 +1025,8 @@ function CoachView({ me, state, onRefresh, toast, threads, setThreads, threadId,
       <ChatPanel providers={me.aiProviders || []} threads={threads} threadId={threadId} setThreadId={setThreadId} messages={messages} setMessages={setMessages} onRefresh={onRefresh} toast={toast} />
       <div className="grid two">
         <article className="card">
-          <div className="card-head"><span className="kicker">Roster coach</span><button className="btn small" onClick={coachRoster}>Aggiorna</button></div>
-          {roster.length ? roster.map((r: Any) => <div className="link-row" key={r.id}><div><strong>{r.athlete?.displayName || 'Atleta'}</strong><span>{r.scopes?.map((scope: string) => scopeLabels[scope] || scope).join(', ') || 'nessuno scope'}</span></div><button className="btn small" onClick={() => openAthlete(r.athleteId)}>Apri</button></div>) : <p className="empty-mini">Nessun atleta collegato: accetta un codice invito qui sopra.</p>}
+          <div className="card-head"><span className="kicker">Roster coach</span><button className="btn small" onClick={coachRoster} disabled={rosterBusy}>{rosterBusy ? 'Aggiorno…' : 'Aggiorna'}</button></div>
+          {roster.length ? roster.map((r: Any) => <div className="link-row" key={r.id}><div><strong>{r.athlete?.displayName || 'Atleta'}</strong><span>{r.scopes?.map((scope: string) => scopeLabels[scope] || scope).join(', ') || 'nessuno scope'}</span></div><button className="btn small" onClick={() => openAthlete(r.athleteId)} disabled={!!athleteBusy}>{athleteBusy === r.athleteId ? 'Apro…' : 'Apri'}</button></div>) : <p className="empty-mini">Nessun atleta collegato: accetta un codice invito qui sopra.</p>}
         </article>
         <article className="card">
           <div className="card-head"><span className="kicker">Atleta condiviso</span><span className="pill">{coachAthlete ? 'consentito' : '—'}</span></div>
@@ -930,12 +1040,14 @@ function CoachView({ me, state, onRefresh, toast, threads, setThreads, threadId,
 function SyncRunsPanel({ toast, onRefresh }: { toast: (s: string) => void; onRefresh: () => Promise<void> }) {
   const [runs, setRuns] = useState<Any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState('');
   async function load() {
+    setLoadError('');
     try {
       const d = await api('/api/connections/sync-runs?limit=12');
       setRuns(Array.isArray(d.runs) ? d.runs : []);
-    } catch { setRuns([]); }
+    } catch (e: any) { setRuns([]); setLoadError(e.message || 'Cronologia sync non disponibile: riprova.'); }
     finally { setLoading(false); }
   }
   useEffect(() => { void load(); }, []);
@@ -953,7 +1065,8 @@ function SyncRunsPanel({ toast, onRefresh }: { toast: (s: string) => void; onRef
   return (
     <article className="card">
       <div className="card-head"><span className="kicker">Esecuzioni sync</span><span className="mini">{runs.length ? `${runs.length} recenti` : '—'}</span></div>
-      {loading ? <p className="empty-mini">Carico la cronologia…</p>
+      {loading ? <p className="empty-mini" role="status">Carico la cronologia…</p>
+        : loadError ? <div className="week-archive-error" role="alert"><span>{loadError}</span><button className="btn small" type="button" onClick={() => { setLoading(true); void load(); }}>Riprova</button></div>
         : runs.length ? runs.map((r: Any) => {
           const when = r.startedAt ? new Date(r.startedAt) : null;
           const whenText = when && !Number.isNaN(when.getTime())
@@ -970,7 +1083,7 @@ function SyncRunsPanel({ toast, onRefresh }: { toast: (s: string) => void; onRef
                 <span>Nuovi: {c.wellness || 0} wellness · {c.activities || 0} attività · {c.events || 0} eventi</span>
                 {!!failedResources.length && <span style={{ color: 'var(--danger)' }}>{failedResources.map((x: Any) => `${x.resource}: ${x.error}`).join(' · ')}</span>}
               </div>
-              {r.status !== 'ok' && <button className="btn small" onClick={() => retry(r.id)} disabled={busy === r.id}>{busy === r.id ? 'Ritento…' : 'Ritenta'}</button>}
+              {r.status !== 'ok' && <button className="btn small" onClick={() => retry(r.id)} disabled={busy === r.id}>{busy === r.id ? 'Riprovo…' : 'Riprova'}</button>}
             </div>
           );
         }) : <p className="empty-mini">Nessun sync registrato: collega una sorgente e lancialo qui.</p>}
@@ -1013,7 +1126,7 @@ function McpSourcesCard({ toast, onRefresh, onHistory }: { toast: (s: string) =>
     let alive = true;
     api('/api/connections/mcp')
       .then((d) => { if (alive) setSources(Array.isArray(d.sources) ? d.sources : []); })
-      .catch(() => { if (alive) setSources([]); })
+      .catch((err: any) => { if (alive) { setSources([]); setError(err?.message || 'Sorgenti MCP non caricate: riprova.'); } })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
   }, [reload]);
@@ -1027,11 +1140,12 @@ function McpSourcesCard({ toast, onRefresh, onHistory }: { toast: (s: string) =>
       setTool(found.some((t: Any) => t.name === d.defaultTool) ? d.defaultTool : (found[0]?.name || ''));
       if (!found.length) setError('Il server non espone strumenti.');
       else toast(`${found.length} strumenti trovati: scegli quello con i dati di sonno e recupero`);
-    } catch (err: any) { setError(err.message || 'Server MCP non raggiungibile'); }
+    } catch (err: any) { const message = err.message || 'Server MCP non raggiungibile'; setError(message); toast(message); }
     finally { setBusy(''); }
   }
 
   async function loadSourceTools(provider: string, currentTool: string) {
+    if (busy) return;
     setBusy(`tools:${provider}`); setError('');
     try {
       const d = await api('/api/connections/mcp/tools', { method: 'POST', body: JSON.stringify({ provider }) });
@@ -1041,13 +1155,14 @@ function McpSourcesCard({ toast, onRefresh, onHistory }: { toast: (s: string) =>
       if (found.some((t: Any) => t.name === currentTool)) setToolChoice(currentTool);
       else if (found.some((t: Any) => t.name === d.defaultTool)) setToolChoice(d.defaultTool);
       else setToolChoice(found[0]?.name || '');
-      if (!found.length) setError('Il server non espone strumenti.');
-    } catch (err: any) { setError(err.message || 'Server MCP non raggiungibile'); }
+      if (!found.length) { setError('Il server non espone strumenti.'); toast('Il server non espone strumenti'); }
+    } catch (err: any) { const message = err.message || 'Server MCP non raggiungibile'; setError(message); toast(message); }
     finally { setBusy(''); }
   }
 
   async function saveTool(provider: string) {
-    if (!toolChoice) { setError('Scegli lo strumento da usare per il sync.'); return; }
+    if (busy) return;
+    if (!toolChoice) { setError('Scegli lo strumento da usare per il sync.'); toast('Scegli lo strumento da usare'); return; }
     setBusy(`tool:${provider}`); setError('');
     try {
       await api(`/api/connections/mcp/${encodeURIComponent(provider)}/tool`, { method: 'PATCH', body: JSON.stringify({ tool: toolChoice }) });
@@ -1055,61 +1170,66 @@ function McpSourcesCard({ toast, onRefresh, onHistory }: { toast: (s: string) =>
       setToolFor(''); setToolOptions([]);
       setReload((n) => n + 1);
       await onRefresh();
-    } catch (err: any) { setError(err.message || 'Scelta dello strumento non riuscita'); }
+    } catch (err: any) { const message = err.message || 'Scelta dello strumento non riuscita'; setError(message); toast(message); }
     finally { setBusy(''); }
   }
 
   async function startOAuth() {
-    if (!name.trim() || !url.trim()) { setError('Servono un nome e l’URL del server MCP.'); return; }
+    if (busy) return;
+    if (!name.trim() || !url.trim()) { setError('Servono un nome e l’URL del server MCP.'); toast('Servono nome e URL del server MCP'); return; }
     setBusy('oauth'); setError('');
     try {
       const d = await api('/api/connections/mcp/oauth/start', { method: 'POST', body: JSON.stringify({ name, url }) });
       if (!d.authorizeUrl) throw new Error('Il server MCP non ha restituito la pagina di accesso.');
       window.location.href = d.authorizeUrl;
     } catch (err: any) {
-      setError(err.message || 'OAuth non disponibile per questo server');
+      const message = err.message || 'OAuth non disponibile per questo server';
+      setError(message); toast(message);
       setBusy('');
     }
   }
 
   async function add(e: FormEvent) {
     e.preventDefault();
-    if (!name.trim() || !url.trim()) { setError('Servono un nome e l’URL del server MCP.'); return; }
+    if (busy) return;
+    if (!name.trim() || !url.trim()) { setError('Servono un nome e l’URL del server MCP.'); toast('Servono nome e URL del server MCP'); return; }
     setBusy('add'); setError('');
     try {
       const d = await api('/api/connections/mcp', { method: 'POST', body: JSON.stringify({ name, url, token, tool }) });
-      if (d.status === 'error') setError(d.error || 'Sorgente salvata, ma il primo sync non è riuscito.');
+      if (d.status === 'error') { const message = d.error || 'Sorgente salvata, ma il primo sync non è riuscito.'; setError(message); toast(message); }
       else toast(`Sorgente MCP collegata: ${d.rows || 0} giorni di benessere`);
       setName(''); setUrl(''); setToken(''); setTools([]); setTool('');
       setReload((n) => n + 1);
       onHistory?.();
       await onRefresh();
-    } catch (err: any) { setError(err.message || 'Collegamento non riuscito'); }
+    } catch (err: any) { const message = err.message || 'Collegamento non riuscito'; setError(message); toast(message); }
     finally { setBusy(''); }
   }
 
   async function syncSource(provider: string) {
-    setBusy(provider); setError('');
+    if (busy) return;
+    setBusy(`sync:${provider}`); setError('');
     try {
       const d = await api('/api/connections/mcp/sync', { method: 'POST', body: JSON.stringify({ provider }) });
-      if (d.status === 'error') setError(d.error || 'Sync non riuscito.');
+      if (d.status === 'error') { const message = d.error || 'Sync non riuscito.'; setError(message); toast(message); }
       else toast(`Sync MCP completato: ${d.rows || 0} giorni, ${d.counts?.wellness?.added ?? 0} nuovi`);
       setReload((n) => n + 1);
       onHistory?.();
       await onRefresh();
-    } catch (err: any) { setError(err.message || 'Sync non riuscita'); }
+    } catch (err: any) { const message = err.message || 'Sync non riuscita'; setError(message); toast(message); }
     finally { setBusy(''); }
   }
 
   async function remove(provider: string) {
+    if (busy) return;
     if (!window.confirm('Scollegare questa sorgente MCP? Il token salvato viene eliminato.')) return;
-    setBusy(provider);
+    setBusy(`remove:${provider}`);
     try {
       await api(`/api/connections/${encodeURIComponent(provider)}`, { method: 'DELETE' });
       toast('Sorgente MCP scollegata');
       setReload((n) => n + 1);
       await onRefresh();
-    } catch (err: any) { setError(err.message); }
+    } catch (err: any) { const message = err.message || 'Sorgente non scollegata: riprova.'; setError(message); toast(message); }
     finally { setBusy(''); }
   }
 
@@ -1130,8 +1250,8 @@ function McpSourcesCard({ toast, onRefresh, onHistory }: { toast: (s: string) =>
             </div>
             <div className="row">
               <button className="btn small" onClick={() => loadSourceTools(s.provider, s.tool)} disabled={!!busy}>{busy === `tools:${s.provider}` ? 'Scopro…' : 'Scegli strumento'}</button>
-              <button className="btn small" onClick={() => syncSource(s.provider)} disabled={!!busy}>{busy === s.provider ? 'Sincronizzo…' : 'Sync ora'}</button>
-              <button className="btn small" onClick={() => remove(s.provider)} disabled={!!busy}>Scollega</button>
+              <button className="btn small" onClick={() => syncSource(s.provider)} disabled={!!busy}>{busy === `sync:${s.provider}` ? 'Sincronizzo…' : 'Sync ora'}</button>
+              <button className="btn small" onClick={() => remove(s.provider)} disabled={!!busy}>{busy === `remove:${s.provider}` ? 'Scollego…' : 'Scollega'}</button>
             </div>
           </div>
           {toolFor === s.provider && (
@@ -1184,7 +1304,7 @@ function McpSourcesCard({ toast, onRefresh, onHistory }: { toast: (s: string) =>
 function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }: { me: Any; state: Any; setState: (s: Any) => void; onRefresh: () => Promise<void>; toast: (s: string) => void; onAccountDeleted: () => void }) {
   const [athleteId, setAthleteId] = useState('');
   const [apiKey, setApiKey] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState('');
   const [alertBusy, setAlertBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [deleteConfirmation, setDeleteConfirmation] = useState('');
@@ -1219,16 +1339,19 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
     finally { setAlertBusy(false); }
   }
   async function connect(e: FormEvent) {
-    e.preventDefault(); setBusy(true);
+    e.preventDefault();
+    if (busy) return;
+    setBusy('connect');
     try {
       const d = await api('/api/connections/intervals', { method: 'POST', body: JSON.stringify({ athleteId, apiKey }) });
       setState(d.state || state); setAthleteId(''); setApiKey('');
       toast('Intervals.icu collegato e sincronizzato'); await onRefresh();
     } catch (err: any) { toast(err.message || 'Connessione non riuscita'); }
-    finally { setBusy(false); }
+    finally { setBusy(''); }
   }
   async function sync(full = false) {
-    setBusy(true);
+    if (busy) return;
+    setBusy(full ? 'full' : 'sync');
     try {
       const d = await api('/api/connections/intervals/sync', { method: 'POST', body: JSON.stringify({ full }) });
       setState(d.state || state);
@@ -1236,9 +1359,16 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
       toast(d.demo ? 'Dati demo già aggiornati' : d.status === 'ok' ? `Sync completato${added ? `: ${added} novità` : ' (nessuna novità)'}` : 'Sync parziale: vedi gli errori nella cronologia');
       await onRefresh();
     } catch (err: any) { toast(err.message || 'Sync non riuscita'); }
-    finally { setBusy(false); setSyncReload((n) => n + 1); }
+    finally { setBusy(''); setSyncReload((n) => n + 1); }
   }
-  async function disconnect() { if (!window.confirm('Scollegare Intervals.icu? I dati già sincronizzati restano nel tuo account.')) return; try { await api('/api/connections/intervals', { method: 'DELETE' }); toast('Intervals.icu scollegato'); await onRefresh(); } catch (err: any) { toast(err.message); } }
+  async function disconnect() {
+    if (busy) return;
+    if (!window.confirm('Scollegare Intervals.icu? I dati già sincronizzati restano nel tuo account.')) return;
+    setBusy('disconnect');
+    try { await api('/api/connections/intervals', { method: 'DELETE' }); toast('Intervals.icu scollegato'); await onRefresh(); }
+    catch (err: any) { toast(err.message || 'Scollegamento non riuscito: riprova.'); }
+    finally { setBusy(''); }
+  }
   async function copyText(t: string, label: string) { try { await navigator.clipboard.writeText(t); toast(label); } catch { toast('Copia non riuscita'); } }
   async function rotateMcpToken() {
     if (!window.confirm('Ruotare il token MCP? Il token attuale smetterà subito di funzionare e dovrai incollare quello nuovo nel tuo client MCP.')) return;
@@ -1283,8 +1413,8 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
       <div className="grid two">
         <article className="card">
           <div className="card-head"><span className="kicker">Intervals.icu</span><span className={`pill${intervals ? ' good' : ''}`}>{intervals ? 'Collegato' : 'Da collegare'}</span></div>
-          {intervals?.demo ? <p className="hint">Connessione demo: dati di esempio. Con la tua API key arrivano wellness, attività e calendario.</p> : <form onSubmit={connect} className="form"><label>Athlete ID<input value={athleteId} onChange={(e) => setAthleteId(e.target.value)} placeholder="i123456" autoComplete="off" /></label><label>API key<input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="La tua API key personale" autoComplete="off" /></label><div className="row"><button className="btn primary" type="submit" disabled={busy}>{busy ? 'Sincronizzo…' : 'Collega e sincronizza'}</button>{intervals && <button type="button" className="btn" onClick={() => sync(false)} disabled={busy}>Sync ora</button>}{intervals && <button type="button" className="btn small" onClick={() => sync(true)} disabled={busy}>Sync completo</button>}</div></form>}
-          {intervals && <div className="row" style={{ marginTop: 12 }}><span className="mini">Dati {freshnessText({ ...intervals, syncMeta: state.syncMeta?.intervals })}</span><button className="btn small" onClick={disconnect}>Scollega</button></div>}
+          {intervals?.demo ? <p className="hint">Connessione demo: dati di esempio. Con la tua API key arrivano wellness, attività e calendario.</p> : <form onSubmit={connect} className="form"><label>Athlete ID<input value={athleteId} onChange={(e) => setAthleteId(e.target.value)} placeholder="i123456" autoComplete="off" /></label><label>API key<input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="La tua API key personale" autoComplete="off" /></label><div className="row"><button className="btn primary" type="submit" disabled={!!busy}>{busy === 'connect' ? 'Sincronizzo…' : 'Collega e sincronizza'}</button>{intervals && <button type="button" className="btn" onClick={() => sync(false)} disabled={!!busy}>{busy === 'sync' ? 'Sincronizzo…' : 'Sync ora'}</button>}{intervals && <button type="button" className="btn small" onClick={() => sync(true)} disabled={!!busy}>{busy === 'full' ? 'Sincronizzo…' : 'Sync completo'}</button>}</div></form>}
+          {intervals && <div className="row" style={{ marginTop: 12 }}><span className="mini">Dati {freshnessText({ ...intervals, syncMeta: state.syncMeta?.intervals })}</span><button className="btn small" onClick={disconnect} disabled={!!busy}>{busy === 'disconnect' ? 'Scollego…' : 'Scollega'}</button></div>}
         </article>
         <article className="card">
           <div className="card-head"><span className="kicker">Fonti gratuite</span><span className="pill good">Senza chiave</span></div>
@@ -1311,6 +1441,7 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
           <label><input type="checkbox" checked={alertPreferences.hardWorkoutReminder} onChange={(e) => updateAlertPreference('hardWorkoutReminder', e.target.checked)} /><span><strong>Sedute dure imminenti</strong><small>Promemoria il giorno prima per sedute con carico ≥ 60.</small></span></label>
           <label><input type="checkbox" checked={alertPreferences.lowReadiness} onChange={(e) => updateAlertPreference('lowReadiness', e.target.checked)} /><span><strong>Readiness insolitamente bassa</strong><small>Avviso sotto 55 con dati recenti; indica se è stima.</small></span></label>
         </fieldset>
+        {alertBusy ? <p className="mini" role="status">Salvo la preferenza…</p> : null}
         <div className="alert-status" role="status"><strong>Ultimo recap settimanale</strong><span>{recapAttempt ? `${recapStatus[recapAttempt.status] || 'Stato non disponibile'}${recapWhen ? ` · ${recapWhen}` : ''}` : 'Nessun recap inviato finora.'}</span></div>
       </article>
       <article className="card">
@@ -1342,15 +1473,32 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
 function TeamView({ me, onRefresh, toast }: { me: Any; onRefresh: () => Promise<void>; toast: (s: string) => void }) {
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
+  const [busy, setBusy] = useState('');
   const teams = me.teams || [];
-  async function create(e: FormEvent) { e.preventDefault(); if (!name.trim()) return; try { await api('/api/teams', { method: 'POST', body: JSON.stringify({ name }) }); setName(''); toast('Squadra creata'); await onRefresh(); } catch (err: any) { toast(err.message); } }
-  async function join(e: FormEvent) { e.preventDefault(); if (!code.trim()) return; try { await api('/api/teams/join', { method: 'POST', body: JSON.stringify({ code }) }); setCode(''); toast('Entrato nella squadra'); await onRefresh(); } catch (err: any) { toast(err.message); } }
+  async function create(e: FormEvent) {
+    e.preventDefault();
+    if (busy) return;
+    if (!name.trim()) { toast('Scrivi il nome della squadra'); return; }
+    setBusy('create');
+    try { await api('/api/teams', { method: 'POST', body: JSON.stringify({ name }) }); setName(''); toast('Squadra creata'); await onRefresh(); }
+    catch (err: any) { toast(err.message || 'Squadra non creata: riprova.'); }
+    finally { setBusy(''); }
+  }
+  async function join(e: FormEvent) {
+    e.preventDefault();
+    if (busy) return;
+    if (!code.trim()) { toast('Scrivi il codice invito'); return; }
+    setBusy('join');
+    try { await api('/api/teams/join', { method: 'POST', body: JSON.stringify({ code }) }); setCode(''); toast('Entrato nella squadra'); await onRefresh(); }
+    catch (err: any) { toast(err.message || 'Codice non valido: riprova.'); }
+    finally { setBusy(''); }
+  }
   return (
     <section>
       <div className="view-head"><p className="kicker">SQUADRE</p><h1>Team.</h1><p>Inviti, roster e ruoli. Free.</p></div>
       <div className="grid two">
-        <article className="card"><div className="card-head"><span className="kicker">Crea squadra</span></div><form onSubmit={create} className="form"><input aria-label="Nome squadra" value={name} onChange={(e) => setName(e.target.value)} placeholder="Nome squadra" /><button className="btn primary">Crea</button></form></article>
-        <article className="card"><div className="card-head"><span className="kicker">Entra con codice</span></div><form onSubmit={join} className="form"><input aria-label="Codice invito squadra" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="Codice invito" /><button className="btn">Entra</button></form></article>
+        <article className="card"><div className="card-head"><span className="kicker">Crea squadra</span></div><form onSubmit={create} className="form"><input aria-label="Nome squadra" value={name} onChange={(e) => setName(e.target.value)} placeholder="Nome squadra" /><button className="btn primary" disabled={!!busy}>{busy === 'create' ? 'Creo…' : 'Crea'}</button></form></article>
+        <article className="card"><div className="card-head"><span className="kicker">Entra con codice</span></div><form onSubmit={join} className="form"><input aria-label="Codice invito squadra" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="Codice invito" /><button className="btn" disabled={!!busy}>{busy === 'join' ? 'Entro…' : 'Entra'}</button></form></article>
       </div>
       {teams.length ? teams.map((t: Any) => <article className="card" key={t.id}><div className="card-head"><span className="kicker">{t.name}</span><span className="pill">codice {t.inviteCode}</span></div><p className="hint">{t.members?.length || 0} membri: {(t.members || []).map((m: Any) => `${m.profile?.displayName || 'Atleta'} (${m.role === 'owner' ? 'proprietario' : 'membro'})`).join(', ')}</p></article>) : <article className="card"><p className="empty-mini">Nessuna squadra. Creane una o entra con un codice.</p></article>}
     </section>
@@ -1373,6 +1521,7 @@ export default function App() {
   const [messages, setMessages] = useState<Any[]>([]);
   const [coachAthlete, setCoachAthlete] = useState<Any>(null);
   const [autoSyncing, setAutoSyncing] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const autoSyncDone = useRef(false);
   const shellTopRef = useRef<HTMLDivElement | null>(null);
 
@@ -1486,9 +1635,11 @@ export default function App() {
     setToken(null); setStateVersion(null); setMe(null); setState({}); setThreads([]); setThreadId(null); setMessages([]); setCoachAthlete(null); setTab('today'); setProfileSection('hub');
   }
   async function logout() {
-    try { await api('/api/auth/logout', { method: 'POST' }); }
-    catch (e: any) { notify(e.message || 'Logout non riuscito'); return; }
-    resetSession();
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try { await api('/api/auth/logout', { method: 'POST' }); resetSession(); }
+    catch (e: any) { notify(e.message || 'Logout non riuscito: riprova.'); }
+    finally { setLoggingOut(false); }
   }
   async function saveState(s: Any) {
     const previous = state;
@@ -1508,7 +1659,7 @@ export default function App() {
       throw e;
     }
   }
-  async function refresh() { try { await loadMe(); } catch (e: any) { notify(e.message); } }
+  async function refresh() { try { await loadMe(); } catch (e: any) { notify(e?.message || 'Aggiornamento non riuscito: riprova.'); } }
   // Sync invisibile all'apertura: connessioni stantie (>6h) si aggiornano in
   // background senza bloccare la UI; indicatore discreto in header.
   useEffect(() => {
@@ -1533,7 +1684,7 @@ export default function App() {
       <div className="shell-top" ref={shellTopRef}>
         <header className="topbar">
           <div className="brand"><span className="mark">HAH</span><div><strong>Health Athlete</strong><span>AI HUB</span></div></div>
-          <div className="top-right"><span className="pill">{modeLabel(mode)}</span><span className="pill">{me.demo ? 'Demo' : 'Account'}</span>{autoSyncing && <span className="pill" role="status">Aggiorno i dati…</span>}<button className="btn small" onClick={logout}>Esci</button></div>
+          <div className="top-right"><span className="pill">{modeLabel(mode)}</span><span className="pill">{me.demo ? 'Demo' : 'Account'}</span>{autoSyncing && <span className="pill" role="status">Aggiorno i dati…</span>}<button className="btn small" onClick={logout} disabled={loggingOut}>{loggingOut ? 'Esco…' : 'Esci'}</button></div>
         </header>
       </div>
       <InstallBanner />

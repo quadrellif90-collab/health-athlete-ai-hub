@@ -493,6 +493,7 @@ function WorkoutTimeline({ comparison }: { comparison: Any }) {
             className={`chip ${series.includes(key) ? 'active' : ''}`}
             aria-pressed={series.includes(key)}
             onClick={() => toggle(key)}
+            disabled={series.length <= 1 && series.includes(key)}
           >{TIMELINE_LABELS[key] || key}</button>
         ))}
       </div> : null}
@@ -657,6 +658,7 @@ function WeekLoadTrend({ trend, loading, alignment, onAlignment, alignmentBusy, 
           onClick={() => onAlignment(value)}
           disabled={alignmentBusy}
         >{label}</button>)}
+        {alignmentBusy ? <span className="mini" role="status">Aggiorno…</span> : null}
       </div> : null}
       {loading && !hasData ? <p className="empty-mini" role="status">Carico le settimane precedenti…</p>
         : !hasData ? <p className="empty-mini">Nessun dato di carico per il periodo selezionato e le tre settimane precedenti.</p>
@@ -746,7 +748,7 @@ function WeekTagControl({ periodStart, tag, onSaved, toast }: { periodStart: str
         const result = await api(`/api/plan/week/tags/${encodeURIComponent(periodStart)}`, { method: 'PUT', body: JSON.stringify({ tag: next }) });
         onSaved(weekTag(result.tag)); toast(`Settimana: ${weekTagLabel(result.tag)}`);
       }
-    } catch (error: any) { toast(error.message); } finally { setBusy(false); }
+    } catch (error: any) { toast(error.message || 'Etichetta non salvata: riprova.'); } finally { setBusy(false); }
   }
 
   return <div className="week-tag" role="group" aria-label="Etichetta della settimana" aria-busy={busy}>
@@ -755,16 +757,11 @@ function WeekTagControl({ periodStart, tag, onSaved, toast }: { periodStart: str
       type="button"
       className={`week-tag-chip${current === value ? ' active' : ''}`}
       aria-pressed={current === value}
+      aria-label={current === value ? `${weekTagLabel(value)}: rimuovi etichetta` : undefined}
       onClick={() => choose(value)}
       disabled={busy}
     >{weekTagLabel(value)}</button>)}
-    {current ? <button
-      type="button"
-      className="week-tag-chip"
-      aria-label="Rimuovi etichetta settimana"
-      onClick={() => choose('')}
-      disabled={busy}
-    >×</button> : null}
+    {busy ? <span className="mini" role="status">Salvo…</span> : null}
   </div>;
 }
 
@@ -772,31 +769,31 @@ function WeekTagControl({ periodStart, tag, onSaved, toast }: { periodStart: str
 function WeekNoteEditor({ periodStart, note, onSaved, toast }: { periodStart: string; note: string; onSaved: (note: string) => void; toast: (message: string) => void }) {
   const [draft, setDraft] = useState(note || '');
   const [savedNote, setSavedNote] = useState(note || '');
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState('');
   useEffect(() => { setDraft(note || ''); setSavedNote(note || ''); }, [periodStart, note]);
 
   async function save() {
-    setBusy(true);
+    setBusy('save');
     try {
       const result = await api(`/api/plan/week/notes/${encodeURIComponent(periodStart)}`, { method: 'PUT', body: JSON.stringify({ note: draft }) });
       setDraft(result.note); setSavedNote(result.note); onSaved(result.note); toast('Nota della settimana salvata');
-    } catch (error: any) { toast(error.message); } finally { setBusy(false); }
+    } catch (error: any) { toast(error.message || 'Nota non salvata: riprova.'); } finally { setBusy(''); }
   }
   async function remove() {
-    setBusy(true);
+    setBusy('remove');
     try {
       await api(`/api/plan/week/notes/${encodeURIComponent(periodStart)}`, { method: 'DELETE' });
       setDraft(''); setSavedNote(''); onSaved(''); toast('Nota della settimana rimossa');
-    } catch (error: any) { toast(error.message); } finally { setBusy(false); }
+    } catch (error: any) { toast(error.message || 'Nota non rimossa: riprova.'); } finally { setBusy(''); }
   }
 
   const inputId = `week-note-${periodStart.replace(/[^0-9]/g, '')}`;
-  return <section className="week-note" aria-label="Nota personale della settimana" aria-busy={busy}>
+  return <section className="week-note" aria-label="Nota personale della settimana" aria-busy={!!busy}>
     <label htmlFor={inputId}>Nota della settimana<textarea id={inputId} value={draft} maxLength={2000} rows={3} placeholder="Come è andata questa settimana…" onChange={(event) => setDraft(event.target.value)} /></label>
     <div className="row">
       <span className="mini">{draft.length}/2000</span>
-      <button className="btn small" type="button" onClick={save} disabled={busy || !draft.trim() || draft.trim() === savedNote}>Salva nota</button>
-      {savedNote ? <button className="btn small" type="button" onClick={remove} disabled={busy}>Rimuovi nota</button> : null}
+      <button className="btn small" type="button" onClick={save} disabled={!!busy || !draft.trim() || draft.trim() === savedNote}>{busy === 'save' ? 'Salvo…' : 'Salva nota'}</button>
+      {savedNote ? <button className="btn small" type="button" onClick={remove} disabled={!!busy}>{busy === 'remove' ? 'Rimuovo…' : 'Rimuovi nota'}</button> : null}
     </div>
   </section>;
 }
@@ -809,6 +806,7 @@ export function WeekPlanPanel({ state, toast, refresh, defaultFrom, currentPerio
   const [weekNote, setWeekNote] = useState('');
   const [weekTagValue, setWeekTagValue] = useState('');
   const [alignment, setAlignment] = useState<string>(readWeekAlignment);
+  const [alignmentBusy, setAlignmentBusy] = useState(false);
   const [currentFrom, setCurrentFrom] = useState(currentPeriodStart || '');
   const [weekLoading, setWeekLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -816,7 +814,7 @@ export function WeekPlanPanel({ state, toast, refresh, defaultFrom, currentPerio
   const [sessionFilter, setSessionFilter] = useState('all');
   const [sportFilter, setSportFilter] = useState('');
   const [proposal, setProposal] = useState<Any>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState('');
   const [ev, setEv] = useState({ date: todayStr(), name: '', category: 'WORKOUT', type: 'Ride', startTime: '18:00', movingMin: '60', description: '' });
   async function load(from?: string) {
     setWeekLoading(true);
@@ -850,9 +848,13 @@ export function WeekPlanPanel({ state, toast, refresh, defaultFrom, currentPerio
     const mode = weekAlignment(next);
     setAlignment(mode); writeWeekAlignment(mode);
     if (!week?.from) return;
+    setAlignmentBusy(true);
     setTrendWeeks([]);
     setYearAgo(null);
-    void fetchTrendData(String(week.from), mode, week).then((data) => { setTrendWeeks(data.weeks); setYearAgo(data.yearAgo); }).catch(() => { setTrendWeeks([]); setYearAgo(null); });
+    void fetchTrendData(String(week.from), mode, week)
+      .then((data) => { setTrendWeeks(data.weeks); setYearAgo(data.yearAgo); })
+      .catch((e: any) => { setTrendWeeks([]); setYearAgo(null); toast(e?.message || 'Confronto settimane non disponibile: riprova.'); })
+      .finally(() => setAlignmentBusy(false));
   }
   useEffect(() => { void load(defaultFrom || undefined); }, []);
   function navigateWeek(offset: number) {
@@ -873,14 +875,14 @@ export function WeekPlanPanel({ state, toast, refresh, defaultFrom, currentPerio
   const isHistorical = Boolean(currentFrom && week?.from && week.from < currentFrom);
   const canEdit = Boolean(week && !weekLoading && !isHistorical);
   async function propose() {
-    if (!canEdit || !week?.from || !week?.to) return;
-    setBusy(true);
+    if (!canEdit || !week?.from || !week?.to || busy) return;
+    setBusy('propose');
     try { const d = await api('/api/plan/propose', { method: 'POST', body: JSON.stringify({ from: week.from, to: week.to }) }); setProposal(d); if (!d.changes?.length) toast('Nessuna violazione da correggere'); }
-    catch (e: any) { toast(e.message); } finally { setBusy(false); }
+    catch (e: any) { toast(e.message || 'Proposta non riuscita: riprova.'); } finally { setBusy(''); }
   }
   async function pushProposal() {
-    if (!canEdit || !proposal?.preview?.length) return;
-    setBusy(true);
+    if (!canEdit || !proposal?.preview?.length || busy) return;
+    setBusy('push');
     let ok = 0;
     try {
       for (const c of proposal.changes) {
@@ -891,22 +893,26 @@ export function WeekPlanPanel({ state, toast, refresh, defaultFrom, currentPerio
       }
       toast(`${ok} modifiche inviate al calendario`);
       setProposal(null); await refresh();
-    } catch (e: any) { toast(e.message || 'Invio non riuscito'); } finally { setBusy(false); }
+    } catch (e: any) { toast(e.message || 'Invio non riuscito: riprova.'); } finally { setBusy(''); }
   }
   async function addEvent(e: FormEvent) {
     e.preventDefault();
-    if (!canEdit) return;
+    if (!canEdit || busy) return;
     if (!ev.name.trim()) { toast('Scrivi il nome dell’evento'); return; }
+    setBusy('event');
     try {
       await api('/api/plan/event', { method: 'POST', body: JSON.stringify({ ...ev, movingMin: Number(ev.movingMin) || 0 }) });
       toast('Evento creato nel calendario'); setEv({ ...ev, name: '', description: '' }); await refresh(); await load(week?.from);
-    } catch (err: any) { toast(err.message); }
+    } catch (err: any) { toast(err.message || 'Evento non creato: riprova.'); }
+    finally { setBusy(''); }
   }
   async function del(evId: string) {
-    if (!canEdit) return;
+    if (!canEdit || busy) return;
     if (!window.confirm('Eliminare questo evento dal calendario Intervals.icu?')) return;
+    setBusy(`del:${evId}`);
     try { await api(`/api/plan/event/${encodeURIComponent(evId)}`, { method: 'DELETE' }); toast('Evento rimosso'); await refresh(); await load(week?.from); }
-    catch (err: any) { toast(err.message); }
+    catch (err: any) { toast(err.message || 'Evento non rimosso: riprova.'); }
+    finally { setBusy(''); }
   }
   const rows: Any[] = Array.isArray(week?.comparison?.rows) ? week.comparison.rows : [];
   const unplanned: Any[] = Array.isArray(week?.comparison?.unplanned) ? week.comparison.unplanned : [];
@@ -929,13 +935,13 @@ export function WeekPlanPanel({ state, toast, refresh, defaultFrom, currentPerio
   return (
     <div>
       <div className="week-navigation" role="group" aria-label="Navigazione delle settimane">
-        <button className="btn small" type="button" onClick={() => navigateWeek(-1)} disabled={!week || weekLoading || busy} aria-label="Settimana precedente">← Precedente</button>
+        <button className="btn small" type="button" onClick={() => navigateWeek(-1)} disabled={!week || weekLoading || !!busy} aria-label="Settimana precedente">← Precedente</button>
         <div className="week-period" aria-live="polite">
           <strong>{week?.from && week?.to ? `${fullDateIt(week.from)} – ${fullDateIt(week.to)}` : weekLoading ? 'Carico la settimana…' : 'Settimana non disponibile'}</strong>
           <span>{isHistorical ? 'Archivio · sola lettura' : 'Settimana corrente'}{weekTagValue ? ` · ${weekTagLabel(weekTagValue)}` : ''}</span>
           {week?.from ? <WeekTagControl periodStart={week.from} tag={weekTagValue} onSaved={setWeekTagValue} toast={toast} /> : null}
         </div>
-        <button className="btn small" type="button" onClick={() => navigateWeek(1)} disabled={!week || weekLoading || busy || !currentFrom || week?.from >= currentFrom} aria-label="Settimana successiva">Successiva →</button>
+        <button className="btn small" type="button" onClick={() => navigateWeek(1)} disabled={!week || weekLoading || !!busy || !currentFrom || week?.from >= currentFrom} aria-label="Settimana successiva">Successiva →</button>
       </div>
       {loadError ? <div className="week-archive-error" role="alert"><span>{loadError}</span><button className="btn small" type="button" onClick={() => void load(failedFrom || week?.from || defaultFrom || undefined)}>Riprova</button></div> : null}
       <article className="card">
@@ -1012,17 +1018,17 @@ export function WeekPlanPanel({ state, toast, refresh, defaultFrom, currentPerio
       </article>
 
       <article className="card">
-        <WeekLoadTrend trend={loadTrend} loading={weekLoading} alignment={alignment} onAlignment={changeAlignment} alignmentBusy={weekLoading} yearAgo={yearAgo} />
+        <WeekLoadTrend trend={loadTrend} loading={weekLoading} alignment={alignment} onAlignment={changeAlignment} alignmentBusy={weekLoading || alignmentBusy} yearAgo={yearAgo} />
       </article>
 
       <div className="grid two">
         <article className="card">
-          <div className="card-head"><span className="kicker">Regole del coach</span>{canEdit ? <button className="btn small" onClick={propose} disabled={busy}>{busy ? '…' : 'Proponi settimana'}</button> : null}</div>
+          <div className="card-head"><span className="kicker">Regole del coach</span>{canEdit ? <button className="btn small" onClick={propose} disabled={!!busy || weekLoading}>{busy === 'propose' ? 'Propongo…' : 'Proponi settimana'}</button> : null}</div>
           {findings.length ? findings.map((f: Any) => <div className="meal" key={f.rule}><div><strong>{f.rule === 'no-two-hard' ? 'Due giorni duri di fila' : f.rule === 'rest-day' ? 'Nessun giorno di riposo' : f.rule === 'ramp' ? 'Rampa di carico' : f.rule === 'sleep' ? 'Sonno basso' : f.rule === 'protein' ? 'Proteine basse' : f.rule === 'long-day' ? 'Nessun giorno lungo' : f.rule}</strong><span>{f.message}</span></div><span className={`state ${f.severity === 'high' ? 'missed' : 'partial'}`}>{f.severity === 'high' ? '!' : '·'}</span></div>) : <p className="empty-mini">Nessuna violazione rilevata sui giorni in calendario.</p>}
           {canEdit && proposal && <div style={{ marginTop: 12 }}>
             <div className="card-head"><span className="kicker">Anteprima proposta</span><span className="pill">{proposal.changes?.length || 0} modifiche</span></div>
             {proposal.changes?.length ? proposal.changes.map((c: Any) => <p className="hint" key={`${c.date}-${c.to}`}>{dateIt(c.date)}: {c.from} → <strong>{c.to}</strong> ({c.reason}).</p>) : <p className="hint">La settimana rispetta già le regole.</p>}
-            {!!proposal.changes?.length && <div className="row" style={{ marginTop: 8 }}><button className="btn primary small" onClick={pushProposal} disabled={busy}>Approva e invia</button><button className="btn small" onClick={() => setProposal(null)}>Annulla</button></div>}
+            {!!proposal.changes?.length && <div className="row" style={{ marginTop: 8 }}><button className="btn primary small" onClick={pushProposal} disabled={!!busy}>{busy === 'push' ? 'Invio…' : 'Approva e invia'}</button><button className="btn small" onClick={() => setProposal(null)} disabled={!!busy}>Annulla</button></div>}
             <p className="hint">Le modifiche vengono scritte nel calendario Intervals.icu solo dopo l’approvazione.</p>
           </div>}
           <ul className="rules">{week?.rules?.map((r: Any) => <li key={r.id}><strong>{r.label}</strong> <span>{r.detail}</span></li>)}</ul>
@@ -1034,7 +1040,7 @@ export function WeekPlanPanel({ state, toast, refresh, defaultFrom, currentPerio
             <label>Nome<input value={ev.name} onChange={(e) => setEv({ ...ev, name: e.target.value })} placeholder="Es. Soglia 3 × 10 / Gara / Influenza" /></label>
             <div className="form-row"><label>Categoria<select value={ev.category} onChange={(e) => setEv({ ...ev, category: e.target.value })}><option value="WORKOUT">Allenamento</option><option value="RACE_A">Gara A</option><option value="RACE_B">Gara B</option><option value="RACE_C">Gara C</option><option value="SICK">Malattia</option><option value="INJURED">Infortunio</option><option value="HOLIDAY">Ferie</option><option value="NOTE">Nota</option></select></label><label>Durata min<input type="number" value={ev.movingMin} onChange={(e) => setEv({ ...ev, movingMin: e.target.value })} /></label></div>
             <label>Descrizione<input value={ev.description} onChange={(e) => setEv({ ...ev, description: e.target.value })} placeholder="Opzionale" /></label>
-            <button className="btn primary" type="submit">Crea evento</button>
+            <button className="btn primary" type="submit" disabled={!!busy}>{busy === 'event' ? 'Creo…' : 'Crea evento'}</button>
           </form>
           <p className="hint">Malattia, infortunio e ferie sono eventi con disponibilità: i piani li rispettano.</p>
         </article> : null}
@@ -1045,7 +1051,7 @@ export function WeekPlanPanel({ state, toast, refresh, defaultFrom, currentPerio
         {(state?.intervals?.events || []).filter((e: Any) => e.date >= todayStr()).sort((a: Any, b: Any) => String(a.date + (a.startTime || '')).localeCompare(String(b.date + (b.startTime || '')))).slice(0, 14).map((e: Any) => (
           <div className="meal" key={e.id || `${e.date}-${e.name}`}>
             <div><strong>{dateIt(e.date)} · {e.name}</strong><span>{categoryLabel(e.category)}{e.startTime ? ` · ${e.startTime}` : ''}{e.load ? ` · carico ${fmt(e.load)}` : ''}{e.movingMin ? ` · ${fmt(e.movingMin)}′` : ''}</span></div>
-            {canEdit && (String(e.sourceId || '').startsWith('hah-') || e.source === 'intervals') ? <button className="x" onClick={() => del(String(e.sourceId || e.id))} aria-label={`Elimina ${e.name}`}>×</button> : null}
+            {canEdit && (String(e.sourceId || '').startsWith('hah-') || e.source === 'intervals') ? <button className="x" onClick={() => del(String(e.sourceId || e.id))} disabled={!!busy} aria-busy={busy === `del:${String(e.sourceId || e.id)}`} aria-label={`Elimina ${e.name}`}>{busy === `del:${String(e.sourceId || e.id)}` ? '…' : '×'}</button> : null}
           </div>
         ))}
       </article>
@@ -1105,17 +1111,17 @@ function WeekSportLoad({ week, loading }: { week: Any; loading: boolean }) {
 function WeekSessionGoal({ state, save, toast, completedSessions }: { state: Any; save: (s: Any) => Promise<void>; toast: (s: string) => void; completedSessions: any }) {
   const goal = Number.isInteger(state?.preferences?.weeklySessionGoal) ? state.preferences.weeklySessionGoal : null;
   const [draft, setDraft] = useState(goal ? String(goal) : '');
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState('');
   useEffect(() => { setDraft(goal ? String(goal) : ''); }, [goal]);
   const completed = completedSessions == null || !Number.isFinite(Number(completedSessions)) ? null : Number(completedSessions);
   const percent = goal && completed !== null ? Math.round((completed / goal) * 100) : null;
 
-  async function persist(nextGoal: number | null) {
-    setBusy(true);
+  async function persist(nextGoal: number | null, action: 'save' | 'remove' = 'save') {
+    setBusy(action);
     try {
       await save({ ...state, preferences: { ...(state?.preferences || {}), weeklySessionGoal: nextGoal } });
       toast(nextGoal ? `Obiettivo settimanale: ${nextGoal} sessioni` : 'Obiettivo settimanale rimosso');
-    } catch { /* save mostra già l'errore e ripristina lo stato */ } finally { setBusy(false); }
+    } catch { /* save mostra già l'errore e ripristina lo stato */ } finally { setBusy(''); }
   }
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -1142,8 +1148,8 @@ function WeekSessionGoal({ state, save, toast, completedSessions }: { state: Any
       </> : <p className="hint">Imposta le sessioni a settimana per vedere il progresso qui e nell’archivio.</p>}
       <form className="week-goal-form" onSubmit={submit}>
         <label>Sessioni a settimana<input type="number" inputMode="numeric" min={1} max={21} step={1} value={draft} placeholder="Es. 5" aria-label="Obiettivo settimanale di sessioni completate" onChange={(event) => setDraft(event.target.value)} /></label>
-        <button className="btn primary small" type="submit" disabled={busy || !draft.trim() || Number(draft) === goal}>{busy ? 'Salvo…' : 'Salva obiettivo'}</button>
-        {goal ? <button className="btn small" type="button" disabled={busy} onClick={() => void persist(null)}>Rimuovi</button> : null}
+        <button className="btn primary small" type="submit" disabled={!!busy || !draft.trim() || Number(draft) === goal}>{busy === 'save' ? 'Salvo…' : 'Salva obiettivo'}</button>
+        {goal ? <button className="btn small" type="button" disabled={!!busy} onClick={() => void persist(null, 'remove')}>{busy === 'remove' ? 'Rimuovo…' : 'Rimuovi'}</button> : null}
       </form>
     </article>
   );
@@ -1160,6 +1166,7 @@ export function WeekReviewPage({ state, save, toast, defaultFrom, compareFrom, c
   const [weekNote, setWeekNote] = useState('');
   const [weekTagValue, setWeekTagValue] = useState('');
   const [alignment, setAlignment] = useState<string>(readWeekAlignment);
+  const [alignmentBusy, setAlignmentBusy] = useState(false);
   const [currentFrom, setCurrentFrom] = useState(currentPeriodStart || '');
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -1214,9 +1221,13 @@ export function WeekReviewPage({ state, save, toast, defaultFrom, compareFrom, c
     const mode = weekAlignment(next);
     setAlignment(mode); writeWeekAlignment(mode);
     if (!week?.from) return;
+    setAlignmentBusy(true);
     setTrendWeeks([]);
     setYearAgo(null);
-    void fetchTrendData(String(week.from), mode, week).then((data) => { setTrendWeeks(data.weeks); setYearAgo(data.yearAgo); }).catch(() => { setTrendWeeks([]); setYearAgo(null); });
+    void fetchTrendData(String(week.from), mode, week)
+      .then((data) => { setTrendWeeks(data.weeks); setYearAgo(data.yearAgo); })
+      .catch((e: any) => { setTrendWeeks([]); setYearAgo(null); toast(e?.message || 'Confronto settimane non disponibile: riprova.'); })
+      .finally(() => setAlignmentBusy(false));
   }
   function go(offset: number) {
     if (!week?.from) return;
@@ -1384,7 +1395,7 @@ export function WeekReviewPage({ state, save, toast, defaultFrom, compareFrom, c
       </article> : null}
 
       <article className="card">
-        <WeekLoadTrend trend={trend} loading={loading} alignment={alignment} onAlignment={changeAlignment} alignmentBusy={loading} yearAgo={yearAgo} />
+        <WeekLoadTrend trend={trend} loading={loading} alignment={alignment} onAlignment={changeAlignment} alignmentBusy={loading || alignmentBusy} yearAgo={yearAgo} />
       </article>
 
       <article className="card">
@@ -1461,6 +1472,7 @@ export function WeekArchivePanel({ onOpenPeriod, onComparePeriods, toast }: { on
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState('');
   const [moreError, setMoreError] = useState('');
+  const [copying, setCopying] = useState('');
 
   async function load() {
     setLoading(true);
@@ -1526,13 +1538,14 @@ export function WeekArchivePanel({ onOpenPeriod, onComparePeriods, toast }: { on
     const [from, compareFrom] = visibleSelection;
     if (from && compareFrom) onComparePeriods(from, compareFrom, currentFrom || from);
   }
-  async function copyNote(note: string) {
+  async function copyNote(note: string, periodKey: string) {
+    setCopying(periodKey);
     try {
       await navigator.clipboard.writeText(note);
       toast('Nota copiata negli appunti');
     } catch {
-      toast('Copia non riuscita');
-    }
+      toast('Copia non riuscita: riprova');
+    } finally { setCopying(''); }
   }
   return (
     <section className="week-archive" aria-labelledby="week-archive-title">
@@ -1669,7 +1682,7 @@ export function WeekArchivePanel({ onOpenPeriod, onComparePeriods, toast }: { on
               </div>
               {hasNote ? <div id={notePreviewId} className="week-archive-note-preview" hidden={!noteExpanded}>
                 <p>{week.note}</p>
-                <button className="btn small" type="button" aria-label={`Copia nota salvata per ${period}`} onClick={() => void copyNote(week.note)}>Copia</button>
+                <button className="btn small" type="button" disabled={!!copying} aria-busy={copying === from} aria-label={`Copia nota salvata per ${period}`} onClick={() => void copyNote(week.note, from)}>{copying === from ? 'Copio…' : 'Copia'}</button>
               </div> : null}
             </li>;
           })}
@@ -1706,39 +1719,42 @@ export function WorkoutBuilder({ state, toast, refresh }: { state: Any; toast: (
   const [startTime, setStartTime] = useState('18:00');
   const [preview, setPreview] = useState<Any>(null);
   const [estimate, setEstimate] = useState<Any>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState('');
   async function load() {
-    try { const d = await api('/api/workouts'); setLibrary(d.library || []); setSaved(d.saved || []); } catch (e: any) { toast(e.message); }
+    try { const d = await api('/api/workouts'); setLibrary(d.library || []); setSaved(d.saved || []); } catch (e: any) { toast(e.message || 'Libreria non caricata: riprova.'); }
   }
   useEffect(() => { load(); }, []);
   async function estimateNow() {
-    setBusy(true);
+    if (busy) return;
+    setBusy('estimate');
     try { const d = await api('/api/workouts', { method: 'POST', body: JSON.stringify({ name: name || 'Bozza', type, steps, preview: true }) }); setEstimate(d.workout); toast(d.workout.load == null ? `Carico non stimabile: mancano target · ${d.workout.minutes}′` : `Carico stimato ${d.workout.load} · ${d.workout.minutes}′`); }
-    catch (e: any) { toast(e.message); } finally { setBusy(false); }
+    catch (e: any) { toast(e.message || 'Stima non riuscita: riprova.'); } finally { setBusy(''); }
   }
   async function saveWorkout() {
     if (!name.trim()) { toast('Dai un nome alla seduta'); return; }
-    setBusy(true);
+    if (busy) return;
+    setBusy('save');
     try { const d = await api('/api/workouts', { method: 'POST', body: JSON.stringify({ name, type, steps }) }); toast('Seduta salvata in libreria'); setEstimate(d.workout); await load(); }
-    catch (e: any) { toast(e.message); } finally { setBusy(false); }
+    catch (e: any) { toast(e.message || 'Seduta non salvata: riprova.'); } finally { setBusy(''); }
   }
   async function push(workoutId?: string) {
     if (!workoutId && !name.trim()) { toast('Dai un nome alla seduta'); return; }
-    setBusy(true); setPreview(null);
+    if (busy) return;
+    setBusy(workoutId ? `push:${workoutId}` : 'push'); setPreview(null);
     try {
       const request = workoutId ? { workoutId, date, startTime } : { workout: { name, type, steps }, date, startTime };
       const d = await api('/api/plan/push', { method: 'POST', body: JSON.stringify(request) });
       setPreview({ ...d, request });
       toast('Anteprima pronta: approva per scrivere in calendario');
-    } catch (e: any) { toast(e.message); } finally { setBusy(false); }
+    } catch (e: any) { toast(e.message || 'Anteprima non riuscita: riprova.'); } finally { setBusy(''); }
   }
   async function approve() {
-    if (!preview?.request) return;
-    setBusy(true);
+    if (!preview?.request || busy) return;
+    setBusy('approve');
     try {
       await api('/api/plan/push', { method: 'POST', body: JSON.stringify({ ...preview.request, approved: true }) });
       toast('Seduta scritta nel calendario Intervals.icu'); setPreview(null); await refresh();
-    } catch (e: any) { toast(e.message); } finally { setBusy(false); }
+    } catch (e: any) { toast(e.message || 'Invio non riuscito: riprova.'); } finally { setBusy(''); }
   }
   function loadTemplate(w: Any) {
     setName(w.name); setType(w.type || 'Ride');
@@ -1746,7 +1762,8 @@ export function WorkoutBuilder({ state, toast, refresh }: { state: Any; toast: (
     setEstimate(w); setPreview(null);
   }
   async function duplicate(w: Any) {
-    setBusy(true);
+    if (busy) return;
+    setBusy(`dup:${w.id}`);
     try {
       const copy = {
         name: `${String(w.name || 'Seduta').slice(0, 100)} copia`,
@@ -1756,7 +1773,7 @@ export function WorkoutBuilder({ state, toast, refresh }: { state: Any; toast: (
       };
       await api('/api/workouts', { method: 'POST', body: JSON.stringify(copy) });
       toast(`Duplicata: ${copy.name}`); await load();
-    } catch (e: any) { toast(e.message); } finally { setBusy(false); }
+    } catch (e: any) { toast(e.message || 'Duplicazione non riuscita: riprova.'); } finally { setBusy(''); }
   }
   function update(i: number, patch: Partial<Step>) { setEstimate(null); setPreview(null); setSteps(steps.map((s, idx) => idx === i ? { ...s, ...patch } : s)); }
   function updateTarget(i: number, patch: Partial<Step['target']>) { setEstimate(null); setPreview(null); setSteps(steps.map((s, idx) => idx === i ? { ...s, target: { ...s.target, ...patch } } : s)); }
@@ -1805,7 +1822,7 @@ export function WorkoutBuilder({ state, toast, refresh }: { state: Any; toast: (
                 <input className="note" value={s.note} onChange={(e) => update(i, { note: e.target.value })} placeholder="Nota (es. cadenza 85)" />
               </div>
             ))}
-            <div className="row"><button className="btn small" onClick={() => { setSteps([...steps, { kind: 'work', label: 'Lavoro', durationMin: 10, repeat: 1, target: { kind: 'power', from: 90, to: 95 }, note: '' }]); setEstimate(null); setPreview(null); }}>+ Passo</button><button className="btn small" onClick={estimateNow} disabled={busy}>Stima carico</button><button className="btn primary small" onClick={saveWorkout} disabled={busy}>Salva in libreria</button></div>
+            <div className="row"><button className="btn small" onClick={() => { setSteps([...steps, { kind: 'work', label: 'Lavoro', durationMin: 10, repeat: 1, target: { kind: 'power', from: 90, to: 95 }, note: '' }]); setEstimate(null); setPreview(null); }} disabled={!!busy}>+ Passo</button><button className="btn small" onClick={estimateNow} disabled={!!busy}>{busy === 'estimate' ? 'Stimo…' : 'Stima carico'}</button><button className="btn primary small" onClick={saveWorkout} disabled={!!busy}>{busy === 'save' ? 'Salvo…' : 'Salva in libreria'}</button></div>
           </div>
           <pre className="workout-text" aria-label="Anteprima seduta">{previewText}</pre>
         </article>
@@ -1813,8 +1830,8 @@ export function WorkoutBuilder({ state, toast, refresh }: { state: Any; toast: (
           <div className="card-head"><span className="kicker">Invia al calendario</span><span className="mini">Intervals.icu → Garmin, Wahoo, Zwift…</span></div>
           <div className="form">
             <div className="form-row"><label>Data<input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label><label>Ora<input type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} /></label></div>
-            <div className="row"><button className="btn primary" onClick={() => push()} disabled={busy}>{busy ? '…' : 'Anteprima invio'}</button></div>
-            {preview?.preview && <div className="code-box"><span style={{ fontSize: 14, letterSpacing: 0 }}>{preview.preview.name} · {dateIt(preview.preview.start_date_local?.slice(0, 10) || date)}</span><small>{preview.preview.type} · carico {preview.preview.icu_training_load} · {Math.round((preview.preview.moving_time || 0) / 60)}′</small><pre className="workout-text">{preview.description}</pre><div className="row"><button className="btn primary small" onClick={approve} disabled={busy}>Approva e scrivi</button><button className="btn small" onClick={() => setPreview(null)}>Annulla</button></div></div>}
+            <div className="row"><button className="btn primary" onClick={() => push()} disabled={!!busy}>{busy === 'push' ? 'Preparo…' : 'Anteprima invio'}</button></div>
+            {preview?.preview && <div className="code-box"><span style={{ fontSize: 14, letterSpacing: 0 }}>{preview.preview.name} · {dateIt(preview.preview.start_date_local?.slice(0, 10) || date)}</span><small>{preview.preview.type} · carico {preview.preview.icu_training_load} · {Math.round((preview.preview.moving_time || 0) / 60)}′</small><pre className="workout-text">{preview.description}</pre><div className="row"><button className="btn primary small" onClick={approve} disabled={!!busy}>{busy === 'approve' ? 'Scrivo…' : 'Approva e scrivi'}</button><button className="btn small" onClick={() => setPreview(null)} disabled={!!busy}>Annulla</button></div></div>}
             <p className="hint">Nulla viene scritto finché non approvi. Intervals.icu distribuisce l’evento ai dispositivi.</p>
           </div>
           <div className="card-head" style={{ marginTop: 16 }}><span className="kicker">Libreria sedute</span><span className="mini">{saved.length} personali · {library.length} pronte</span></div>
@@ -1839,11 +1856,11 @@ export function WorkoutBuilder({ state, toast, refresh }: { state: Any; toast: (
                   <span>{w.type} · {w.minutes}′ · carico {w.load ?? 'n/d'} · IF {fmt(w.intensity, 2)}{w.requires?.length ? ` · richiede ${w.requires.join('/')}` : ''}</span>
                   <span className={`pill workout-origin ${fromMeasuredSession ? 'measured' : 'unknown'}`} title={fromMeasuredSession ? `Sessione ${provenance.date || w.sourceActivityId}` : 'Nessun riferimento a una sessione misurata salvato.'}>{originLabel}</span>
                 </div>
-                <div className="row"><button className="btn small" onClick={() => loadTemplate(w)}>Modifica</button><button className="btn small" onClick={() => duplicate(w)} disabled={busy}>Duplica</button><button className="btn small" onClick={() => push(w.id)}>Invia</button></div>
+                <div className="row"><button className="btn small" onClick={() => loadTemplate(w)} disabled={!!busy}>Modifica</button><button className="btn small" onClick={() => duplicate(w)} disabled={!!busy}>{busy === `dup:${w.id}` ? 'Duplico…' : 'Duplica'}</button><button className="btn small" onClick={() => push(w.id)} disabled={!!busy}>{busy === `push:${w.id}` ? 'Preparo…' : 'Invia'}</button></div>
               </div>;
             }) : <p className="empty-mini" role="status">Nessuna seduta corrisponde ai filtri.</p>}
           </> : <p className="empty-mini">Nessuna seduta personale salvata.</p>}
-          {library.map((w: Any) => <div className="link-row" key={w.id}><div><strong>{w.name}</strong><span>{w.type} · {w.minutes}′ · carico {w.load ?? 'n/d'} · IF {fmt(w.intensity, 2)}{w.requires?.length ? ` · richiede ${w.requires.join('/')}` : ''}</span></div><button className="btn small" onClick={() => loadTemplate(w)}>Usa</button></div>)}
+          {library.map((w: Any) => <div className="link-row" key={w.id}><div><strong>{w.name}</strong><span>{w.type} · {w.minutes}′ · carico {w.load ?? 'n/d'} · IF {fmt(w.intensity, 2)}{w.requires?.length ? ` · richiede ${w.requires.join('/')}` : ''}</span></div><button className="btn small" onClick={() => loadTemplate(w)} disabled={!!busy}>Usa</button></div>)}
         </article>
       </div>
     </div>
@@ -1878,31 +1895,31 @@ function writePresets(next: Record<string, string>) {
 function AnalysisNoteEditor({ activityId, note, onSaved, toast }: { activityId: string; note: string; onSaved: (activityId: string, note: string) => void; toast: (message: string) => void }) {
   const [draft, setDraft] = useState(note || '');
   const [savedNote, setSavedNote] = useState(note || '');
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState('');
   useEffect(() => { setDraft(note || ''); setSavedNote(note || ''); }, [activityId, note]);
 
   async function save() {
-    setBusy(true);
+    setBusy('save');
     try {
       const result = await api(`/api/analysis/notes/${encodeURIComponent(activityId)}`, { method: 'PUT', body: JSON.stringify({ note: draft }) });
       setDraft(result.note); setSavedNote(result.note); onSaved(activityId, result.note); toast('Nota personale salvata');
-    } catch (error: any) { toast(error.message); } finally { setBusy(false); }
+    } catch (error: any) { toast(error.message || 'Nota non salvata: riprova.'); } finally { setBusy(''); }
   }
   async function remove() {
-    setBusy(true);
+    setBusy('remove');
     try {
       await api(`/api/analysis/notes/${encodeURIComponent(activityId)}`, { method: 'DELETE' });
       setDraft(''); setSavedNote(''); onSaved(activityId, ''); toast('Nota personale rimossa');
-    } catch (error: any) { toast(error.message); } finally { setBusy(false); }
+    } catch (error: any) { toast(error.message || 'Nota non rimossa: riprova.'); } finally { setBusy(''); }
   }
 
   const inputId = `analysis-note-${activityId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
-  return <section className="analysis-note" aria-label="Nota personale dell’attività" aria-busy={busy}>
+  return <section className="analysis-note" aria-label="Nota personale dell’attività" aria-busy={!!busy}>
     <label htmlFor={inputId}>Nota personale<textarea id={inputId} value={draft} maxLength={2000} rows={3} placeholder="Aggiungi una nota su questa seduta…" onChange={(event) => setDraft(event.target.value)} /></label>
     <div className="row">
       <span className="mini">{draft.length}/2000</span>
-      <button className="btn small" type="button" onClick={save} disabled={busy || !draft.trim() || draft.trim() === savedNote}>Salva nota</button>
-      {savedNote ? <button className="btn small" type="button" onClick={remove} disabled={busy}>Rimuovi nota</button> : null}
+      <button className="btn small" type="button" onClick={save} disabled={!!busy || !draft.trim() || draft.trim() === savedNote}>{busy === 'save' ? 'Salvo…' : 'Salva nota'}</button>
+      {savedNote ? <button className="btn small" type="button" onClick={remove} disabled={!!busy}>{busy === 'remove' ? 'Rimuovo…' : 'Rimuovi nota'}</button> : null}
     </div>
   </section>;
 }
@@ -1918,6 +1935,7 @@ export function AnalysisPanel({ state, toast, refresh, focus, onFocusHandled }: 
   const [records, setRecords] = useState<Any[]>([]);
   const [busy, setBusy] = useState('');
   const [loadError, setLoadError] = useState('');
+  const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   const [completedBestsOpen, setCompletedBestsOpen] = useState<string | null>(null);
   const [view, setView] = useState<Record<string, string>>({});
@@ -1954,32 +1972,40 @@ export function AnalysisPanel({ state, toast, refresh, focus, onFocusHandled }: 
   const [exportName, setExportName] = useState('');
   const [exportIntervals, setExportIntervals] = useState(true);
   async function saveTemplate(activityId: string, adoptMeasured: boolean) {
+    if (templateBusy) return;
     setTemplateBusy(activityId);
     try {
       const d = await api('/api/workouts/from-analysis', { method: 'POST', body: JSON.stringify({ activityId, adoptMeasured }) });
       toast(adoptMeasured ? `Template salvato con i target misurati: ${d.workout?.name || 'seduta'}` : `Template salvato in libreria: ${d.workout?.name || 'seduta'}`); setTemplatePrompt(null); await refresh();
-    } catch (e: any) { toast(e.message); } finally { setTemplateBusy(null); }
+    } catch (e: any) { toast(e.message || 'Template non salvato: riprova.'); } finally { setTemplateBusy(null); }
   }
   function recordState(row: Any) { return row?.pr?.isRecord ? 'record' : row?.pr?.beaten ? 'beaten' : ''; }
   async function markRecord(row: Any) {
-    setRecordBusy(`${row?.metric}-${row?.key}`);
+    const key = `${row?.metric}-${row?.key}`;
+    if (recordBusy) return;
+    setRecordBusy(key);
     try {
       const d = await api('/api/analysis/records', { method: 'POST', body: JSON.stringify({ metric: row.metric, key: row.key, value: row.value, activityId: row.activityId, name: row.name, date: row.date }) });
       setRecords(d.records || []); toast('Record personale salvato'); await load();
-    } catch (e: any) { toast(e.message); } finally { setRecordBusy(''); }
+    } catch (e: any) { toast(e.message || 'Record non salvato: riprova.'); } finally { setRecordBusy(''); }
   }
   async function removeRecord(row: Any) {
-    setRecordBusy(`${row?.metric}-${row?.key}`);
+    const key = `${row?.metric}-${row?.key}`;
+    if (recordBusy) return;
+    setRecordBusy(key);
     try {
       const d = await api(`/api/analysis/records/${row?.metric}/${row?.key}`, { method: 'DELETE' });
       setRecords(d.records || []); toast('Record personale rimosso'); await load();
-    } catch (e: any) { toast(e.message); } finally { setRecordBusy(''); }
+    } catch (e: any) { toast(e.message || 'Record non rimosso: riprova.'); } finally { setRecordBusy(''); }
   }
   async function load(from = rangeFrom, to = rangeTo) {
+    if (loading) return;
     const query = from || to ? `?${from ? `from=${encodeURIComponent(from)}` : ''}${from && to ? '&' : ''}${to ? `to=${encodeURIComponent(to)}` : ''}` : '';
     setLoadError('');
+    setLoading(true);
     try { const d = await api(`/api/analysis${query}`); setSummary(d.summary); setSessions(d.sessions || []); setRecords(d.records || []); }
     catch (e: any) { const message = e.message || 'Analisi non disponibili.'; setLoadError(message); toast(message); }
+    finally { setLoading(false); }
   }
   function applyDatePreset(preset: 30 | 90 | 'year') {
     const range = analysisDatePreset(preset);
@@ -2001,9 +2027,10 @@ export function AnalysisPanel({ state, toast, refresh, focus, onFocusHandled }: 
     onFocusHandled?.();
   }, [focus, sessions]);
   async function analyze(activityId: string) {
+    if (busy) return;
     setBusy(activityId);
     try { const d = await api('/api/analyze', { method: 'POST', body: JSON.stringify({ activityId }) }); setSummary(d.summary); setSessions((prev) => [d.analysis, ...prev.filter((x) => x.activityId !== d.analysis.activityId)]); setOpen(d.analysis.activityId); toast('Attività analizzata dagli stream'); await refresh(); await load(); }
-    catch (e: any) { toast(e.message); } finally { setBusy(''); }
+    catch (e: any) { toast(e.message || 'Analisi non riuscita: riprova.'); } finally { setBusy(''); }
   }
   const acts = (state?.intervals?.activities || []).slice(0, 12);
   const analyzed = new Set(sessions.map((s) => s.activityId));
@@ -2045,19 +2072,20 @@ export function AnalysisPanel({ state, toast, refresh, focus, onFocusHandled }: 
       <article className="card">
         <div className="card-head"><span className="kicker">Best efforts su tutte le sedute</span><span className="pill">misure degli stream</span></div>
         <div className="comparison-views range-presets" role="group" aria-label="Intervalli rapidi">
-          <button className="chip" type="button" onClick={() => applyDatePreset(30)} disabled={recordBusy !== ''}>Ultimi 30 giorni</button>
-          <button className="chip" type="button" onClick={() => applyDatePreset(90)} disabled={recordBusy !== ''}>Ultimi 90 giorni</button>
-          <button className="chip" type="button" onClick={() => applyDatePreset('year')} disabled={recordBusy !== ''}>Da inizio anno</button>
+          <button className="chip" type="button" onClick={() => applyDatePreset(30)} disabled={recordBusy !== '' || loading}>Ultimi 30 giorni</button>
+          <button className="chip" type="button" onClick={() => applyDatePreset(90)} disabled={recordBusy !== '' || loading}>Ultimi 90 giorni</button>
+          <button className="chip" type="button" onClick={() => applyDatePreset('year')} disabled={recordBusy !== '' || loading}>Da inizio anno</button>
         </div>
         <div className="form-row three range-row">
           <label>Dal<input type="date" value={rangeFrom} onChange={(e) => setDateRange((current) => ({ ...current, from: e.target.value }))} /></label>
           <label>Al<input type="date" value={rangeTo} onChange={(e) => setDateRange((current) => ({ ...current, to: e.target.value }))} /></label>
-          <div className="row"><button className="btn small" onClick={() => load()} disabled={recordBusy !== ''}>Applica</button><button className="btn small" onClick={() => { setDateRange({ from: '', to: '' }); load('', ''); }} disabled={recordBusy !== ''}>Azzera date</button></div>
+          <div className="row"><button className="btn small" onClick={() => load()} disabled={recordBusy !== '' || loading}>{loading ? 'Carico…' : 'Applica'}</button><button className="btn small" onClick={() => { setDateRange({ from: '', to: '' }); load('', ''); }} disabled={recordBusy !== '' || loading}>Azzera date</button></div>
         </div>
         {rangeFrom || rangeTo ? <p className="hint">Intervallo: {rangeFrom ? dateIt(rangeFrom) : 'inizio'} → {rangeTo ? dateIt(rangeTo) : 'oggi'}. Record e confronti solo qui.</p> : null}
-        {recordBusy ? <p className="hint">Aggiorno il record personale…</p> : null}
-        {summary?.powerBests?.length ? <div className="table-scroll wide"><table className="data"><thead><tr><th>Durata</th><th>Potenza</th><th>Attività</th><th>Data</th><th /></tr></thead><tbody>{summary.powerBests.map((b: Any) => <tr key={`p-${b.seconds}`} className={recordState(b)}><td>{b.seconds >= 3600 ? `${b.seconds / 3600} h` : `${b.seconds / 60}′`}</td><td>{fmt(b.value)} W{b.pr?.isRecord ? <span className="pr-badge">PR</span> : b.pr?.beaten ? <span className="pr-badge new">PR!</span> : null}</td><td>{b.name || '—'}</td><td>{b.date ? dateIt(b.date) : '—'}</td><td>{b.pr?.isRecord ? <button className="btn small" onClick={() => removeRecord({ ...b, metric: 'power', key: b.seconds })} disabled={recordBusy === `power-${b.seconds}`}>Rimuovi</button> : <button className="btn small" onClick={() => markRecord({ ...b, metric: 'power', key: b.seconds })} disabled={recordBusy === `power-${b.seconds}`}>Segna PR</button>}</td></tr>)}</tbody></table></div> : <p className="empty-mini">Nessun best effort di potenza: analizza un’attività con lo stream potenza.</p>}
-        {summary?.paceBests?.length ? <div className="table-scroll wide"><table className="data"><thead><tr><th>Distanza</th><th>Tempo</th><th>Passo</th><th>Attività</th><th>Data</th><th /></tr></thead><tbody>{summary.paceBests.map((b: Any) => <tr key={`d-${b.distance}`} className={recordState(b)}><td>{b.distance >= 1000 ? `${(b.distance / 1000).toFixed(b.distance % 1000 === 0 ? 0 : 1)} km` : `${b.distance} m`}</td><td>{clock(b.seconds)}</td><td>{clock(Math.round(b.seconds / (b.distance / 1000)))} /km{b.pr?.isRecord ? <span className="pr-badge">PR</span> : b.pr?.beaten ? <span className="pr-badge new">PR!</span> : null}</td><td>{b.name || '—'}</td><td>{b.date ? dateIt(b.date) : '—'}</td><td>{b.pr?.isRecord ? <button className="btn small" onClick={() => removeRecord({ ...b, metric: 'pace', key: b.distance })} disabled={recordBusy === `pace-${b.distance}`}>Rimuovi</button> : <button className="btn small" onClick={() => markRecord({ ...b, metric: 'pace', key: b.distance })} disabled={recordBusy === `pace-${b.distance}`}>Segna PR</button>}</td></tr>)}</tbody></table></div> : null}
+        {loading ? <p className="hint" role="status">Carico le analisi…</p> : null}
+        {recordBusy ? <p className="hint" role="status">Aggiorno il record personale…</p> : null}
+        {summary?.powerBests?.length ? <div className="table-scroll wide"><table className="data"><thead><tr><th>Durata</th><th>Potenza</th><th>Attività</th><th>Data</th><th /></tr></thead><tbody>{summary.powerBests.map((b: Any) => <tr key={`p-${b.seconds}`} className={recordState(b)}><td>{b.seconds >= 3600 ? `${b.seconds / 3600} h` : `${b.seconds / 60}′`}</td><td>{fmt(b.value)} W{b.pr?.isRecord ? <span className="pr-badge">PR</span> : b.pr?.beaten ? <span className="pr-badge new">PR!</span> : null}</td><td>{b.name || '—'}</td><td>{b.date ? dateIt(b.date) : '—'}</td><td>{b.pr?.isRecord ? <button className="btn small" onClick={() => removeRecord({ ...b, metric: 'power', key: b.seconds })} disabled={recordBusy === `power-${b.seconds}`}>{recordBusy === `power-${b.seconds}` ? 'Elimino…' : 'Rimuovi'}</button> : <button className="btn small" onClick={() => markRecord({ ...b, metric: 'power', key: b.seconds })} disabled={recordBusy === `power-${b.seconds}`}>{recordBusy === `power-${b.seconds}` ? 'Salvo…' : 'Segna PR'}</button>}</td></tr>)}</tbody></table></div> : <p className="empty-mini">Nessun best effort di potenza: analizza un’attività con lo stream potenza.</p>}
+        {summary?.paceBests?.length ? <div className="table-scroll wide"><table className="data"><thead><tr><th>Distanza</th><th>Tempo</th><th>Passo</th><th>Attività</th><th>Data</th><th /></tr></thead><tbody>{summary.paceBests.map((b: Any) => <tr key={`d-${b.distance}`} className={recordState(b)}><td>{b.distance >= 1000 ? `${(b.distance / 1000).toFixed(b.distance % 1000 === 0 ? 0 : 1)} km` : `${b.distance} m`}</td><td>{clock(b.seconds)}</td><td>{clock(Math.round(b.seconds / (b.distance / 1000)))} /km{b.pr?.isRecord ? <span className="pr-badge">PR</span> : b.pr?.beaten ? <span className="pr-badge new">PR!</span> : null}</td><td>{b.name || '—'}</td><td>{b.date ? dateIt(b.date) : '—'}</td><td>{b.pr?.isRecord ? <button className="btn small" onClick={() => removeRecord({ ...b, metric: 'pace', key: b.distance })} disabled={recordBusy === `pace-${b.distance}`}>{recordBusy === `pace-${b.distance}` ? 'Elimino…' : 'Rimuovi'}</button> : <button className="btn small" onClick={() => markRecord({ ...b, metric: 'pace', key: b.distance })} disabled={recordBusy === `pace-${b.distance}`}>{recordBusy === `pace-${b.distance}` ? 'Salvo…' : 'Segna PR'}</button>}</td></tr>)}</tbody></table></div> : null}
         <p className="hint">Best per durata e distanza nelle sedute analizzate, con data. Solo stream.</p>
         <RangeComparison comparison={summary?.rangeComparison} />
       </article>
@@ -2099,9 +2127,9 @@ export function AnalysisPanel({ state, toast, refresh, focus, onFocusHandled }: 
               {templatePrompt === s.activityId ? <div className="template-dialog" role="dialog" aria-label="Salva come template">
                 <p className="hint">Scegli i target del nuovo template; durate e note restano.</p>
                 <div className="row">
-                  <button className="btn small" onClick={() => saveTemplate(s.activityId, false)} disabled={templateBusy === s.activityId}>Mantieni i target pianificati</button>
-                  <button className="btn small" onClick={() => saveTemplate(s.activityId, true)} disabled={templateBusy === s.activityId}>Usa i valori misurati come target</button>
-                  <button className="btn small" onClick={() => setTemplatePrompt(null)} disabled={templateBusy === s.activityId}>Annulla</button>
+                  <button className="btn small" onClick={() => saveTemplate(s.activityId, false)} disabled={!!templateBusy}>{templateBusy === s.activityId ? 'Salvo…' : 'Mantieni i target pianificati'}</button>
+                  <button className="btn small" onClick={() => saveTemplate(s.activityId, true)} disabled={!!templateBusy}>{templateBusy === s.activityId ? 'Salvo…' : 'Usa i valori misurati come target'}</button>
+                  <button className="btn small" onClick={() => setTemplatePrompt(null)} disabled={!!templateBusy}>Annulla</button>
                 </div>
               </div> : null}
               <p className="hint">Piano: {s.stepComparison.source?.planned || 'workout pianificato'} · Misure: {s.stepComparison.source?.actual || 'stream Intervals'}.</p>
@@ -2184,19 +2212,27 @@ export function StrengthPanel({ state, toast, refresh }: { state: Any; toast: (s
   const [date, setDate] = useState(todayStr());
   const [name, setName] = useState('Forza gambe');
   const [rows, setRows] = useState<Any[]>([{ exercise: 'Squat', sets: 4, reps: 6, loadKg: 60, rpe: 7 }]);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState('');
   async function load() {
-    try { const d = await api('/api/strength'); setSessions(d.sessions || []); setProg(d.progression); setExercises(d.exercises || []); } catch (e: any) { toast(e.message); }
+    try { const d = await api('/api/strength'); setSessions(d.sessions || []); setProg(d.progression); setExercises(d.exercises || []); } catch (e: any) { toast(e.message || 'Forza non caricata: riprova.'); }
   }
   useEffect(() => { load(); }, []);
   async function save() {
-    setBusy(true);
+    if (busy) return;
+    setBusy('save');
     try {
       await api('/api/strength', { method: 'POST', body: JSON.stringify({ date, name, sets: rows.filter((r) => Number(r.reps) > 0 || Number(r.seconds) > 0) }) });
       toast('Sessione di forza salvata'); await load(); await refresh();
-    } catch (e: any) { toast(e.message); } finally { setBusy(false); }
+    } catch (e: any) { toast(e.message || 'Sessione non salvata: riprova.'); } finally { setBusy(''); }
   }
-  async function del(id: string) { if (!window.confirm('Eliminare questa sessione di forza?')) return; try { await api(`/api/strength/${encodeURIComponent(id)}`, { method: 'DELETE' }); await load(); } catch (e: any) { toast(e.message); } }
+  async function del(id: string) {
+    if (busy) return;
+    if (!window.confirm('Eliminare questa sessione di forza?')) return;
+    setBusy(`del:${id}`);
+    try { await api(`/api/strength/${encodeURIComponent(id)}`, { method: 'DELETE' }); toast('Sessione eliminata'); await load(); }
+    catch (e: any) { toast(e.message || 'Sessione non eliminata: riprova.'); }
+    finally { setBusy(''); }
+  }
   function update(i: number, patch: Any) { setRows(rows.map((r, idx) => idx === i ? { ...r, ...patch } : r)); }
   return (
     <div className="grid two">
@@ -2217,7 +2253,7 @@ export function StrengthPanel({ state, toast, refresh }: { state: Any; toast: (s
             </div>
           ))}
           <datalist id="exercise-list">{exercises.map((x: Any) => <option key={x.id} value={x.name} />)}</datalist>
-          <div className="row"><button className="btn small" onClick={() => setRows([...rows, { exercise: '', sets: 3, reps: 8, loadKg: null, rpe: null }])}>+ Esercizio</button><button className="btn primary small" onClick={save} disabled={busy}>{busy ? '…' : 'Salva sessione'}</button></div>
+          <div className="row"><button className="btn small" onClick={() => setRows([...rows, { exercise: '', sets: 3, reps: 8, loadKg: null, rpe: null }])} disabled={!!busy}>+ Esercizio</button><button className="btn primary small" onClick={save} disabled={!!busy}>{busy === 'save' ? 'Salvo…' : 'Salva sessione'}</button></div>
           <p className="hint">Il log resta manuale; le serie salvate qui alimentano volume, progressione e e1RM.</p>
         </div>
       </article>
@@ -2225,7 +2261,7 @@ export function StrengthPanel({ state, toast, refresh }: { state: Any; toast: (s
         <div className="card-head"><span className="kicker">Progressione</span><span className="pill">{prog?.trend != null ? `${prog.trend > 0 ? '+' : ''}${fmt(prog.trend, 1)}% volume` : '—'}</span></div>
         {prog?.records?.length ? prog.records.slice(0, 6).map((r: Any) => <div className="link-row" key={r.exercise}><div><strong>{r.exercise}</strong><span>e1RM {fmt(r.e1rm)} kg ({r.loadKg} kg × {r.reps}) · {dateIt(r.date)}</span></div></div>) : <p className="empty-mini">Nessun carico registrato: il massimo stimato (Epley) compare dopo la prima sessione con carico e ripetizioni.</p>}
         {prog?.weeks?.length ? <table className="data"><thead><tr><th>Settimana</th><th>Sessioni</th><th>Volume kg</th></tr></thead><tbody>{prog.weeks.slice(-6).map((w: Any) => <tr key={w.week}><td>{dateIt(w.week)}</td><td>{w.sessions}</td><td>{fmt(w.volume)}</td></tr>)}</tbody></table> : null}
-        {sessions.slice(0, 6).map((s: Any) => <div className="meal" key={s.id}><div><strong>{dateIt(s.date)} · {s.name}</strong><span>{s.sets?.length || 0} esercizi · {fmt(s.volume)} kg·rip · {s.source}</span></div><button className="x" onClick={() => del(s.id)} aria-label="Elimina sessione">×</button></div>)}
+        {sessions.slice(0, 6).map((s: Any) => <div className="meal" key={s.id}><div><strong>{dateIt(s.date)} · {s.name}</strong><span>{s.sets?.length || 0} esercizi · {fmt(s.volume)} kg·rip · {s.source}</span></div><button className="x" onClick={() => del(s.id)} disabled={!!busy} aria-busy={busy === `del:${s.id}`} aria-label="Elimina sessione">{busy === `del:${s.id}` ? '…' : '×'}</button></div>)}
       </article>
     </div>
   );
@@ -2242,7 +2278,7 @@ export function NutritionPlanPanel({ state, save, toast }: { state: Any; save: (
   const [loadError, setLoadError] = useState('');
   const [race, setRace] = useState<any>({ raceDate: todayStr(), distanceKm: '100', durationMin: '', startTime: '08:00' });
   const [strategy, setStrategy] = useState<Any>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState('');
   async function load() {
     setLoadError('');
     try {
@@ -2252,17 +2288,34 @@ export function NutritionPlanPanel({ state, save, toast }: { state: Any; save: (
   }
   useEffect(() => { load(); }, []);
   async function computeRace(e: FormEvent) {
-    e.preventDefault(); setBusy(true);
+    e.preventDefault();
+    if (busy) return;
+    setBusy('race');
     try { const d = await api('/api/nutrition/race', { method: 'POST', body: JSON.stringify(race) }); if (!d.strategy) { toast('Strategia non disponibile: inserisci il peso nel profilo in Corpo'); return; } setStrategy(d.strategy); }
-    catch (err: any) { toast(err.message); } finally { setBusy(false); }
+    catch (err: any) { toast(err.message || 'Strategia non calcolata: riprova.'); } finally { setBusy(''); }
   }
   async function toggleStep(planId: string, stepId: string) {
+    if (busy) return;
+    setBusy(`step:${stepId}`);
     try { const d = await api('/api/focus', { method: 'POST', body: JSON.stringify({ planId, stepId }) }); setFocus(d.plans || []); await load(); }
-    catch (e: any) { toast(e.message); }
+    catch (e: any) { toast(e.message || 'Passo non aggiornato: riprova.'); }
+    finally { setBusy(''); }
   }
   async function setPhase(phase: string) {
-    const next = { ...state, diet: { ...(state.diet || {}), phase } };
-    await save(next); toast(phase === 'load' ? 'Fase carico carboidrati' : phase === 'race' ? 'Fase gara' : 'Fase normale'); await load();
+    if (busy) return;
+    setBusy('phase');
+    try {
+      const next = { ...state, diet: { ...(state.diet || {}), phase } };
+      await save(next); toast(phase === 'load' ? 'Fase carico carboidrati' : phase === 'race' ? 'Fase gara' : 'Fase normale'); await load();
+    } catch (e: any) { toast(e.message || 'Fase non salvata: riprova.'); }
+    finally { setBusy(''); }
+  }
+  async function saveDietStyle(id: string, label: string) {
+    if (busy) return;
+    setBusy('diet');
+    try { await save({ ...state, diet: { ...(state.diet || {}), dietStyle: id } }); toast(`Filtro: ${label}`); }
+    catch (e: any) { toast(e.message || 'Filtro non salvato: riprova.'); }
+    finally { setBusy(''); }
   }
   return (
     <div>
@@ -2271,7 +2324,7 @@ export function NutritionPlanPanel({ state, save, toast }: { state: Any; save: (
         <article className="card">
           <div className="card-head"><span className="kicker">Piano pasti di oggi</span><span className="pill">{plan?.daily ? `${fmt(plan.daily.kcal)} kcal` : '—'}</span></div>
           {plan ? <div>
-            <div className="row"><span className="mini">Fase:</span>{[['normal', 'Normale'], ['load', 'Carico'], ['race', 'Gara']].map(([id, label]) => <button key={id} className={`chip${plan.phase === id ? ' active' : ''}`} onClick={() => setPhase(id)}>{label}</button>)}</div>
+            <div className="row"><span className="mini">Fase:</span>{[['normal', 'Normale'], ['load', 'Carico'], ['race', 'Gara']].map(([id, label]) => <button key={id} className={`chip${plan.phase === id ? ' active' : ''}`} onClick={() => setPhase(id)} disabled={!!busy}>{label}</button>)}{busy === 'phase' ? <span className="mini" role="status">Salvo la fase…</span> : null}</div>
             <p className="hint">P {fmt(plan.daily.protein)} g · C {fmt(plan.daily.carbs)} g · G {fmt(plan.daily.fat)} g · consumato {fmt(plan.consumed?.kcal)} kcal, restano {fmt(plan.remaining?.kcal)} kcal, {fmt(plan.remaining?.protein)} g proteine.</p>
             {plan.notes?.map((n: string) => <p className="hint" key={n}>• {n}</p>)}
             {plan.meals?.map((m: Any) => <div className="plan-meal" key={m.meal}><strong>{m.meal}{m.adjusted ? ' · ricalcolato' : ''}</strong><span>{fmt(m.kcal)} kcal · P {fmt(m.protein)} · C {fmt(m.carbs)} · G {fmt(m.fat)}</span>{m.items?.map((it: Any) => <span className="plan-item" key={it.id}>{it.name} {it.grams} g</span>)}</div>)}
@@ -2295,7 +2348,7 @@ export function NutritionPlanPanel({ state, save, toast }: { state: Any; save: (
           <form className="form" onSubmit={computeRace}>
             <div className="form-row"><label>Data gara<input type="date" value={race.raceDate} onChange={(e) => setRace({ ...race, raceDate: e.target.value })} /></label><label>Partenza<input type="time" value={race.startTime} onChange={(e) => setRace({ ...race, startTime: e.target.value })} /></label></div>
             <div className="form-row"><label>Distanza km<input type="number" value={race.distanceKm} onChange={(e) => setRace({ ...race, distanceKm: e.target.value })} /></label><label>Durata stimata min<input type="number" value={race.durationMin} onChange={(e) => setRace({ ...race, durationMin: e.target.value })} placeholder="calcolata" /></label></div>
-            <button className="btn primary" type="submit" disabled={busy}>{busy ? '…' : 'Calcola strategia'}</button>
+            <button className="btn primary" type="submit" disabled={!!busy}>{busy === 'race' ? 'Calcolo…' : 'Calcola strategia'}</button>
           </form>
           {strategy && <div style={{ marginTop: 12 }}>
             {strategy.loadDays?.map((d: Any) => <p className="hint" key={d.date}>{dateIt(d.date)}: <strong>{d.carbs} g</strong> di carboidrati ({d.carbsPerKg} g/kg) — {d.note}</p>)}
@@ -2311,18 +2364,18 @@ export function NutritionPlanPanel({ state, save, toast }: { state: Any; save: (
             <div className="metrics"><div><strong>{fmt(adherence.avgKcal)}</strong><span>Media kcal</span></div><div><strong>{adherence.proteinDaysHit != null ? `${adherence.proteinDaysHit}/${adherence.loggedDays}` : '—'}</strong><span>Proteine a target</span></div><div><strong>{fmt(adherence.avgWaterMl)}</strong><span>Acqua media ml</span></div></div>
             <div className="bars small">{adherence.days.map((d: Any) => <div className={`bar-day${d.date === todayStr() ? ' today' : ''}`} key={d.date} title={`${dateIt(d.date)}: ${d.kcal} kcal`}><span className="bar-val">{d.kcal ? fmt(d.kcal) : ''}</span><div className="bar-track"><span style={{ height: `${d.logged ? Math.max(8, Math.min(100, (d.kcal / Math.max(1, adherence.avgKcal || 1)) * 100)) : 0}%` }} /></div><span className="bar-label">{d.date.slice(8)}</span></div>)}</div>
           </div> : <p className="empty-mini">Il diario registra i giorni: l’aderenza compare con almeno un pasto.</p>}
-          <div className="card-head" style={{ marginTop: 14 }}><span className="kicker">Filtri dieta</span></div>
-          <div className="row">{[['onnivoro', 'Onnivoro'], ['vegetariano', 'Vegetariano'], ['vegano', 'Vegano'], ['senza_glutine', 'Senza glutine']].map(([id, l]) => <button key={id} className={`chip${(state?.diet?.dietStyle || 'onnivoro') === id ? ' active' : ''}`} onClick={async () => { await save({ ...state, diet: { ...(state.diet || {}), dietStyle: id } }); toast(`Filtro: ${l}`); }}>{l}</button>)}</div>
+          <div className="card-head" style={{ marginTop: 14 }}><span className="kicker">Filtri dieta</span>{busy === 'diet' ? <span className="mini" role="status">Salvo il filtro…</span> : null}</div>
+          <div className="row">{[['onnivoro', 'Onnivoro'], ['vegetariano', 'Vegetariano'], ['vegano', 'Vegano'], ['senza_glutine', 'Senza glutine']].map(([id, l]) => <button key={id} className={`chip${(state?.diet?.dietStyle || 'onnivoro') === id ? ' active' : ''}`} onClick={() => void saveDietStyle(id, l)} disabled={!!busy}>{l}</button>)}</div>
           <p className="hint">Il filtro limita i suggerimenti di cibo; il diario accetta qualsiasi alimento.</p>
         </article>
       </div>
 
       <article className="card">
-        <div className="card-head"><span className="kicker">Focus e piani</span><span className="mini">passi da spuntare</span></div>
+        <div className="card-head"><span className="kicker">Focus e piani</span><span className="mini">{busy.startsWith('step:') ? 'Aggiorno…' : 'passi da spuntare'}</span></div>
         <div className="grid two">
           {focus.map((p: Any) => <div className="plan-meal" key={p.id}>
             <strong>{p.name} · {p.completed}/{p.total}</strong>
-            {p.steps?.map((s: Any) => <button key={s.id} className={`step-check${s.done ? ' done' : ''}`} onClick={() => toggleStep(p.id, s.id)}><span aria-hidden="true">{s.done ? '✓' : '○'}</span><span><strong>{s.title}</strong> — {s.detail}</span></button>)}
+            {p.steps?.map((s: Any) => <button key={s.id} className={`step-check${s.done ? ' done' : ''}`} onClick={() => toggleStep(p.id, s.id)} disabled={!!busy} aria-busy={busy === `step:${s.id}`}><span aria-hidden="true">{s.done ? '✓' : '○'}</span><span><strong>{s.title}</strong> — {s.detail}</span></button>)}
           </div>)}
         </div>
       </article>
@@ -2338,27 +2391,51 @@ export function CoachBoard({ state, save, toast, refresh }: { state: Any; save: 
   const [availability, setAvailability] = useState<Any>(state?.availability || {});
   const [g, setG] = useState<any>({ name: '', kind: 'bike', match: '', serviceEveryKm: '3000', offsetKm: '0', sinceServiceKm: '0' });
   const [r, setR] = useState<any>({ name: '', date: todayStr(), priority: 'B', distanceKm: '', type: 'Ride' });
+  const [busy, setBusy] = useState('');
   useEffect(() => { loadGear(); }, []);
-  async function loadGear() { try { const d = await api('/api/gear'); setGear(d); } catch (e: any) { toast(e.message); } }
+  async function loadGear() { try { const d = await api('/api/gear'); setGear(d); } catch (e: any) { toast(e.message || 'Gear non caricato: riprova.'); } }
   async function addGear(e: FormEvent) {
     e.preventDefault();
     if (!g.name.trim()) { toast('Dai un nome al componente'); return; }
+    if (busy) return;
+    setBusy('gear');
     try { const d = await api('/api/gear', { method: 'POST', body: JSON.stringify({ ...g, serviceEveryKm: g.serviceEveryKm === '' ? null : Number(g.serviceEveryKm), offsetKm: Number(g.offsetKm) || 0, sinceServiceKm: Number(g.sinceServiceKm) || 0 }) }); setGear(d); setG({ ...g, name: '', match: '' }); toast('Componente aggiunto'); }
-    catch (err: any) { toast(err.message); }
+    catch (err: any) { toast(err.message || 'Componente non aggiunto: riprova.'); }
+    finally { setBusy(''); }
   }
-  async function delGear(id: string) { if (!window.confirm('Eliminare questo componente?')) return; try { const d = await api(`/api/gear/${encodeURIComponent(id)}`, { method: 'DELETE' }); setGear(d); } catch (e: any) { toast(e.message); } }
+  async function delGear(id: string) {
+    if (!window.confirm('Eliminare questo componente?')) return;
+    if (busy) return;
+    setBusy(`delGear:${id}`);
+    try { const d = await api(`/api/gear/${encodeURIComponent(id)}`, { method: 'DELETE' }); setGear(d); toast('Componente eliminato'); }
+    catch (e: any) { toast(e.message || 'Componente non eliminato: riprova.'); }
+    finally { setBusy(''); }
+  }
   async function addRace(e: FormEvent) {
     e.preventDefault();
     if (!r.name.trim()) { toast('Dai un nome alla gara'); return; }
+    if (busy) return;
+    setBusy('race');
     try { const d = await api('/api/races', { method: 'POST', body: JSON.stringify({ ...r, distanceKm: r.distanceKm === '' ? null : Number(r.distanceKm) }) }); setRaces(d.races || []); setR({ ...r, name: '', distanceKm: '' }); toast('Gara aggiunta'); await refresh(); }
-    catch (err: any) { toast(err.message); }
+    catch (err: any) { toast(err.message || 'Gara non aggiunta: riprova.'); }
+    finally { setBusy(''); }
   }
-  async function delRace(id: string) { if (!window.confirm('Eliminare questa gara?')) return; try { const d = await api(`/api/races/${encodeURIComponent(id)}`, { method: 'DELETE' }); setRaces(d.races || []); await refresh(); } catch (e: any) { toast(e.message); } }
+  async function delRace(id: string) {
+    if (!window.confirm('Eliminare questa gara?')) return;
+    if (busy) return;
+    setBusy(`delRace:${id}`);
+    try { const d = await api(`/api/races/${encodeURIComponent(id)}`, { method: 'DELETE' }); setRaces(d.races || []); toast('Gara eliminata'); await refresh(); }
+    catch (e: any) { toast(e.message || 'Gara non eliminata: riprova.'); }
+    finally { setBusy(''); }
+  }
   async function saveAvailability() {
+    if (busy) return;
+    setBusy('availability');
     const next = { ...availability };
     for (const d of ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']) next[d] = next[d] || { available: true, minutes: 0 };
     try { await api('/api/availability', { method: 'PUT', body: JSON.stringify({ availability: next }) }); await save({ ...state, availability: next }); toast('Disponibilità salvata'); }
-    catch (e: any) { toast(e.message); }
+    catch (e: any) { toast(e.message || 'Disponibilità non salvata: riprova.'); }
+    finally { setBusy(''); }
   }
   const dayNames: [string, string][] = [['mon', 'Lun'], ['tue', 'Mar'], ['wed', 'Mer'], ['thu', 'Gio'], ['fri', 'Ven'], ['sat', 'Sab'], ['sun', 'Dom']];
   return (
@@ -2366,24 +2443,24 @@ export function CoachBoard({ state, save, toast, refresh }: { state: Any; save: 
       <div className="grid two">
         <article className="card">
           <div className="card-head"><span className="kicker">Gear e manutenzione</span><span className="pill">{gear?.due?.length ? `${gear.due.length} in scadenza` : 'ok'}</span></div>
-          {gear?.items?.length ? gear.items.map((x: Any) => <div className="meal" key={x.id}><div><strong>{x.name}</strong><span>{fmt(x.km, 1)} km{x.serviceEveryKm ? ` · tagliando ogni ${fmt(x.serviceEveryKm)} km` : ''}{x.dueInKm != null ? ` · ${x.due ? `${fmt(Math.abs(x.dueInKm))} km oltre` : `${fmt(x.dueInKm)} km`}` : ''}</span><div className="progress"><span style={{ width: `${Math.min(100, x.wearPct || 0)}%`, background: x.due ? 'var(--danger)' : 'var(--moss)' }} /></div></div><button className="x" onClick={() => delGear(x.id)} aria-label={`Elimina ${x.name}`}>×</button></div>) : <p className="empty-mini">Nessun componente: aggiungi bici o scarpe; i km si calcolano dalle attività con il nome corrispondente.</p>}
+          {gear?.items?.length ? gear.items.map((x: Any) => <div className="meal" key={x.id}><div><strong>{x.name}</strong><span>{fmt(x.km, 1)} km{x.serviceEveryKm ? ` · tagliando ogni ${fmt(x.serviceEveryKm)} km` : ''}{x.dueInKm != null ? ` · ${x.due ? `${fmt(Math.abs(x.dueInKm))} km oltre` : `${fmt(x.dueInKm)} km`}` : ''}</span><div className="progress"><span style={{ width: `${Math.min(100, x.wearPct || 0)}%`, background: x.due ? 'var(--danger)' : 'var(--moss)' }} /></div></div><button className="x" onClick={() => delGear(x.id)} disabled={!!busy} aria-busy={busy === `delGear:${x.id}`} aria-label={`Elimina ${x.name}`}>{busy === `delGear:${x.id}` ? '…' : '×'}</button></div>) : <p className="empty-mini">Nessun componente: aggiungi bici o scarpe; i km si calcolano dalle attività con il nome corrispondente.</p>}
           <form className="form" onSubmit={addGear}>
             <div className="form-row"><label>Nome<input value={g.name} onChange={(e) => setG({ ...g, name: e.target.value })} placeholder="Es. Bici da strada" /></label><label>Tipo<select value={g.kind} onChange={(e) => setG({ ...g, kind: e.target.value })}><option value="bike">Bici</option><option value="shoes">Scarpe</option><option value="chain">Catena</option><option value="tires">Gomme</option><option value="brakes">Pastiglie</option><option value="other">Altro</option></select></label></div>
             <div className="form-row"><label>Corrispondenza nel nome attività<input value={g.match} onChange={(e) => setG({ ...g, match: e.target.value })} placeholder="Es. Canyon" /></label><label>Tagliando ogni km<input type="number" value={g.serviceEveryKm} onChange={(e) => setG({ ...g, serviceEveryKm: e.target.value })} /></label></div>
             <div className="form-row"><label>Km già percorsi (offset)<input type="number" value={g.offsetKm} onChange={(e) => setG({ ...g, offsetKm: e.target.value })} /></label><label>Km dall’ultimo tagliando<input type="number" value={g.sinceServiceKm} onChange={(e) => setG({ ...g, sinceServiceKm: e.target.value })} /></label></div>
-            <button className="btn primary" type="submit">Aggiungi componente</button>
+            <button className="btn primary" type="submit" disabled={!!busy}>{busy === 'gear' ? 'Aggiungo…' : 'Aggiungi componente'}</button>
           </form>
           <p className="hint">Km dalle attività sincronizzate; l’offset copre i km prima di Intervals.icu.</p>
         </article>
         <article className="card">
           <div className="card-head"><span className="kicker">Gare A/B/C</span><span className="pill">{races.length}</span></div>
-          {races.length ? races.map((x: Any) => <div className="meal" key={x.id}><div><strong>{dateIt(x.date)} · {x.name}</strong><span>Priorità {x.priority}{x.distanceKm ? ` · ${fmt(x.distanceKm)} km` : ''}{x.type ? ` · ${sportTypeLabel(x.type)}` : ''}</span></div><button className="x" onClick={() => delRace(x.id)} aria-label={`Elimina ${x.name}`}>×</button></div>) : <p className="empty-mini">Nessuna gara in programma: A è l’obiettivo, B una prova, C un test.</p>}
+          {races.length ? races.map((x: Any) => <div className="meal" key={x.id}><div><strong>{dateIt(x.date)} · {x.name}</strong><span>Priorità {x.priority}{x.distanceKm ? ` · ${fmt(x.distanceKm)} km` : ''}{x.type ? ` · ${sportTypeLabel(x.type)}` : ''}</span></div><button className="x" onClick={() => delRace(x.id)} disabled={!!busy} aria-busy={busy === `delRace:${x.id}`} aria-label={`Elimina ${x.name}`}>{busy === `delRace:${x.id}` ? '…' : '×'}</button></div>) : <p className="empty-mini">Nessuna gara in programma: A è l’obiettivo, B una prova, C un test.</p>}
           <form className="form" onSubmit={addRace}>
             <div className="form-row"><label>Nome<input value={r.name} onChange={(e) => setR({ ...r, name: e.target.value })} placeholder="Es. Gran Fondo" /></label><label>Data<input type="date" value={r.date} onChange={(e) => setR({ ...r, date: e.target.value })} /></label></div>
             <div className="form-row three"><label>Priorità<select value={r.priority} onChange={(e) => setR({ ...r, priority: e.target.value })}><option value="A">A</option><option value="B">B</option><option value="C">C</option></select></label><label>Km<input type="number" value={r.distanceKm} onChange={(e) => setR({ ...r, distanceKm: e.target.value })} /></label><label>Sport<select value={r.type} onChange={(e) => setR({ ...r, type: e.target.value })}><option value="Ride">Bici</option><option value="Run">Corsa</option><option value="Swim">Nuoto</option></select></label></div>
-            <button className="btn primary" type="submit">Aggiungi gara</button>
+            <button className="btn primary" type="submit" disabled={!!busy}>{busy === 'race' ? 'Aggiungo…' : 'Aggiungi gara'}</button>
           </form>
-          <div className="card-head" style={{ marginTop: 14 }}><span className="kicker">Disponibilità settimanale</span><button className="btn small" onClick={saveAvailability}>Salva</button></div>
+          <div className="card-head" style={{ marginTop: 14 }}><span className="kicker">Disponibilità settimanale</span><button className="btn small" onClick={saveAvailability} disabled={!!busy}>{busy === 'availability' ? 'Salvo…' : 'Salva'}</button></div>
           {dayNames.map(([id, label]) => {
             const d = availability[id] || { available: true, minutes: 0 };
             return <div className="avail-row" key={id}><label><input type="checkbox" checked={d.available} onChange={(e) => setAvailability({ ...availability, [id]: { ...d, available: e.target.checked } })} />{label}</label><input type="number" value={d.minutes || ''} placeholder="min" onChange={(e) => setAvailability({ ...availability, [id]: { ...d, minutes: Number(e.target.value) || 0 } })} /></div>;
@@ -2402,6 +2479,7 @@ export function WeatherCard({ state, save, toast }: { state: Any; save: (s: Any)
   const [busy, setBusy] = useState(false);
   const current = w?.current;
   async function fetchWeather() {
+    if (busy) return;
     if (!navigator.geolocation) { toast('Posizione non disponibile'); return; }
     setBusy(true);
     navigator.geolocation.getCurrentPosition(async (pos) => {
@@ -2409,9 +2487,9 @@ export function WeatherCard({ state, save, toast }: { state: Any; save: (s: Any)
         const d = await api(`/api/weather?lat=${pos.coords.latitude.toFixed(3)}&lon=${pos.coords.longitude.toFixed(3)}`);
         await save({ ...state, weather: d });
         toast('Meteo aggiornato');
-      } catch (e: any) { toast(e.message); }
+      } catch (e: any) { toast(e.message || 'Meteo non aggiornato: riprova.'); }
       finally { setBusy(false); }
-    }, (err) => { toast(err.message || 'Permesso posizione negato'); setBusy(false); }, { timeout: 10000 });
+    }, (err) => { toast(err && err.code === 1 ? 'Permesso posizione negato: riabilitalo e riprova.' : 'Posizione non disponibile: riprova.'); setBusy(false); }, { timeout: 10000 });
   }
   const code = Number(current?.weather_code);
   const label = code === 0 ? 'Sereno' : code <= 3 ? 'Poco nuvoloso' : code <= 48 ? 'Nebbia' : code <= 67 ? 'Pioggia' : code <= 77 ? 'Neve' : code <= 82 ? 'Rovesci' : 'Temporale';
@@ -2419,7 +2497,7 @@ export function WeatherCard({ state, save, toast }: { state: Any; save: (s: Any)
   const fetchedDate = /^\d{4}-\d{2}-\d{2}/.test(fetchedRaw) ? fetchedRaw.slice(0, 10) : '';
   return (
     <article className="card">
-      <div className="card-head"><span className="kicker">Meteo per uscire</span><button className="btn small" onClick={fetchWeather} disabled={busy}>{busy ? '…' : w ? 'Aggiorna' : 'Usa posizione'}</button></div>
+      <div className="card-head"><span className="kicker">Meteo per uscire</span><button className="btn small" onClick={fetchWeather} disabled={busy}>{busy ? 'Aggiorno…' : w ? 'Aggiorna' : 'Usa posizione'}</button></div>
       {current ? <div>
         <div className="display sm">{fmt(current.temperature_2m)}°<span className="unit">{label} · percepita {fmt(current.apparent_temperature)}°</span></div>
         <div className="metrics"><div><strong>{fmt(current.precipitation, 1)} mm</strong><span>Pioggia</span></div><div><strong>{fmt(current.wind_speed_10m)} km/h</strong><span>Vento</span></div><div><strong>{w.daily?.temperature_2m_max?.[0] != null ? `${fmt(w.daily.temperature_2m_min?.[0])}–${fmt(w.daily.temperature_2m_max?.[0])}°` : '—'}</strong><span>Oggi</span></div></div>

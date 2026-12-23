@@ -13,7 +13,7 @@ export function RecipesPanel({ state, toast, refresh }: { state: Any; toast: (s:
   const [recipes, setRecipes] = useState<Any[]>([]);
   const [savedMeals, setSavedMeals] = useState<Any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState('');
   const [q, setQ] = useState('');
   const [results, setResults] = useState<Any[]>([]);
   const [searching, setSearching] = useState(false);
@@ -90,7 +90,7 @@ export function RecipesPanel({ state, toast, refresh }: { state: Any; toast: (s:
     e.preventDefault();
     if (!draft.name.trim()) { toast('Dai un nome alla ricetta'); return; }
     if (!draft.ingredients.length) { toast('Aggiungi almeno un ingrediente'); return; }
-    setBusy(true);
+    setBusy('recipe');
     try {
       const body = { name: draft.name, servings: Number(draft.servings) || 1, ingredients: draft.ingredients };
       const data = editingId
@@ -100,8 +100,8 @@ export function RecipesPanel({ state, toast, refresh }: { state: Any; toast: (s:
       setEditingId(null);
       toast(editingId ? 'Ricetta aggiornata' : `Ricetta salvata: ${fmt(data.recipe?.perServing?.kcal)} kcal a porzione`);
       await load();
-    } catch (err: any) { toast(err.message || 'Ricetta non salvata'); }
-    finally { setBusy(false); }
+    } catch (err: any) { toast(err.message || 'Ricetta non salvata: riprova.'); }
+    finally { setBusy(''); }
   }
 
   function editRecipe(r: Any) {
@@ -113,49 +113,53 @@ export function RecipesPanel({ state, toast, refresh }: { state: Any; toast: (s:
 
   async function deleteRecipe(id: string) {
     if (!window.confirm('Eliminare questa ricetta?')) return;
+    setBusy(`delRecipe:${id}`);
     try { await api(`/api/recipes/${encodeURIComponent(id)}`, { method: 'DELETE' }); toast('Ricetta eliminata'); if (editingId === id) { setEditingId(null); setDraft({ name: '', servings: '2', ingredients: [] }); } await load(); }
-    catch (e: any) { toast(e.message); }
+    catch (e: any) { toast(e.message || 'Ricetta non eliminata: riprova.'); }
+    finally { setBusy(''); }
   }
 
   async function addRecipeToDiary(r: Any) {
-    setBusy(true);
+    setBusy(`diary:${r.id}`);
     try {
       const servings = Math.max(0.25, Number(addTo.servings) || 1);
       const d = await api(`/api/recipes/${encodeURIComponent(r.id)}/add`, { method: 'POST', body: JSON.stringify({ date: addTo.date, meal: addTo.meal, servings }) });
       const entry = d.entry;
       await refresh();
       toast(`${r.name} aggiunta al diario (${fmt(entry.kcal)} kcal)`);
-    } catch (e: any) { toast(e.message || 'Aggiunta non riuscita'); }
-    finally { setBusy(false); }
+    } catch (e: any) { toast(e.message || 'Aggiunta non riuscita: riprova.'); }
+    finally { setBusy(''); }
   }
 
   async function saveDayMeal() {
-    setBusy(true);
+    setBusy('dayMeal');
     try {
       const data = await api('/api/saved-meals', { method: 'POST', body: JSON.stringify({ fromDiary: true, date: day, meal: dayMeal, name: dayMealName || `${dayMeal} di oggi` }) });
       setDayMealName('');
       toast(`Pasto salvato: ${data.meal?.name}`);
       await load();
-    } catch (e: any) { toast(e.message || 'Pasto non salvato'); }
-    finally { setBusy(false); }
+    } catch (e: any) { toast(e.message || 'Pasto non salvato: riprova.'); }
+    finally { setBusy(''); }
   }
 
   async function addSavedMeal(m: Any) {
-    setBusy(true);
+    setBusy(`savedMeal:${m.id}`);
     try {
       const servings = Math.max(0.25, Number(addTo.servings) || 1);
       const d = await api(`/api/saved-meals/${encodeURIComponent(m.id)}/add`, { method: 'POST', body: JSON.stringify({ date: addTo.date, meal: addTo.meal, servings }) });
       const entries = Array.isArray(d.entries) ? d.entries : [];
       await refresh();
       toast(`${m.name}: ${entries.length} alimenti nel diario`);
-    } catch (e: any) { toast(e.message || 'Aggiunta non riuscita'); }
-    finally { setBusy(false); }
+    } catch (e: any) { toast(e.message || 'Aggiunta non riuscita: riprova.'); }
+    finally { setBusy(''); }
   }
 
   async function deleteSavedMeal(id: string) {
     if (!window.confirm('Eliminare questo pasto salvato?')) return;
+    setBusy(`delMeal:${id}`);
     try { await api(`/api/saved-meals/${encodeURIComponent(id)}`, { method: 'DELETE' }); toast('Pasto eliminato'); await load(); }
-    catch (e: any) { toast(e.message); }
+    catch (e: any) { toast(e.message || 'Pasto non eliminato: riprova.'); }
+    finally { setBusy(''); }
   }
 
   const dayMeals = Array.isArray(state?.nutrition?.[day]?.meals) ? state.nutrition[day].meals : [];
@@ -208,8 +212,8 @@ export function RecipesPanel({ state, toast, refresh }: { state: Any; toast: (s:
             </div>
           )}
           <div className="row">
-            <button className="btn primary" type="submit" disabled={busy}>{editingId ? 'Aggiorna ricetta' : 'Salva ricetta'}</button>
-            {editingId && <button type="button" className="btn" onClick={() => { setEditingId(null); setDraft({ name: '', servings: '2', ingredients: [] }); }}>Annulla</button>}
+            <button className="btn primary" type="submit" disabled={!!busy}>{busy === 'recipe' ? 'Salvo…' : editingId ? 'Aggiorna ricetta' : 'Salva ricetta'}</button>
+            {editingId && <button type="button" className="btn" onClick={() => { setEditingId(null); setDraft({ name: '', servings: '2', ingredients: [] }); }} disabled={!!busy}>Annulla</button>}
           </div>
         </form>
         <p className="hint">Valori da Open Food Facts o libreria interna; fonte per ingrediente.</p>
@@ -225,9 +229,9 @@ export function RecipesPanel({ state, toast, refresh }: { state: Any; toast: (s:
               <span>P {fmt(r.perServing?.protein)} · C {fmt(r.perServing?.carbs)} · G {fmt(r.perServing?.fat)} · totale {fmt(r.totals?.kcal)} kcal</span>
             </div>
             <div className="row">
-              <button className="btn small primary" onClick={() => addRecipeToDiary(r)} disabled={busy}>Al diario</button>
-              <button className="btn small" onClick={() => editRecipe(r)}>Modifica</button>
-              <button className="btn small" onClick={() => deleteRecipe(r.id)} aria-label={`Elimina ${r.name}`}>Elimina</button>
+              <button className="btn small primary" onClick={() => addRecipeToDiary(r)} disabled={!!busy}>{busy === `diary:${r.id}` ? 'Aggiungo…' : 'Al diario'}</button>
+              <button className="btn small" onClick={() => editRecipe(r)} disabled={!!busy}>Modifica</button>
+              <button className="btn small" onClick={() => deleteRecipe(r.id)} disabled={!!busy} aria-label={`Elimina ${r.name}`}>{busy === `delRecipe:${r.id}` ? 'Elimino…' : 'Elimina'}</button>
             </div>
           </div>
         )) : <p className="empty-mini">Nessuna ricetta salvata. Componi la prima qui sopra.</p>}
@@ -245,7 +249,7 @@ export function RecipesPanel({ state, toast, refresh }: { state: Any; toast: (s:
           <label>Dal diario di oggi<select value={dayMeal} onChange={(e) => setDayMeal(e.target.value)}>{(dayOptions.length ? dayOptions : ['colazione', 'pranzo']).map((m) => <option key={m} value={m}>{m}</option>)}</select></label>
           <label>Nome del pasto<input value={dayMealName} onChange={(e) => setDayMealName(e.target.value)} placeholder="Pranzo tipo" maxLength={80} /></label>
         </div>
-        <button className="btn" onClick={saveDayMeal} disabled={busy}>Salva il pasto di oggi</button>
+        <button className="btn" onClick={saveDayMeal} disabled={!!busy}>{busy === 'dayMeal' ? 'Salvo…' : 'Salva il pasto di oggi'}</button>
         {savedMeals.length ? savedMeals.map((m: Any) => (
           <div className="link-row" key={m.id}>
             <div>
@@ -254,8 +258,8 @@ export function RecipesPanel({ state, toast, refresh }: { state: Any; toast: (s:
               <span>{(m.items || []).map((i: Any) => i.name).slice(0, 4).join(', ')}{(m.items || []).length > 4 ? '…' : ''}</span>
             </div>
             <div className="row">
-              <button className="btn small primary" onClick={() => addSavedMeal(m)} disabled={busy}>Al diario</button>
-              <button className="btn small" onClick={() => deleteSavedMeal(m.id)} aria-label={`Elimina ${m.name}`}>Elimina</button>
+              <button className="btn small primary" onClick={() => addSavedMeal(m)} disabled={!!busy}>{busy === `savedMeal:${m.id}` ? 'Aggiungo…' : 'Al diario'}</button>
+              <button className="btn small" onClick={() => deleteSavedMeal(m.id)} disabled={!!busy} aria-label={`Elimina ${m.name}`}>{busy === `delMeal:${m.id}` ? 'Elimino…' : 'Elimina'}</button>
             </div>
           </div>
         )) : <p className="empty-mini">Nessun pasto salvato. Salva un pasto dal diario di oggi per riusarlo.</p>}
