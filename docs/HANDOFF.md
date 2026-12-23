@@ -7,7 +7,7 @@ Documento per chi riprende il progetto da un computer (o da un altro agente). De
 - Deploy: **online su Render Free** dal 2026-12-22: https://health-athlete-ai-hub.onrender.com (Docker, Francoforte, branch `health-athlete-ai-hub`, auto-deploy a ogni push, spin-down dopo 15 min di inattività). FreeMilk abbandonato (preview de-pubblicato). Nhost resta backend Auth+GraphQL. Vedi §5 Deploy.
 - Stack: Node 22 senza dipendenze + SPA React/Vite/TypeScript + Nhost (GraphQL/Auth) + Docker multi-stage. Tutto free, nessun abbonamento.
 - Lingua dell’interfaccia: italiano. Roadmap: **76 di 76 fatte** (ultime tre in §4).
-- Versione codice: **1.0.0 in locale** sul branch `health-athlete-ai-hub` (2026-12-22, commit atomici, gate verdi a ogni step, **niente push/deploy in questo ciclo**): produzione Render resta alla versione precedente finché Filippo non decide push/merge su `main`. Tutto il fattibile senza di lui è fatto; restano solo gli step in §8.
+- Versione codice: **1.2.0** su `main`-parallelo `health-athlete-ai-hub`, deployata e verificata dall'esterno su Render (`/api/health` = 1.2.0, `/api/config` backend e auth pronti, `/api/health` mostra cron configurato con `cronSecretChars` 32). CI GitHub verde sul commit `1ae9d26` (job `server`, `web`, `docker`). Tutto il fattibile senza account reali è fatto; restano gli step in §8.
 
 ---
 
@@ -72,7 +72,7 @@ server/
   week-insights.mjs             carico per sport, obiettivo sessioni, recupero del periodo
   account-deletion.mjs          conferma forte e perimetro tabelle cancellazione account (P0-01)
   http-helpers.mjs              helper HTTP puri: header sicurezza/CSP, JSON, rate limit, cookie, token auth
-  version.mjs                   fonte unica APP_VERSION 1.0.0 (health, MCP, Sentry)
+  version.mjs                   fonte unica APP_VERSION 1.2.0 (health, MCP, Sentry)
 web/src/
   App.tsx                       shell, viste Oggi/Allenamento/Nutrizione/Corpo/Coach/Integrazioni/Squadra
   views-extra.tsx               Settimana, Revisione, Archivio, Builder, Analisi, Forza, Gare/gear, Piano nutrizione, Meteo
@@ -311,12 +311,12 @@ Il Dockerfile fa: `verify` (`npm ci` da lockfile + check glob di tutti i moduli 
 
 In ordine pratico; nessuno richiede segreti in chat (i valori li copia/inserisce lui nelle interfacce):
 
-1. **Cron esterno + secret GitHub**: workflow `.github/workflows/cron.yml` già creato su `main`; resta solo incollare `CRON_SECRET` da Render nel secret GitHub `HAAH_CRON_SECRET` (diagnosi 1.1.1: `suppliedChars=0`, secret GitHub vuoto perché la copia automatica non trasferisce il valore), poi prova manuale da Actions e verifica log Render.
+1. **Cron esterno + secret GitHub**: workflow `.github/workflows/cron.yml` attivo su `main` con `HAAH_CRON_SECRET`; `/api/health` risponde `components.cron: "configurato"` e `cronSecretChars: 32`, quindi segreto e workflow sono allineati. Resta da guardare una esecuzione reale nei log Render (`cron-sync-notturno` / 200) dopo il prossimo slot 03–05.
 2. **Prova cancellazione reale**: account usa-e-getta reale (creare, popolare, cancellare da Integrazioni, verificare righe DB assenti e nuovo accesso con profilo vuoto) + decisione sul residuo identità Nhost Auth/sessioni altre (console Nhost o endpoint verificato sul progetto reale).
 3. **Prova isolamento reale**: due account veri, A non legge/scrive dati di B via GraphQL diretto; decisione e impostazione PostgreSQL Public access in Nhost documentate qui. Gate prima di invitare terzi, insieme al punto 2.
 4. **Migrazione CAS + metadata Nhost**: applicare migrazione `user_state.version` e metadata aggiornati sul progetto reale, redeploy Render, verifica log senza `state-cas-non-attivo` e due tab con salvataggi incrociati (seconda = avviso ricarica 409).
 5. **WHOOP**: riprovare collegamento/sync reale (all'ultimo tentativo i posti erano esauriti).
 6. **Controllo visivo + Garmin/WHOOP**: verifica su iPhone design/auto-sync/freschezza e riprova sync Garmin (1.1.0: body battery, peso e testo sleep/hrv/heart parsati; diagnostica per strumento in Integrazioni) e WHOOP (posti esauriti all'ultimo tentativo).
-7. **Merge su `main`**: decisione sua (push del branch, eventuale PR/merge, deploy Render 1.0.0 e verifica live `/api/health` = 1.0.0 + `/api/config`). Finché non decide, produzione resta alla versione precedente.
+7. **Merge su `main`**: `main` è fermo alla baseline (`98dc27c`) più il solo workflow cron (`e75907e`); tutto il prodotto vive sul branch `health-athlete-ai-hub`, che è quello che Render deploya. Allineare `main` al branch è una decisione di Filippo (merge/PR); finché non la prende, produzione e repository restano su due linee diverse. Nota: `.github/workflows/cron.yml` esiste solo su `main` e la CI lo legge da lì, quindi non va perso in un eventuale merge.
 8. **PWA su iPhone + (opzionale) VAPID push**: dopo deploy 1.2.0, Safari → Condividi → Aggiungi alla schermata Home, verifica icona/schermo intero/offline; per le push generare la coppia VAPID e incollarla nelle env Render (vedi §6.8), poi Muse implementa subscription+invio.
 9. **Workflow pin via web UI + digest Docker**: incollare il contenuto di `docs/workflow-checks-pinned.md` in `.github/workflows/checks.yml` dall'editor GitHub (riverificando gli SHA dalle release ufficiali), CI verde; risolvere il digest `node:22-slim` dal registry con la procedura documentata e pinnarlo nei tre stage del Dockerfile.
