@@ -18,8 +18,7 @@ export function sportGroup(type) {
   return 'Altro';
 }
 
-async function intervalsGetOnce(athleteId, apiKey, suffix) {
-  const url = `${INTERVALS_BASE}/athlete/${encodeURIComponent(athleteId)}${suffix}`;
+async function intervalsFetchUrl(url, apiKey) {
   const auth = 'Basic ' + Buffer.from(`API_KEY:${apiKey}`, 'utf8').toString('base64');
   const res = await fetch(url, { headers: { Authorization: auth, Accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(20000) });
   const text = await readResponseText(res, { label: 'di Intervals.icu' });
@@ -32,6 +31,10 @@ async function intervalsGetOnce(athleteId, apiKey, suffix) {
     throw err;
   }
   return data;
+}
+
+async function intervalsGetOnce(athleteId, apiKey, suffix) {
+  return intervalsFetchUrl(`${INTERVALS_BASE}/athlete/${encodeURIComponent(athleteId)}${suffix}`, apiKey);
 }
 
 /** GET Intervals con retry limitato solo su errori transitori (429/5xx/timeout). */
@@ -162,8 +165,13 @@ export async function syncIntervals(athleteId, apiKey, options = {}) {
   return { source: 'intervals', fetchedAt: new Date().toISOString(), range, incremental: isIsoDate(options.oldest), wellness, activities, events, errors, resources };
 }
 
-export async function intervalsActivityStreams(athleteId, apiKey, activityId) {
-  return intervalsGet(athleteId, apiKey, `/activity/${encodeURIComponent(String(activityId).replace(/^int-/, ''))}/streams`);
+/**
+ * Stream misurati dell’attività. L’endpoint è /activity/{id}/streams.json:
+ * l’estensione è obbligatoria e l’API key identifica già l’atleta.
+ */
+export async function intervalsActivityStreams(apiKey, activityId) {
+  const id = encodeURIComponent(String(activityId).replace(/^int-/, ''));
+  return withRetry(() => intervalsFetchUrl(`${INTERVALS_BASE}/activity/${id}/streams.json`, apiKey));
 }
 
 /** Crea un evento nel calendario Intervals.icu (workout, gara o nota). */

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeIntervals, syncIntervals } from '../server/providers.mjs';
+import { intervalsActivityStreams, mergeIntervals, syncIntervals } from '../server/providers.mjs';
 
 const originalFetch = globalThis.fetch;
 
@@ -92,5 +92,33 @@ test('il sync fallisce solo quando tutte le risorse falliscono', async () => {
   globalThis.fetch = async () => new Response('ko', { status: 503 });
   try {
     await assert.rejects(() => syncIntervals('i123', 'key', { oldest: '2026-01-01' }), /wellness|activities|events/);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('gli stream usano /activity/{id}/streams.json con Basic API_KEY', async () => {
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), auth: init?.headers?.Authorization });
+    return new Response(JSON.stringify([{ type: 'watts', data: [100, 200] }, { type: 'heartrate', data: [120, 130] }]), { status: 200 });
+  };
+  try {
+    const streams = await intervalsActivityStreams('key-123', 'i226854030');
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, 'https://intervals.icu/api/v1/activity/i226854030/streams.json');
+    assert.equal(calls[0].auth, `Basic ${Buffer.from('API_KEY:key-123', 'utf8').toString('base64')}`);
+    assert.equal(streams.length, 2);
+    assert.equal(streams[0].type, 'watts');
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('gli stream tolgono il prefisso int- e non ritentano un 404', async () => {
+  const calls = [];
+  globalThis.fetch = async (url) => {
+    calls.push(String(url));
+    return new Response('non trovato', { status: 404 });
+  };
+  try {
+    await assert.rejects(() => intervalsActivityStreams('key-123', 'int-i226854030'), (err) => err.status === 404);
+    assert.deepEqual(calls, ['https://intervals.icu/api/v1/activity/i226854030/streams.json']);
   } finally { globalThis.fetch = originalFetch; }
 });

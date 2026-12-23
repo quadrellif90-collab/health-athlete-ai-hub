@@ -1435,7 +1435,7 @@ async function handleAuthed(req, res, url, p, method, user) {
     const activity = (st.intervals.activities || []).find((a) => String(a.id) === activityId || String(a.sourceId) === activityId) || null;
     if (!connector || !apiKey || !connector.athleteRef) return sendError(res, 400, 'no_connection', 'Per gli stream serve Intervals.icu collegato con la tua API key.');
     let streams;
-    try { streams = await intervalsActivityStreams(connector.athleteRef, apiKey, activity?.sourceId || activityId); }
+    try { streams = await intervalsActivityStreams(apiKey, activity?.sourceId || activityId); }
     catch (err) { return sendError(res, err.status === 404 ? 404 : 502, 'streams', err.status === 404 ? 'Stream non disponibili per questa attività.' : (err.message || 'Stream non disponibili.')); }
     const analysis = activityAnalysis(activity || { id: activityId }, streams, { ...(st.profile || {}), weightKg: resolveWeight(st).kg });
     const planned = plannedWorkoutForActivity(st.intervals.events, st.workouts, activity);
