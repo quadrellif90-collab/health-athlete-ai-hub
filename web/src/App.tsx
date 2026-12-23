@@ -1104,6 +1104,7 @@ function McpSourcesCard({ toast, onRefresh, onHistory }: { toast: (s: string) =>
   const [toolChoice, setToolChoice] = useState('');
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
   const [reload, setReload] = useState(0);
 
   useEffect(() => {
@@ -1124,9 +1125,10 @@ function McpSourcesCard({ toast, onRefresh, onHistory }: { toast: (s: string) =>
 
   useEffect(() => {
     let alive = true;
+    setLoadError('');
     api('/api/connections/mcp')
       .then((d) => { if (alive) setSources(Array.isArray(d.sources) ? d.sources : []); })
-      .catch((err: any) => { if (alive) { setSources([]); setError(err?.message || 'Sorgenti MCP non caricate: riprova.'); } })
+      .catch((err: any) => { if (alive) { setSources([]); setLoadError(err?.message || 'Sorgenti MCP non caricate: riprova.'); } })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
   }, [reload]);
@@ -1238,6 +1240,7 @@ function McpSourcesCard({ toast, onRefresh, onHistory }: { toast: (s: string) =>
       <div className="card-head"><span className="kicker">Server MCP</span><span className={`pill${sources.length ? ' good' : ''}`}>{sources.length ? `${sources.length} collegati` : 'Nessuno'}</span></div>
       <p className="hint">Server con sonno, HRV, FC o readiness: il sync usa gli strumenti di benessere e fonde i giorni per data. I valori Intervals.icu restano.</p>
       <p className="hint">Serve un server https. Con OAuth 2.1 scegli «Accedi con OAuth»; altrimenti usa token o API key.</p>
+      {loadError ? <div className="week-archive-error" role="alert"><span>{loadError}</span><button className="btn small" type="button" onClick={() => { setLoading(true); setReload((n) => n + 1); }}>Riprova</button></div> : null}
       {loading ? <p className="empty-mini">Carico le sorgenti…</p> : sources.length ? sources.map((s: Any) => (
         <div key={s.provider}>
           <div className="link-row mcp-source-row">
