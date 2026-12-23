@@ -78,6 +78,9 @@ test('HTTP demo: /api/health e /api/config dichiarano demo', async () => {
   const configBody = await config.json();
   assert.equal(configBody.demo, true);
   assert.equal(configBody.backendReady, true);
+  assert.deepEqual(configBody.freeProviders, ['openfoodfacts', 'open-meteo', 'intervals', 'local-coach']);
+  assert.ok(!configBody.freeProviders.includes('wellness-project'));
+  assert.ok(!configBody.freeProviders.includes('ai-vitals'));
 });
 
 test('HTTP demo: /api/state senza sessione risponde 401', async () => {

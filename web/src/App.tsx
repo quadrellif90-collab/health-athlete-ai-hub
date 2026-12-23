@@ -1423,6 +1423,7 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
           <div className="card-head"><span className="kicker">Fonti gratuite</span><span className="pill good">Senza chiave</span></div>
           <div className="activity"><span className="sport">OF</span><div><strong>Open Food Facts</strong><p>Ricerca cibo, barcode e macro. Chiamato dal server, senza chiave.</p></div></div>
           <div className="activity"><span className="sport">OM</span><div><strong>Open-Meteo</strong><p>Meteo, pioggia e vento per uscite e gare. Senza chiave.</p></div></div>
+          <div className="activity"><span className="sport">CL</span><div><strong>Coach locale</strong><p>Risposte e piano senza chiave: resta sempre disponibile.</p></div></div>
           <p className="hint">I server MCP si collegano qui sotto; stesso sync e cronologia di Intervals.icu.</p>
         </article>
         <article className="card">

@@ -48,7 +48,8 @@ import { syncDecision, recordSyncMeta } from './server/sync-policy.mjs';
 import { nutritionTargets, resolveWeight } from './server/nutrition-targets.mjs';
 import { createRequestId, logEvent, healthPayload } from './server/observability.mjs';
 import { shouldGzip, etagFor, ifNoneMatchMatches } from './server/static-assets.mjs';
-import { resolveTimezone, isoDayInTimezone, dayInTimezone, hourInTimezone, DEFAULT_TIMEZONE } from './server/timezone.mjs';
+import { resolveTimezone, isoDayInTimezone, dayInTimezone, DEFAULT_TIMEZONE } from './server/timezone.mjs';
+import { dueCronJobs, weeklyCycleKey } from './server/cron-schedule.mjs';
 import { filteredState, weekRecapText, trainingAlertEmail } from './server/recap.mjs';
 import { ACCOUNT_DELETION_CONFIRMATION, isValidAccountDeletionConfirmation } from './server/account-deletion.mjs';
 import { APP_VERSION } from './server/version.mjs';
@@ -499,6 +500,7 @@ async function runProviderChat(user, provider, history, ctx) {
 }
 
 let nightlyRun = null;
+const cronMarks = { nightly: '', weekly: '' };
 function runNightly() {
   if (nightlyRun) return nightlyRun;
   nightlyRun = executeNightly().finally(() => { nightlyRun = null; });
@@ -755,7 +757,7 @@ async function handleRequest(req, res) {
     return sendJson(res, 200, {
       appName: 'Health Athlete AI Hub', authUrl: AUTH_URL && databaseReady ? AUTH_URL : null,
       backendReady: databaseReady || DEMO_ENABLED, authReady, adminReady, demo: DEMO_ENABLED, nhostConfigured: authReady,
-      encryption, freeProviders: ['openfoodfacts', 'open-meteo', 'intervals', 'local-coach', 'wellness-project', 'ai-vitals']
+      encryption, freeProviders: ['openfoodfacts', 'open-meteo', 'intervals', 'local-coach']
     });
   }
 
@@ -827,9 +829,18 @@ async function handleRequest(req, res) {
       logEvent('warn', 'cron-rifiutato', { requestId: req.requestId, ...cronSecretLengths(req, process.env.CRON_SECRET) });
       return sendError(res, 403, 'cron', 'Chiave cron non valida.');
     }
-    const nightly = await withGraphQLAdmin(() => runNightly());
+    // Segna i job eseguiti e salta quelli già fatti dall'istanza (cron in-process
+    // o chiamate precedenti): niente doppio sync quando il ping sveglia Render.
+    const now = new Date();
+    const day = dayInTimezone(now, DEFAULT_TIMEZONE);
+    const weekKey = weeklyCycleKey(now, DEFAULT_TIMEZONE);
+    const nightly = cronMarks.nightly === day ? { skipped: 'gia-eseguito' } : await withGraphQLAdmin(() => runNightly());
+    if (!nightly?.skipped) cronMarks.nightly = day;
     const alerts = await withGraphQLAdmin(() => runTrainingAlerts());
-    const weekly = url.searchParams.get('weekly') === '1' ? await withGraphQLAdmin(() => runWeeklyRecap()) : null;
+    const weekly = url.searchParams.get('weekly') === '1'
+      ? (cronMarks.weekly === weekKey ? { skipped: 'gia-eseguito' } : await withGraphQLAdmin(() => runWeeklyRecap()))
+      : null;
+    if (weekly && !weekly.skipped) cronMarks.weekly = weekKey;
     return sendJson(res, 200, { ok: true, nightly, alerts, weekly });
   }
 
@@ -2141,27 +2152,41 @@ if (RUNTIME.errors.length) {
 try { await initStore(); }
 catch (err) { logEvent('error', 'store-init-failed', { message: String((err && err.message) || 'Avvio storage fallito.') }); }
 
-const cronMarks = { nightly: '', weekly: '' };
-const cronTimer = setInterval(async () => {
+let cronRunning = false;
+/**
+ * Cron in-process (gratuito, nessuna dipendenza): gira all'avvio e ogni 10
+ * minuti. Render Free può svegliarsi tardi o riavviarsi, quindi i job restano
+ * dovuti per la loro finestra (vedi server/cron-schedule.mjs) e il ping
+ * GitHub esterno, anche solo per svegliare il servizio, basta a farli partire.
+ */
+async function runCronDue() {
+  if (!isGraphQLMode() || cronRunning) return;
+  cronRunning = true;
   try {
-    if (!isGraphQLMode()) return;
-    const now = new Date();
-    const day = dayInTimezone(now, DEFAULT_TIMEZONE);
-    const hour = hourInTimezone(now, DEFAULT_TIMEZONE);
-    if (hour >= 3 && hour < 5 && cronMarks.nightly !== day) {
-      cronMarks.nightly = day;
-      const r = await withGraphQLAdmin(() => runNightly());
-      logEvent('info', 'cron-sync-notturno', { synced: r.synced, errors: r.errors });
-      const alerts = await withGraphQLAdmin(() => runTrainingAlerts());
-      logEvent('info', 'cron-alert-training', { sent: alerts.sent, simulated: alerts.simulated, failed: alerts.failed });
+    for (const due of dueCronJobs({ now: new Date(), timezone: DEFAULT_TIMEZONE, marks: cronMarks })) {
+      if (due.job === 'nightly') {
+        try {
+          const r = await withGraphQLAdmin(() => runNightly());
+          cronMarks.nightly = due.key;
+          logEvent('info', 'cron-sync-notturno', { synced: r.synced, errors: r.errors });
+          const alerts = await withGraphQLAdmin(() => runTrainingAlerts());
+          logEvent('info', 'cron-alert-training', { sent: alerts.sent, simulated: alerts.simulated, failed: alerts.failed });
+        } catch (err) { logEvent('error', 'cron-notturno-failed', { message: String((err && err.message) || err) }); }
+      } else if (due.job === 'weekly') {
+        try {
+          const r = await withGraphQLAdmin(() => runWeeklyRecap());
+          cronMarks.weekly = due.key;
+          logEvent('info', 'cron-recap-settimanale', { sent: r.sent, simulated: r.simulated, failed: r.failed });
+        } catch (err) { logEvent('error', 'cron-recap-failed', { message: String((err && err.message) || err) }); }
+      }
     }
-    if (new Date(`${day}T12:00:00.000Z`).getUTCDay() === 0 && hour >= 18 && cronMarks.weekly !== day) {
-      cronMarks.weekly = day;
-      const r = await withGraphQLAdmin(() => runWeeklyRecap());
-      logEvent('info', 'cron-recap-settimanale', { sent: r.sent, simulated: r.simulated, failed: r.failed });
-    }
-  } catch (err) { logEvent('error', 'cron-failed', { message: err.message }); }
-}, 20 * 60 * 1000);
+  } finally { cronRunning = false; }
+}
+function safeRunCronDue() {
+  runCronDue().catch((err) => logEvent('error', 'cron-failed', { message: String((err && err.message) || err) }));
+}
+const cronTimer = setInterval(safeRunCronDue, 10 * 60 * 1000);
+const cronBoot = setTimeout(safeRunCronDue, 15 * 1000);
 
 const server = http.createServer(async (req, res) => {
   req.requestId = createRequestId();
@@ -2189,6 +2214,7 @@ for (const signal of ['SIGTERM', 'SIGINT']) {
     if (shuttingDown) return;
     shuttingDown = true;
     clearInterval(cronTimer);
+    clearTimeout(cronBoot);
     logEvent('info', 'shutdown', { signal });
     const force = setTimeout(() => process.exit(0), 10_000);
     force.unref();
