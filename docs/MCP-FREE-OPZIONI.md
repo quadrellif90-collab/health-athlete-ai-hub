@@ -2,6 +2,17 @@
 
 Ricerca del 16 dicembre 2026. Obiettivo: tutto free, collegabile a FreeMilk via MCP remoto, plugin o integrazione, senza abbonamenti obbligatori.
 
+> **Aggiornamento successivo (2026-12-22, versione 1.2.0).** Questa ricerca è lo
+> stato delle cose a dicembre; due premesse sono cambiate e vanno lette così:
+> l'app **non gira più su FreeMilk** (produzione su Render,
+> https://health-athlete-ai-hub.onrender.com, preview FreeMilk de-pubblicato) e il
+> server **sa collegare server MCP con OAuth 2.1** (discovery RFC 9728/8414,
+> registrazione dinamica, PKCE, refresh, token cifrato lato server) oltre che con
+> token. Quindi le righe «non aggiungibile in FreeMilk» o «serve un client MCP con
+> OAuth» descrivono il limite di allora, non quello attuale: oggi un server MCP
+> remoto con OAuth si collega da Integrazioni → Server MCP. Restano validi i
+> limiti dei singoli fornitori (piani, tetti di membri, servizi di terzi).
+
 ## Verdetto in una riga
 
 La migliore opzione gratuita trovata è **Wellness Project MCP**: un server MCP remoto ospitato, OAuth, con piano Free Basic, 85 tool, 15 widget e 21 fonti salute/wearable (Apple Health via app iPhone, Garmin, WHOOP in rollout, Oura, Fitbit, Withings, Polar, Hevy, Cronometer, Intervals.icu...). Limite: 3 domande di analisi al giorno nel piano free; logging illimitato. Segue **AI + Vitals MCP** (gratis in beta, 1 tool, Apple Health/Oura, baseline 7 giorni contro 4 settimane). Per il resto: Open Food Facts e Open-Meteo si chiamano gratis dal nostro server, senza MCP.
