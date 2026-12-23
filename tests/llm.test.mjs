@@ -192,3 +192,48 @@ test('OpenAI riceve chiave nell’header, modello, istruzioni e cronologia', asy
     globalThis.fetch = originalFetch;
   }
 });
+
+test('Claude con OAuth: Bearer, beta OAuth, identità Claude Code e nessuna API key', async () => {
+  const originalFetch = globalThis.fetch;
+  let requestUrl = '';
+  let requestOptions;
+  globalThis.fetch = async (url, options) => {
+    requestUrl = String(url);
+    requestOptions = options;
+    return new Response(JSON.stringify({ content: [{ type: 'text', text: 'Risposta OAuth' }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  try {
+    const blob = JSON.stringify({ v: 1, accessToken: 'sk-ant-oat01-test', refreshToken: 'sk-ant-ort01-test', expiresAt: Date.now() + 3600_000 });
+    const result = await chatWithProvider({ kind: 'anthropic', name: 'Claude OAuth' }, blob, [{ role: 'user', content: 'Ciao' }], EMPTY_CTX);
+    assert.equal(result, 'Risposta OAuth');
+    assert.equal(requestUrl, 'https://api.anthropic.com/v1/messages');
+    assert.equal(requestOptions.headers.Authorization, 'Bearer sk-ant-oat01-test');
+    assert.equal(requestOptions.headers['anthropic-beta'], 'oauth-2025-04-20');
+    assert.equal(requestOptions.headers['x-api-key'], undefined, 'token OAuth non passato come API key');
+    const sent = JSON.parse(requestOptions.body);
+    assert.ok(Array.isArray(sent.system));
+    assert.equal(sent.system[0].text, "You are Claude Code, Anthropic's official CLI for Claude.");
+    assert.match(sent.system[1].text, /coach AI/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('Claude con OAuth rifiutato: codice ai_oauth per il rinnovo automatico', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({ error: { message: 'invalid bearer token' } }), { status: 401, headers: { 'Content-Type': 'application/json' } });
+  try {
+    const blob = JSON.stringify({ v: 1, accessToken: 'sk-ant-oat01-old', refreshToken: 'sk-ant-ort01-old', expiresAt: Date.now() + 3600_000 });
+    await assert.rejects(
+      () => chatWithProvider({ kind: 'anthropic', name: 'Claude OAuth' }, blob, [{ role: 'user', content: 'Ciao' }], EMPTY_CTX),
+      (err) => {
+        assert.equal(err.status, 502);
+        assert.equal(err.code, 'ai_oauth');
+        assert.match(err.message, /Collegamento OAuth non più valido o scaduto \(HTTP 401\)/);
+        return true;
+      }
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

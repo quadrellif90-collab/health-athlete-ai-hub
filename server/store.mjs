@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { inviteCode } from './security.mjs';
+import { inviteCode, decryptSecret } from './security.mjs';
+import { parseTokenBlob } from './mcp-oauth.mjs';
 import { graphQLRequest, graphqlEndpoint, isGraphQLAdminContext } from './nhost-graphql.mjs';
 import { demoEnabled } from './runtime-config.mjs';
 import { DEFAULT_TRAINING_ALERT_PREFERENCES, normalizeTrainingAlertPreferences } from './training-alerts.mjs';
@@ -554,10 +555,16 @@ export async function listProfiles() {
   return rows(data, 'profiles').map((x) => ({ id: x.id, email: x.email, displayName: x.display_name }));
 }
 
+// Vero se la chiave cifrata contiene un blob OAuth (access + refresh) invece
+// di una semplice API key: la distinzione serve alla UI, il segreto non esce.
+function isOAuthSecret(encrypted) {
+  return parseTokenBlob(decryptSecret(encrypted))?.kind === 'oauth';
+}
+
 export async function listAiProviders(userId) {
-  if (!isGraphQL) return [...requireMem().ai.values()].filter((p) => p.userId === userId).map((p) => ({ id: p.id, name: p.name, kind: p.kind, baseUrl: p.baseUrl, model: p.model, hasKey: !!p.encryptedApiKey }));
+  if (!isGraphQL) return [...requireMem().ai.values()].filter((p) => p.userId === userId).map((p) => ({ id: p.id, name: p.name, kind: p.kind, baseUrl: p.baseUrl, model: p.model, hasKey: !!p.encryptedApiKey, oauth: isOAuthSecret(p.encryptedApiKey) }));
   const data = await graphQLRequest('query($userId: uuid!) { ai_providers(where: {user_id: {_eq: $userId}}, order_by: {created_at: asc}) { id name kind base_url model encrypted_api_key } }', { userId }, { admin: true });
-  return rows(data, 'ai_providers').map((x) => ({ id: x.id, name: x.name, kind: x.kind, baseUrl: x.base_url, model: x.model, hasKey: !!x.encrypted_api_key }));
+  return rows(data, 'ai_providers').map((x) => ({ id: x.id, name: x.name, kind: x.kind, baseUrl: x.base_url, model: x.model, hasKey: !!x.encrypted_api_key, oauth: isOAuthSecret(x.encrypted_api_key) }));
 }
 export async function getAiProvider(userId, providerId) {
   if (!isGraphQL) { const p = requireMem().ai.get(providerId); return p && p.userId === userId ? { ...p } : null; }
@@ -565,12 +572,21 @@ export async function getAiProvider(userId, providerId) {
   const x = rows(data, 'ai_providers')[0]; return x ? { id: x.id, userId: x.user_id, name: x.name, kind: x.kind, baseUrl: x.base_url, model: x.model, encryptedApiKey: x.encrypted_api_key } : null;
 }
 export async function saveAiProvider(userId, data) {
-  if (!isGraphQL) { const m = requireMem(); const p = { id: data.id || id(), userId, name: data.name, kind: data.kind, baseUrl: data.baseUrl || null, model: data.model || null, encryptedApiKey: data.encryptedApiKey || null }; m.ai.set(p.id, p); return { id: p.id, name: p.name, kind: p.kind, baseUrl: p.baseUrl, model: p.model, hasKey: !!p.encryptedApiKey }; }
+  if (!isGraphQL) {
+    const m = requireMem();
+    // Stesso nome = stesso provider (upsert come su Nhost): aggiorna la riga
+    // esistente e, senza nuova chiave (keepKey), conserva quella salvata.
+    const existing = data.id ? m.ai.get(data.id) : [...m.ai.values()].find((p) => p.userId === userId && p.name === data.name);
+    const encryptedApiKey = data.encryptedApiKey || existing?.encryptedApiKey || null;
+    const p = { id: existing?.id || data.id || id(), userId, name: data.name, kind: data.kind, baseUrl: data.baseUrl || null, model: data.model || null, encryptedApiKey };
+    m.ai.set(p.id, p);
+    return { id: p.id, name: p.name, kind: p.kind, baseUrl: p.baseUrl, model: p.model, hasKey: !!p.encryptedApiKey, oauth: isOAuthSecret(p.encryptedApiKey) };
+  }
   const oldData = await graphQLRequest('query($userId: uuid!, $name: String!) { ai_providers(where: {user_id: {_eq: $userId}, name: {_eq: $name}}, limit: 1) { encrypted_api_key } }', { userId, name: data.name }, { admin: true });
   const encryptedApiKey = data.encryptedApiKey || rows(oldData, 'ai_providers')[0]?.encrypted_api_key || null;
   const object = { user_id: userId, name: data.name, kind: data.kind, base_url: data.baseUrl || null, model: data.model || null, encrypted_api_key: encryptedApiKey };
   const result = await graphQLRequest(`mutation($object: ai_providers_insert_input!) { insert_ai_providers_one(object: $object, on_conflict: {constraint: ai_providers_user_id_name_key, update_columns: [kind, base_url, model, encrypted_api_key]}) { id name kind base_url model encrypted_api_key } }`, { object }, { admin: true });
-  const x = result.insert_ai_providers_one; return { id: x.id, name: x.name, kind: x.kind, baseUrl: x.base_url, model: x.model, hasKey: !!x.encrypted_api_key };
+  const x = result.insert_ai_providers_one; return { id: x.id, name: x.name, kind: x.kind, baseUrl: x.base_url, model: x.model, hasKey: !!x.encrypted_api_key, oauth: isOAuthSecret(x.encrypted_api_key) };
 }
 export async function deleteAiProvider(userId, providerId) {
   if (!isGraphQL) { const m = requireMem(); const p = m.ai.get(providerId); if (p && p.userId === userId) m.ai.delete(providerId); return; }

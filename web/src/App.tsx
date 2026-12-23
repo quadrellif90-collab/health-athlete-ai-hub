@@ -760,6 +760,8 @@ function ChatPanel({ providers, threads, threadId, setThreadId, messages, setMes
   );
 }
 
+const AI_OAUTH_PENDING_KEY = 'hah_ai_oauth_pending';
+
 function CoachView({ me, state, onRefresh, toast, threads, setThreads, threadId, setThreadId, messages, setMessages, coachAthlete, setCoachAthlete }: { me: Any; state: Any; onRefresh: () => Promise<void>; toast: (s: string) => void; threads: Any[]; setThreads: (a: Any[]) => void; threadId: string | null; setThreadId: (s: string | null) => void; messages: Any[]; setMessages: (a: Any[]) => void; coachAthlete: Any; setCoachAthlete: (a: Any) => void }) {
   const [mode, setMode] = useState(me.profile?.mode || 'solo');
   const [code, setCode] = useState('');
@@ -770,8 +772,38 @@ function CoachView({ me, state, onRefresh, toast, threads, setThreads, threadId,
   const [pBase, setPBase] = useState('');
   const [pModel, setPModel] = useState('');
   const [pKey, setPKey] = useState('');
+  const [pError, setPError] = useState('');
+  const [oauthBusy, setOauthBusy] = useState('');
+  const [oauthPending, setOauthPending] = useState<Any>(null);
+  const [oauthCode, setOauthCode] = useState('');
   const [scopeDrafts, setScopeDrafts] = useState<Record<string, string[]>>({});
-  useEffect(() => { coachRoster(); }, []);
+  useEffect(() => {
+    coachRoster();
+    const params = new URLSearchParams(window.location.search);
+    const outcome = params.get('ai');
+    if (outcome) {
+      if (outcome === 'connected') {
+        toast(`Provider AI collegato con OAuth${params.get('source') ? `: ${params.get('source')}` : ''}`);
+        void onRefresh();
+      } else if (outcome === 'error') {
+        const message = `Accesso OAuth non riuscito: ${params.get('reason') || 'motivo non indicato'}`;
+        setPError(message);
+        toast(message);
+      }
+      params.delete('ai'); params.delete('source'); params.delete('reason');
+      const query = params.toString();
+      window.history.replaceState({}, '', `${window.location.pathname}${query ? `?${query}` : ''}`);
+    }
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(AI_OAUTH_PENDING_KEY) || 'null');
+      if (saved?.pending && saved?.at && Date.now() - Number(saved.at) < 15 * 60 * 1000) {
+        setOauthPending(saved);
+        if (saved.name) setPName(saved.name);
+        if (saved.kind) setPKind(saved.kind);
+        if (saved.model) setPModel(saved.model);
+      } else if (saved) window.localStorage.removeItem(AI_OAUTH_PENDING_KEY);
+    } catch { /* storage non disponibile */ }
+  }, []);
   async function saveMode(v: string) { setMode(v); try { await api('/api/profile', { method: 'PATCH', body: JSON.stringify({ mode: v }) }); await onRefresh(); toast(`Modalità: ${modeLabel(v)}`); } catch (e: any) { toast(e.message); } }
   async function inviteCoach() { try { const d = await api('/api/coach/invite', { method: 'POST' }); setInvite(d.link); if (!d.existing) toast('Codice invito creato'); else toast('Hai già un coach attivo'); } catch (e: any) { toast(e.message); } }
   async function acceptCode() { if (!code.trim()) return; try { await api('/api/coach/accept', { method: 'POST', body: JSON.stringify({ code }) }); setCode(''); toast('Coach collegato'); await onRefresh(); } catch (e: any) { toast(e.message); } }
@@ -787,18 +819,57 @@ function CoachView({ me, state, onRefresh, toast, threads, setThreads, threadId,
   async function coachRoster() { try { const d = await api('/api/coach/roster'); setRoster(d.roster || []); } catch { setRoster([]); } }
   async function openAthlete(id: string) { try { const d = await api(`/api/coach/athlete/${id}`); setCoachAthlete(d); } catch (e: any) { toast(e.message); } }
   async function addProvider() {
-    if (!pName.trim()) { toast('Dai un nome al provider'); return; }
+    if (!pName.trim()) { setPError('Dai un nome al provider.'); toast('Dai un nome al provider'); return; }
+    setPError('');
     try {
       await api('/api/ai/providers', { method: 'POST', body: JSON.stringify({ name: pName, kind: pKind, baseUrl: pBase, model: pModel, apiKey: pKey }) });
       setPName(''); setPKey(''); setPBase(''); setPModel('');
       toast('Provider salvato'); await onRefresh();
-    } catch (e: any) { toast(e.message); }
+    } catch (e: any) { const message = e.message || 'Salvataggio del provider non riuscito'; setPError(message); toast(message); }
+  }
+  async function startOAuth() {
+    setPError('');
+    if (!pName.trim()) { setPError('Dai un nome al provider prima di accedere con OAuth.'); return; }
+    setOauthBusy('start');
+    try {
+      const d = await api('/api/ai/oauth/start', { method: 'POST', body: JSON.stringify({ name: pName, kind: pKind, model: pModel }) });
+      if (d.mode === 'code') {
+        const pending = { pending: d.pending, name: pName, kind: pKind, model: pModel, at: Date.now() };
+        try { window.localStorage.setItem(AI_OAUTH_PENDING_KEY, JSON.stringify(pending)); } catch { /* storage non disponibile */ }
+        setOauthPending(pending);
+        const opened = window.open(d.authorizeUrl, '_blank');
+        if (!opened) window.location.href = d.authorizeUrl;
+      } else {
+        window.location.href = d.authorizeUrl;
+      }
+    } catch (e: any) { const message = e.message || 'Accesso OAuth non disponibile'; setPError(message); toast(message); }
+    finally { setOauthBusy(''); }
+  }
+  async function finishOAuth() {
+    if (!oauthPending?.pending) return;
+    if (!oauthCode.trim()) { setPError('Incolla il codice mostrato da Claude dopo l’accesso.'); return; }
+    setOauthBusy('finish'); setPError('');
+    try {
+      const d = await api('/api/ai/oauth/finish', { method: 'POST', body: JSON.stringify({ code: oauthCode, pending: oauthPending.pending }) });
+      try { window.localStorage.removeItem(AI_OAUTH_PENDING_KEY); } catch { /* storage non disponibile */ }
+      setOauthPending(null); setOauthCode('');
+      setPName(''); setPModel(''); setPKey('');
+      toast(`Provider collegato con OAuth${d.provider?.name ? `: ${d.provider.name}` : ''}`);
+      await onRefresh();
+    } catch (e: any) { const message = e.message || 'Accesso OAuth non riuscito'; setPError(message); toast(message); }
+    finally { setOauthBusy(''); }
+  }
+  function cancelOAuth() {
+    try { window.localStorage.removeItem(AI_OAUTH_PENDING_KEY); } catch { /* storage non disponibile */ }
+    setOauthPending(null); setOauthCode(''); setPError('');
   }
   async function delProvider(id: string) { if (!window.confirm('Rimuovere questo provider AI? La chiave salvata viene eliminata.')) return; try { await api(`/api/ai/providers/${id}`, { method: 'DELETE' }); toast('Provider rimosso'); await onRefresh(); } catch (e: any) { toast(e.message); } }
   const links = me.links || [];
   const scopeLabels: Record<string, string> = { activities: 'Allenamenti', wellness: 'Benessere e corpo', nutrition: 'Nutrizione', notes: 'Regole e note', chat: 'Chat AI', plans: 'Piani' };
   const linkStatusLabels: Record<string, string> = { pending: 'in attesa', active: 'attivo', revoked: 'revocato' };
   const providerKindLabels: Record<string, string> = { local: 'Locale', openai: 'OpenAI', anthropic: 'Anthropic', google: 'Google Gemini', groq: 'Groq', openrouter: 'OpenRouter', mistral: 'Mistral' };
+  const oauthKinds: string[] = Array.isArray(me.aiOAuthKinds) ? me.aiOAuthKinds : [];
+  const canOAuth = oauthKinds.includes(pKind);
   const allScopes = Object.keys(scopeLabels);
   return (
     <section>
@@ -824,14 +895,20 @@ function CoachView({ me, state, onRefresh, toast, threads, setThreads, threadId,
         </article>
         <article className="card">
           <div className="card-head"><span className="kicker">I tuoi coach AI</span><span className="mini">BYOK · free</span></div>
-          {me.aiProviders?.length ? me.aiProviders.map((p: Any) => <div className="link-row" key={p.id}><div><strong>{p.name}</strong><span>{providerKindLabels[p.kind] || p.kind}{p.model ? ` · ${p.model}` : ''}{p.hasKey ? ' · chiave salvata' : ''}</span></div>{p.kind !== 'local' && <button className="btn small" onClick={() => delProvider(p.id)}>Rimuovi</button>}</div>) : <p className="empty-mini">Nessun provider: il Coach locale è sempre disponibile, gratis.</p>}
+          {me.aiProviders?.length ? me.aiProviders.map((p: Any) => <div className="link-row" key={p.id}><div><strong>{p.name}</strong><span>{providerKindLabels[p.kind] || p.kind}{p.model ? ` · ${p.model}` : ''}{p.oauth ? ' · OAuth' : p.hasKey ? ' · chiave salvata' : ''}</span></div>{p.kind !== 'local' && <button className="btn small" onClick={() => delProvider(p.id)}>Rimuovi</button>}</div>) : <p className="empty-mini">Nessun provider: il Coach locale è sempre disponibile, gratis.</p>}
           <div className="form" style={{ marginTop: 12 }}>
-            <div className="form-row"><input aria-label="Nome provider" value={pName} onChange={(e) => setPName(e.target.value)} placeholder="Nome (es. Claude)" /><select aria-label="Tipo provider" value={pKind} onChange={(e) => setPKind(e.target.value)}><option value="openai">OpenAI</option><option value="anthropic">Anthropic Claude</option><option value="google">Google Gemini</option><option value="groq">Groq</option><option value="openrouter">OpenRouter</option><option value="mistral">Mistral</option></select></div>
+            <div className="form-row"><input aria-label="Nome provider" value={pName} onChange={(e) => setPName(e.target.value)} placeholder="Nome (es. Claude)" /><select aria-label="Tipo provider" value={pKind} onChange={(e) => { setPKind(e.target.value); setPError(''); }}><option value="openai">OpenAI</option><option value="anthropic">Anthropic Claude</option><option value="google">Google Gemini</option><option value="groq">Groq</option><option value="openrouter">OpenRouter</option><option value="mistral">Mistral</option></select></div>
             <div className="form-row"><input aria-label="Base URL provider" value={pBase} onChange={(e) => setPBase(e.target.value)} placeholder="Base URL ufficiale provider (opzionale)" /><input aria-label="Modello provider" value={pModel} onChange={(e) => setPModel(e.target.value)} placeholder="Modello (es. claude-3-5-haiku-latest)" /></div>
             <input aria-label="API key del provider" type="password" value={pKey} onChange={(e) => setPKey(e.target.value)} placeholder="API key (resta cifrata sul server)" autoComplete="off" />
-            <button className="btn primary" onClick={addProvider}>Salva provider</button>
+            <div className="row"><button className="btn primary" onClick={addProvider}>Salva provider</button>{canOAuth && !oauthPending && <button type="button" className="btn" onClick={startOAuth} disabled={!!oauthBusy}>{oauthBusy === 'start' ? 'Apro l’accesso…' : 'Accedi con OAuth'}</button>}</div>
+            {oauthPending && <div className="code-box" style={{ marginTop: 4 }}>
+              <p className="hint">Accesso {providerKindLabels[oauthPending.kind] || oauthPending.kind} aperto: dopo il consenso copia il codice mostrato e incollalo qui.</p>
+              <input aria-label="Codice OAuth del provider" value={oauthCode} onChange={(e) => setOauthCode(e.target.value)} placeholder="Codice (codice#state)" autoComplete="off" />
+              <div className="row" style={{ marginTop: 8 }}><button type="button" className="btn primary" onClick={finishOAuth} disabled={!!oauthBusy}>{oauthBusy === 'finish' ? 'Collego…' : 'Completa accesso OAuth'}</button><button type="button" className="btn small" onClick={cancelOAuth}>Annulla</button></div>
+            </div>}
           </div>
-          <p className="hint">Le chiavi restano cifrate e non tornano al browser. Il coach locale non usa chiavi né rete; per sicurezza il server accetta solo gli endpoint ufficiali HTTPS dei provider supportati.</p>
+          {pError && <p className="error" role="alert">{pError}</p>}
+          <p className="hint">Le chiavi restano cifrate e non tornano al browser. Il coach locale non usa chiavi né rete; con OpenRouter e Anthropic Claude puoi accedere con OAuth (token cifrato sul server, rinnovato da solo), gli altri provider usano la API key. Per sicurezza il server accetta solo gli endpoint ufficiali HTTPS dei provider supportati.</p>
         </article>
       </div>
       <ChatPanel providers={me.aiProviders || []} threads={threads} threadId={threadId} setThreadId={setThreadId} messages={messages} setMessages={setMessages} onRefresh={onRefresh} toast={toast} />

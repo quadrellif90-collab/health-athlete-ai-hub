@@ -24,6 +24,7 @@ import { syncIntervals, mergeIntervals, addTombstone, foodLookup, weatherLookup,
 import { syncMcpSource, mcpTools, selectWellnessTools, normalizeMcpUrl, mcpProviderId, isMcpProvider, encodeMcpMeta, decodeMcpMeta, providerLabel } from './server/mcp-sources.mjs';
 import { discoverMcpOAuth, registerOAuthClient, buildAuthorizeUrl, exchangeOAuthCode, refreshOAuthToken, pkcePair, sealState, openState, serializeTokenBlob, parseTokenBlob, expiresAtFrom, tokenNeedsRefresh } from './server/mcp-oauth.mjs';
 import { buildContext, chatWithProvider, localCoach, validateProviderBase } from './server/llm.mjs';
+import { aiOAuthKinds, isAiOAuthKind, aiOAuthMode, aiOAuthRedirectUri, buildAiOAuthAuthorizeUrl, parsePastedCode, exchangeAiOAuthCode, refreshAiOAuthToken, aiOAuthTokenBlob } from './server/ai-oauth.mjs';
 import { activityAnalysis, analysisSummary, compareWorkoutSteps, compareActivityInstances, earlierWorkoutInstance, completedIntervalBests, workoutIntervalPerformanceTrend, workoutCompletionConsistency, recentMedianComparison, measuredWorkoutTemplate, withPersonalRecordFlags, bestEffortTables, bestEffortRangeComparison, seasonMedianWorkPower, lowPowerSessionCount, fatigueNote, weeklyLoadBars } from './server/analysis.mjs';
 import { normalizeAnalysisActivityId, normalizeAnalysisNote, hasAnalyzedActivity } from './server/analysis-notes.mjs';
 import { normalizeWeekPeriodStart, normalizeWeekNote } from './server/week-notes.mjs';
@@ -449,6 +450,45 @@ function redirectToApp(res, query) {
   res.writeHead(302, { Location: `/?${query}`, 'Cache-Control': 'no-store' });
   res.end();
 }
+/** State OAuth dei provider AI: chiave dedicata, distinta da quella MCP. */
+function aiOAuthStateKey() {
+  return crypto.createHash('sha256').update(`hah-ai-oauth:${MCP_SECRET}`).digest();
+}
+function sealAiOAuthState(payload) {
+  return sealState({ ...payload, ts: Date.now() }, aiOAuthStateKey());
+}
+function openAiOAuthState(state) {
+  return openState(state, aiOAuthStateKey());
+}
+
+/**
+ * Chat con un provider AI: decifra il segreto (API key o blob OAuth), rinnova
+ * il token OAuth quando sta per scadere o viene rifiutato, e riprova una volta.
+ */
+async function runProviderChat(user, provider, history, ctx) {
+  const raw = decryptSecret(provider.encryptedApiKey);
+  let blob = parseTokenBlob(raw);
+  const refresh = async () => {
+    const tokens = await refreshAiOAuthToken(provider.kind, { refreshToken: blob?.refreshToken });
+    const next = aiOAuthTokenBlob({ ...tokens, refreshToken: tokens.refreshToken || blob?.refreshToken });
+    const encrypted = encryptSecret(next);
+    await saveAiProvider(user.id, { id: provider.id, name: provider.name, kind: provider.kind, baseUrl: provider.baseUrl, model: provider.model, encryptedApiKey: encrypted });
+    await audit(user.id, 'ai.provider.oauth.refresh', 'ai_provider', provider.id, { kind: provider.kind });
+    blob = parseTokenBlob(next);
+    return next;
+  };
+  let secret = raw;
+  if (blob?.kind === 'oauth' && tokenNeedsRefresh(blob)) secret = await refresh();
+  try {
+    return await chatWithProvider(provider, secret, history, ctx);
+  } catch (err) {
+    if (err?.code === 'ai_oauth' && blob?.kind === 'oauth' && blob.refreshToken) {
+      const next = await refresh();
+      return chatWithProvider(provider, next, history, ctx);
+    }
+    throw err;
+  }
+}
 
 let nightlyRun = null;
 function runNightly() {
@@ -785,16 +825,19 @@ async function handleRequest(req, res) {
     return sendJson(res, 200, { ok: true, nightly, alerts, weekly });
   }
 
-  // Callback OAuth MCP: si gestisce prima della sessione obbligatoria, così
-  // una sessione scaduta torna nell’app invece di mostrare un JSON 401.
+  // Callback OAuth (MCP e provider AI): si gestiscono prima della sessione
+  // obbligatoria, così una sessione scaduta torna nell’app invece del JSON 401.
   const mcpOAuthCallback = p === '/api/connections/mcp/oauth/callback' && method === 'GET';
+  const aiOAuthCallback = p === '/api/ai/oauth/callback' && method === 'GET';
   let user = null;
   try { user = await authenticate(req, res); } catch (err) {
     if (mcpOAuthCallback) return redirectToApp(res, 'mcp=error&reason=auth');
+    if (aiOAuthCallback) return redirectToApp(res, 'ai=error&reason=auth');
     return sendError(res, err.status || 401, 'auth', err.message || 'Non autenticato');
   }
   if (!user) {
     if (mcpOAuthCallback) return redirectToApp(res, 'mcp=error&reason=auth');
+    if (aiOAuthCallback) return redirectToApp(res, 'ai=error&reason=auth');
     return sendError(res, 401, 'auth', 'Accedi per usare Health Athlete AI Hub.');
   }
 
@@ -818,7 +861,7 @@ async function handleAuthed(req, res, url, p, method, user) {
     const me = await getMe(user.id);
     const state = await getState(user.id);
     const version = normalizeMcpTokenVersion(state.preferences?.mcpTokenVersion);
-    return sendJson(res, 200, { ok: true, ...me, encryption: encryptionStatus(), demo: DEMO_ENABLED, mcp: { url: `${appUrlFromReq(req).replace(/\/+$/, '')}/mcp`, token: mcpToken(user.id, version), version } });
+    return sendJson(res, 200, { ok: true, ...me, encryption: encryptionStatus(), demo: DEMO_ENABLED, aiOAuthKinds: aiOAuthKinds(), mcp: { url: `${appUrlFromReq(req).replace(/\/+$/, '')}/mcp`, token: mcpToken(user.id, version), version } });
   }
   if (p === '/api/mcp-token/rotate' && method === 'POST') {
     const state = await getState(user.id);
@@ -1788,6 +1831,73 @@ async function handleAuthed(req, res, url, p, method, user) {
     await deleteAiProvider(user.id, decodeURIComponent(p.slice('/api/ai/providers/'.length)));
     return sendJson(res, 200, { ok: true });
   }
+  if (p === '/api/ai/oauth/start' && method === 'POST') {
+    const body = await readJson(req);
+    const name = String(body.name || '').trim().slice(0, 60);
+    const kind = String(body.kind || '').trim().toLowerCase();
+    const model = String(body.model || '').trim().slice(0, 120);
+    if (!name) return sendError(res, 400, 'name', 'Dai un nome al provider.');
+    if (!isAiOAuthKind(kind)) return sendError(res, 400, 'oauth_kind', 'Questo provider non consente l’accesso OAuth: usa la API key.');
+    try {
+      const { verifier, challenge } = pkcePair();
+      const mode = aiOAuthMode(kind);
+      const pending = sealAiOAuthState({ uid: user.id, n: name, k: kind, v: verifier, m: model || null });
+      // Per il flusso `code` lo state del provider è il verifier PKCE (come
+      // Claude Code); il pending sigillato viaggia nel browser e torna al finish.
+      const state = mode === 'code' ? verifier : pending;
+      const authorizeUrl = buildAiOAuthAuthorizeUrl(kind, { state, challenge, callbackUri: aiOAuthRedirectUri(appUrlFromReq(req)), keyLabel: 'Health Athlete AI Hub' });
+      await audit(user.id, 'ai.provider.oauth.start', 'ai_provider', null, { kind });
+      return sendJson(res, 200, { ok: true, authorizeUrl, mode, pending, redirectUri: aiOAuthRedirectUri(appUrlFromReq(req)) });
+    } catch (err) {
+      return sendError(res, err.status || 502, err.code || 'ai_oauth', err.message || 'Accesso OAuth non disponibile per questo provider.');
+    }
+  }
+  if (p === '/api/ai/oauth/callback' && method === 'GET') {
+    const redirect = (query) => redirectToApp(res, query);
+    if (url.searchParams.get('error')) return redirect(`ai=error&reason=${encodeURIComponent(String(url.searchParams.get('error')).slice(0, 60))}`);
+    const state = openAiOAuthState(url.searchParams.get('state'));
+    if (!state) return redirect('ai=error&reason=state');
+    if (state.uid && state.uid !== user.id) return redirect('ai=error&reason=user');
+    if (state.k === 'anthropic') return redirect('ai=error&reason=flow');
+    const code = String(url.searchParams.get('code') || '');
+    if (!code) return redirect('ai=error&reason=code');
+    try {
+      const token = await exchangeAiOAuthCode(state.k, { code, verifier: state.v });
+      const provider = await saveAiProvider(user.id, {
+        name: state.n, kind: state.k, model: state.m || null,
+        encryptedApiKey: encryptSecret(aiOAuthTokenBlob(token))
+      });
+      await audit(user.id, 'ai.provider.oauth.linked', 'ai_provider', provider.id, { kind: state.k });
+      return redirect(`ai=connected&source=${encodeURIComponent(state.n)}`);
+    } catch (err) {
+      await audit(user.id, 'ai.provider.oauth.failed', 'ai_provider', null, { kind: state.k, reason: String(err?.message || err).slice(0, 110) });
+      return redirect(`ai=error&reason=${encodeURIComponent(String(err?.message || err || 'oauth').slice(0, 110))}`);
+    }
+  }
+  if (p === '/api/ai/oauth/finish' && method === 'POST') {
+    const body = await readJson(req);
+    const pasted = parsePastedCode(body.code);
+    if (!pasted.code) return sendError(res, 400, 'code', 'Incolla il codice mostrato da Claude dopo l’accesso.');
+    const state = openAiOAuthState(body.pending);
+    if (!state) return sendError(res, 400, 'state', 'Accesso OAuth scaduto o non valido: riprova.');
+    if (state.uid && state.uid !== user.id) return sendError(res, 403, 'user', 'Questo accesso OAuth appartiene a un altro utente: riprova dal tuo account.');
+    if (state.k !== 'anthropic') return sendError(res, 400, 'kind', 'Questo accesso OAuth non è per Claude: riprova.');
+    // Il codice incollato è `codice#state`: se c’è, deve essere il verifier
+    // PKCE di questo accesso (Claude Code usa lo stesso valore come state).
+    if (pasted.state && pasted.state !== state.v) return sendError(res, 400, 'state', 'Il codice incollato non corrisponde a questo accesso: riprova.');
+    try {
+      const token = await exchangeAiOAuthCode(state.k, { code: pasted.code, state: pasted.state || undefined, verifier: state.v });
+      const provider = await saveAiProvider(user.id, {
+        name: state.n, kind: state.k, model: state.m || null,
+        encryptedApiKey: encryptSecret(aiOAuthTokenBlob(token))
+      });
+      await audit(user.id, 'ai.provider.oauth.linked', 'ai_provider', provider.id, { kind: state.k });
+      return sendJson(res, 200, { ok: true, provider });
+    } catch (err) {
+      await audit(user.id, 'ai.provider.oauth.failed', 'ai_provider', null, { kind: state.k, reason: String(err?.message || err).slice(0, 110) });
+      return sendError(res, err.status || 502, err.code || 'ai_oauth', err.message || 'Accesso OAuth non riuscito: riprova.');
+    }
+  }
 
   if (p === '/api/chat/threads' && method === 'GET') return sendJson(res, 200, { ok: true, threads: await listThreads(user.id) });
   if (p === '/api/chat/threads' && method === 'POST') {
@@ -1821,7 +1931,7 @@ async function handleAuthed(req, res, url, p, method, user) {
           .filter((m) => m && (m.role === 'user' || m.role === 'assistant'))
           .map((m) => ({ role: m.role, content: String(m.content || '') }));
         history.push({ role: 'user', content });
-        reply = await chatWithProvider(provider, decryptSecret(provider.encryptedApiKey), history, ctx);
+        reply = await runProviderChat(user, provider, history, ctx);
       } else {
         reply = localCoach(ctx);
       }

@@ -1,4 +1,5 @@
 import { readResponseText } from './provider-http.mjs';
+import { parseTokenBlob } from './mcp-oauth.mjs';
 
 import { recoveryTrends, latestCheckin, SUBJECTIVE, SOURCE_LABELS, sourceKind } from './recovery.mjs';
 
@@ -215,7 +216,7 @@ function providerError(message, status = 502, code = 'ai_provider') {
   return err;
 }
 
-async function fetchJson(url, options, timeout = 45000) {
+async function fetchJson(url, options, timeout = 45000, meta = {}) {
   let res;
   try {
     res = await fetch(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(timeout) });
@@ -237,7 +238,10 @@ async function fetchJson(url, options, timeout = 45000) {
   if (!res.ok) {
     // Messaggi in italiano senza riportare il testo grezzo del provider:
     // può citare la chiave API, che resta solo sul server.
-    if (res.status === 401 || res.status === 403) throw providerError(`Chiave API rifiutata dal provider (HTTP ${res.status}): controllala in Coach → I tuoi coach AI.`, 502, 'ai_key');
+    if (res.status === 401 || res.status === 403) {
+      if (meta.oauth) throw providerError(`Collegamento OAuth non più valido o scaduto (HTTP ${res.status}): ricollega il provider in Coach → I tuoi coach AI.`, 502, 'ai_oauth');
+      throw providerError(`Chiave API rifiutata dal provider (HTTP ${res.status}): controllala in Coach → I tuoi coach AI.`, 502, 'ai_key');
+    }
     if (res.status === 429) throw providerError('Il provider AI ha raggiunto il limite di richieste (HTTP 429): riprova tra qualche minuto.', 502, 'ai_rate_limit');
     if (res.status === 404) throw providerError('Provider o modello non trovato (HTTP 404): controlla il modello in Coach → I tuoi coach AI.', 502, 'ai_model');
     if (res.status >= 500) throw providerError(`Il provider AI non è disponibile al momento (HTTP ${res.status}): riprova tra poco.`, 502, 'ai_unavailable');
@@ -250,7 +254,11 @@ async function fetchJson(url, options, timeout = 45000) {
 export async function chatWithProvider(provider, apiKey, messages, ctx) {
   const kind = String(provider?.kind || 'local').toLowerCase();
   if (kind === 'local') return localCoach(ctx);
-  if (!apiKey) {
+  const parsed = parseTokenBlob(apiKey);
+  const oauth = parsed?.kind === 'oauth';
+  const credential = parsed?.accessToken || '';
+  if (!credential) {
+    if (oauth) throw providerError('Collegamento OAuth senza token: ricollega il provider in Coach → I tuoi coach AI.', 401, 'ai_oauth_expired');
     const who = provider?.name ? ` per «${provider.name}»` : '';
     throw providerError(`API key mancante${who}: ricollegalo in Coach → I tuoi coach AI.`, 422, 'ai_key_missing');
   }
@@ -260,11 +268,23 @@ export async function chatWithProvider(provider, apiKey, messages, ctx) {
   const emptyReply = () => providerError('Il provider AI ha risposto senza testo: riprova.', 502, 'ai_empty');
 
   if (kind === 'anthropic') {
+    const headers = { 'Content-Type': 'application/json', 'anthropic-version': '2023-06-01' };
+    // Token OAuth di Claude (piano Pro/Max): Bearer + beta OAuth e identità
+    // Claude Code nel primo blocco di sistema, come richiede il client pubblico.
+    if (oauth) {
+      headers.Authorization = `Bearer ${credential}`;
+      headers['anthropic-beta'] = 'oauth-2025-04-20';
+    } else {
+      headers['x-api-key'] = credential;
+    }
+    const systemField = oauth
+      ? [{ type: 'text', text: "You are Claude Code, Anthropic's official CLI for Claude." }, { type: 'text', text: system }]
+      : system;
     const data = await fetchJson(`${base}/messages`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
-      body: JSON.stringify({ model: provider.model || 'claude-3-5-haiku-latest', max_tokens: 900, system, messages: history })
-    });
+      headers,
+      body: JSON.stringify({ model: provider.model || 'claude-3-5-haiku-latest', max_tokens: 900, system: systemField, messages: history })
+    }, 45000, { oauth });
     const text = Array.isArray(data?.content) ? data.content.map((x) => x.text || '').join('') : '';
     if (!text.trim()) throw emptyReply();
     return text.trim();
@@ -274,9 +294,9 @@ export async function chatWithProvider(provider, apiKey, messages, ctx) {
     const contents = history.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
     const data = await fetchJson(`${base}/models/${encodeURIComponent(model)}:generateContent`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': credential },
       body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents, generationConfig: { maxOutputTokens: 900, temperature: 0.5 } })
-    });
+    }, 45000, { oauth });
     const parts = data?.candidates?.[0]?.content?.parts || [];
     const text = parts.map((p) => p.text || '').join('');
     if (!text.trim()) throw emptyReply();
@@ -284,9 +304,9 @@ export async function chatWithProvider(provider, apiKey, messages, ctx) {
   }
   const data = await fetchJson(`${base}/chat/completions`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${credential}` },
     body: JSON.stringify({ model: provider.model || 'gpt-4o-mini', temperature: 0.5, messages: [{ role: 'system', content: system }, ...history] })
-  });
+  }, 45000, { oauth });
   const text = String(data?.choices?.[0]?.message?.content || '');
   if (!text.trim()) throw emptyReply();
   return text.trim();

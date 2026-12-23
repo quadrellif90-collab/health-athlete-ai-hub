@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { getAiProvider, getConnection, initStore, joinTeam, listAiProviders, saveAiProvider, saveConnection, saveState } from '../server/store.mjs';
 import { setGraphQLAccessToken, withGraphQLAdmin, withGraphQLContext } from '../server/nhost-graphql.mjs';
+import { encryptSecret } from '../server/security.mjs';
+import { serializeTokenBlob } from '../server/mcp-oauth.mjs';
 
 const saved = {};
 for (const name of ['NHOST_GRAPHQL_URL', 'NHOST_SUBDOMAIN', 'NHOST_REGION', 'NHOST_GRAPHQL_ADMIN_SECRET']) saved[name] = process.env[name];
@@ -11,6 +13,9 @@ test('encrypted provider secrets use scoped server-admin reads and writes', asyn
   process.env.NHOST_GRAPHQL_URL = 'https://example.test/v1/graphql';
   process.env.NHOST_GRAPHQL_ADMIN_SECRET = 'test-only-secret';
   const requests = [];
+  // Blob OAuth cifrato come in produzione: la lista lo riconosce senza
+  // restituire al browser né la chiave né il token.
+  const oauthCipher = encryptSecret(serializeTokenBlob({ accessToken: 'sk-ant-oat01-test', refreshToken: 'sk-ant-ort01-test', expiresAt: Date.now() + 3600_000 }));
   globalThis.fetch = async (_url, options) => {
     const request = { headers: options.headers, body: JSON.parse(options.body) };
     requests.push(request);
@@ -24,7 +29,10 @@ test('encrypted provider secrets use scoped server-admin reads and writes', asyn
       const object = request.body.variables.object;
       data = { insert_ai_providers_one: { id: 'provider-2', name: object.name, kind: object.kind, base_url: object.base_url, model: object.model, encrypted_api_key: object.encrypted_api_key } };
     } else if (query.includes('ai_providers(')) {
-      data = { ai_providers: [{ id: 'provider-1', user_id: 'athlete-1', name: 'private', kind: 'openai', base_url: null, model: null, encrypted_api_key: 'ciphertext' }] };
+      data = { ai_providers: [
+        { id: 'provider-1', user_id: 'athlete-1', name: 'private', kind: 'openai', base_url: null, model: null, encrypted_api_key: 'ciphertext' },
+        { id: 'provider-oauth', user_id: 'athlete-1', name: 'Claude OAuth', kind: 'anthropic', base_url: null, model: null, encrypted_api_key: oauthCipher }
+      ] };
     }
     return { ok: true, status: 200, json: async () => ({ data }) };
   };
@@ -44,7 +52,11 @@ test('encrypted provider secrets use scoped server-admin reads and writes', asyn
 
     assert.equal(results.connection.encryptedSecret, 'ciphertext');
     assert.equal(results.provider.encryptedApiKey, 'ciphertext');
-    assert.deepEqual(results.providers, [{ id: 'provider-1', name: 'private', kind: 'openai', baseUrl: null, model: null, hasKey: true }]);
+    assert.deepEqual(results.providers, [
+      { id: 'provider-1', name: 'private', kind: 'openai', baseUrl: null, model: null, hasKey: true, oauth: false },
+      { id: 'provider-oauth', name: 'Claude OAuth', kind: 'anthropic', baseUrl: null, model: null, hasKey: true, oauth: true }
+    ]);
+    assert.ok(!JSON.stringify(results.providers).includes('sk-ant-oat01-test'), 'il token OAuth non esce dal server');
     assert.equal(results.savedConnection.encryptedSecret, undefined);
     assert.equal(results.savedProvider.hasKey, true);
     const adminRequests = requests.filter((request) => request.headers['x-hasura-admin-secret']);

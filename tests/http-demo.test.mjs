@@ -175,6 +175,93 @@ test('HTTP demo: chat con un provider inesistente risponde 404 italiano', async 
   assert.deepEqual(msgs.messages, []);
 });
 
+test('HTTP demo: /api/me dichiara i provider AI con OAuth e la lista non espone segreti', async () => {
+  const auth = { Authorization: 'Bearer demo:athlete' };
+  const me = await (await fetch(`${base}/api/me`, { headers: auth })).json();
+  assert.deepEqual(me.aiOAuthKinds, ['openrouter', 'anthropic']);
+  assert.ok(Array.isArray(me.aiProviders));
+  assert.ok(me.aiProviders.every((p) => p && !('encryptedApiKey' in p) && !('encryptedSecret' in p)));
+  assert.ok(!JSON.stringify(me.aiProviders).includes('encryptedApiKey'));
+});
+
+test('HTTP demo: accesso OAuth AI — start PKCE per OpenRouter e Claude, provider non OAuth rifiutato', async () => {
+  const auth = { Authorization: 'Bearer demo:athlete' };
+  const start = (body) => fetch(`${base}/api/ai/oauth/start`, { method: 'POST', headers: mutatingHeaders(auth), body: JSON.stringify(body) });
+  const openrouter = await start({ name: 'OR OAuth', kind: 'openrouter', model: '' });
+  assert.equal(openrouter.status, 200);
+  const orBody = await openrouter.json();
+  assert.equal(orBody.mode, 'redirect');
+  assert.ok(!orBody.pending, 'OpenRouter torna con lo state sul callback');
+  const orUrl = new URL(orBody.authorizeUrl);
+  assert.equal(orUrl.origin + orUrl.pathname, 'https://openrouter.ai/auth');
+  assert.equal(orUrl.searchParams.get('code_challenge_method'), 'S256');
+  assert.ok(orUrl.searchParams.get('code_challenge'));
+  assert.ok(orUrl.searchParams.get('state'));
+  assert.equal(orUrl.searchParams.get('callback_url'), `${base}/api/ai/oauth/callback`);
+  assert.ok(!orBody.authorizeUrl.includes('secret'));
+
+  const anthropic = await start({ name: 'Claude OAuth', kind: 'anthropic', model: 'claude-test' });
+  assert.equal(anthropic.status, 200);
+  const anBody = await anthropic.json();
+  assert.equal(anBody.mode, 'code');
+  assert.ok(anBody.pending);
+  const anUrl = new URL(anBody.authorizeUrl);
+  assert.equal(anUrl.origin + anUrl.pathname, 'https://claude.ai/oauth/authorize');
+  assert.equal(anUrl.searchParams.get('client_id'), '9d1c250a-e61b-44d9-88ed-5944d1962f5e');
+  assert.equal(anUrl.searchParams.get('redirect_uri'), 'https://console.anthropic.com/oauth/code/callback');
+  assert.equal(anUrl.searchParams.get('scope'), 'org:create_api_key user:profile user:inference');
+  assert.equal(anUrl.searchParams.get('code_challenge_method'), 'S256');
+  assert.match(anUrl.searchParams.get('state'), /^[A-Za-z0-9_-]{43}$/);
+  assert.ok(!anBody.authorizeUrl.includes('secret'));
+
+  const bad = await start({ name: 'OpenAI', kind: 'openai' });
+  assert.equal(bad.status, 400);
+  assert.equal((await bad.json()).error.code, 'oauth_kind');
+  const noName = await start({ name: '', kind: 'openrouter' });
+  assert.equal(noName.status, 400);
+  assert.equal((await noName.json()).error.code, 'name');
+});
+
+test('HTTP demo: callback OAuth AI senza sessione torna all’app con errore auth', async () => {
+  const res = await fetch(`${base}/api/ai/oauth/callback?code=x&state=y`, { redirect: 'manual' });
+  assert.equal(res.status, 302, 'niente 401 JSON: si torna all’app');
+  assert.equal(res.headers.get('location'), '/?ai=error&reason=auth');
+  assert.equal(res.headers.get('cache-control'), 'no-store');
+});
+
+test('HTTP demo: callback OAuth AI con sessione e state non valido torna all’app con reason=state', async () => {
+  const res = await fetch(`${base}/api/ai/oauth/callback?code=x&state=non-valido`, { headers: { Authorization: 'Bearer demo:athlete' }, redirect: 'manual' });
+  assert.equal(res.status, 302);
+  assert.equal(res.headers.get('location'), '/?ai=error&reason=state');
+});
+
+test('HTTP demo: finish OAuth Claude rifiuta codice mancante, pending non valido o di un altro utente', async () => {
+  const start = async (role, body) => {
+    const res = await fetch(`${base}/api/ai/oauth/start`, { method: 'POST', headers: mutatingHeaders({ Authorization: `Bearer demo:${role}` }), body: JSON.stringify(body) });
+    return res.json();
+  };
+  const athlete = await start('athlete', { name: 'Claude personale', kind: 'anthropic', model: 'claude-test' });
+  const finish = (role, body) => fetch(`${base}/api/ai/oauth/finish`, { method: 'POST', headers: mutatingHeaders({ Authorization: `Bearer demo:${role}` }), body: JSON.stringify(body) });
+
+  const noCode = await finish('athlete', { code: '', pending: athlete.pending });
+  assert.equal(noCode.status, 400);
+  assert.equal((await noCode.json()).error.code, 'code');
+
+  const badPending = await finish('athlete', { code: 'abc#def', pending: 'non-valido' });
+  assert.equal(badPending.status, 400);
+  assert.equal((await badPending.json()).error.code, 'state');
+
+  const otherUser = await finish('coach', { code: 'abc#def', pending: athlete.pending });
+  assert.equal(otherUser.status, 403);
+  assert.equal((await otherUser.json()).error.code, 'user');
+
+  const wrongState = await finish('athlete', { code: 'abc#sbagliato', pending: athlete.pending });
+  assert.equal(wrongState.status, 400);
+  const wrongStateBody = await wrongState.json();
+  assert.equal(wrongStateBody.error.code, 'state');
+  assert.match(wrongStateBody.error.message, /codice incollato non corrisponde/);
+});
+
 test('HTTP demo: login demo, lettura e PUT stato valido/invalido', async () => {
   const login = await fetch(`${base}/api/demo-login`, {
     method: 'POST',
