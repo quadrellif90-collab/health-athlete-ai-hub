@@ -113,7 +113,7 @@ Questo passaggio ha chiuso i seguenti problemi. Non reintrodurli:
 
 ### Layout, PWA, mobile
 
-- Header + tab ora stanno in un unico contenitore sticky (`.shell-top`) con `padding-top: env(safe-area-inset-top)`; l’altezza viene misurata con `ResizeObserver` e scritta in `--shell-top-h` (`App.tsx`), quindi `.week-page-head` si ferma sotto l’header anche quando i tab vanno a capo o c’è la notch.
+- Header e tab non stanno più nello stesso contenitore: `.shell-top` contiene solo l’header; l’altezza viene misurata con `ResizeObserver` e scritta in `--shell-top-h` (`App.tsx`, dipendenze `[me, loading, tab]`, così riparte all’avvio, al login e a ogni cambio vista). `.tabs` è fuori, sticky sotto l’header su desktop e fisso in basso su mobile; `.week-page-head` si ferma sotto l’header con `top: var(--shell-top-h, 110px)` e le date restano visibili.
 - Aggiunti `padding-bottom` e `bottom` con `env(safe-area-inset-bottom)` per app e toast.
 - Niente zoom iOS: tutti i campi form a 16px; overflow orizzontale dei form gestito (`min-width: 0`, `max-width: 100%`); `.form-row.three` e `.form-row.four` diventano a 2 colonne sotto 540px.
 - Brand compatto sotto 430px (via “AI HUB”); CTA e controlli principali con area tocco ≥ 44px (`.btn`, settimana, modalità, tab); `.x` 36px; `.session-open` 36px; chip/etichette 36px; toggle note 44px.
@@ -297,7 +297,7 @@ Il Dockerfile fa: `verify` (`npm ci` da lockfile + check glob di tutti i moduli 
 
 ## 7. Dove guardare per continuare
 
-- QA ambiente reale (2026-12-23, sola lettura, 1.2.0): [QA-REALE-2026-12-23.md](QA-REALE-2026-12-23.md) — esiti, anomalie A1–A8 con evidenza e correzione proposta, e i cinque ticket aperti nella roadmap dell'app (08fe4055, d109c673, d65ce4e2, 15ffd6fc, 86f5aba6). Da riconfermare con l'app a schermo: offset sticky (A1), data meteo (A2), timeout di Revisione (A3), header a 430 px (A5), callback OAuth (A6), `/.git/config` (A7). Non verificati con credenziali reali: OAuth Garmin/WHOOP, cancellazione account, isolamento fra due account.
+- QA ambiente reale (2026-12-23, sola lettura, 1.2.0): [QA-REALE-2026-12-23.md](QA-REALE-2026-12-23.md) — esiti, anomalie A1–A8 con evidenza e correzione proposta. A1 **risolta** (commit `6b31237`): l’effetto dell’header dipende ora da `[me, loading, tab]`, `--shell-top-h` = 158 px all’avvio, al login e al cambio vista, 0 px di sovrapposizione e date interamente sotto l’header, verificato su Render. Restano aperti i ticket su data meteo (A2), barra in basso (A4), header a 430 px (A5), callback OAuth (A6) e `/.git/config` (A7); timeout di Revisione (A3) da riconfermare. Non verificati con credenziali reali: OAuth Garmin/WHOOP, cancellazione account, isolamento fra due account.
 
 - Stato, roadmap e decisioni: questo file + [README.md](../README.md).
 - API e variabili: [README.md](../README.md#api).
