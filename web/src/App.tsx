@@ -278,7 +278,7 @@ function ProfileCard({ state, save, toast }: { state: Any; save: (s: Any) => Pro
   return (
     <article className="card">
       <div className="card-head"><span className="kicker">Profilo atleta</span><span className="pill">obiettivi e soglie</span></div>
-      <p className="hint">Altezza, peso e anno di nascita servono per il fabbisogno kcal; FTP, LTHR e passo soglia per i confronti con i target e la stima del carico.</p>
+      <p className="hint">Servono per kcal e soglie dei target.</p>
       <form className="form" onSubmit={saveProfile}>
         <div className="form-row three">
           <label>Sesso<select value={sex} onChange={(e) => setSex(e.target.value)}><option value="">Seleziona…</option><option value="M">Uomo</option><option value="F">Donna</option></select></label>
@@ -367,11 +367,11 @@ function Login({ config, onDemo, onGoogle, error, busy }: { config: Config; onDe
         <div className="mark">HAH</div>
         <p className="kicker">HEALTH ATHLETE AI HUB</p>
         <h1>Il centro di controllo del tuo sport.</h1>
-        <p className="lead">Atleta, coach, squadra. Collega i tuoi servizi, scegli il coach AI o umano, cambia idea quando vuoi. Tutto free.</p>
+        <p className="lead">Atleta, coach, squadra. Collega i tuoi servizi e scegli come farti seguire.</p>
         {config.authUrl && config.backendReady && config.authReady ? (
           <button className="btn primary full" onClick={onGoogle} disabled={busy}>{busy ? 'Apro Google…' : 'Entra con Google'}</button>
         ) : config.authUrl && config.backendReady && !config.authReady ? (
-          <p className="hint" role="status">Accesso sospeso:{!config.encryption?.configured && ' verifica TOKEN_ENCRYPTION_KEY_OVERRIDE (preferita) oppure TOKEN_ENCRYPTION_KEY: usa 64 caratteri esadecimali (32 byte) o Base64 di 32 byte, poi ripubblica.'}{!config.adminReady && ' Configura anche NHOST_GRAPHQL_ADMIN_SECRET.'}</p>
+          <p className="hint" role="status">Accesso sospeso: verifica la chiave di cifratura e il segreto admin Nhost.</p>
         ) : config.demo ? (
           <div className="demo-roles">
             <button className="role-card" onClick={() => onDemo('athlete')} disabled={busy}><strong>Atleta</strong><span>La tua plancia, il diario, il coach AI o umano.</span></button>
@@ -379,7 +379,7 @@ function Login({ config, onDemo, onGoogle, error, busy }: { config: Config; onDe
             <button className="role-card" onClick={() => onDemo('owner')} disabled={busy}><strong>Squadra</strong><span>Team, inviti, libreria e calendario condiviso.</span></button>
           </div>
         ) : (
-          <p className="hint" role="status">Accesso non disponibile: configura Nhost Auth e l'endpoint GraphQL; la demo è disattivata fuori dallo sviluppo locale.</p>
+          <p className="hint" role="status">Accesso non disponibile: configura Nhost Auth e GraphQL (demo solo in sviluppo).</p>
         )}
         {config.demo && <p className="hint">Modalità demo locale attiva: tutti i dati sono fittizi e non persistono.</p>}
         {error && <p className="error">{error}</p>}
@@ -421,8 +421,8 @@ function TodayView({ state, save, toast, onGoConnect }: { state: Any; save: (s: 
   if (noData) {
     return (
       <section>
-        <div className="view-head"><p className="kicker">OGGI · {dateIt(todayStr())}</p><h1>La tua plancia è vuota.</h1><p>Collega Intervals.icu per portare allenamenti, sonno, wellness e calendario; oppure usa il diario e il coach locale.</p></div>
-        <article className="card empty"><strong>Collega i tuoi servizi</strong><p>Intervals.icu, Open Food Facts e Open-Meteo sono free. I server MCP (per esempio Garmin) sono opzionali.</p><button className="btn primary" onClick={onGoConnect}>Vai a Integrazioni</button></article>
+        <div className="view-head"><p className="kicker">OGGI · {dateIt(todayStr())}</p><h1>La tua plancia è vuota.</h1><p>Collega Intervals.icu o usa diario e coach locale.</p></div>
+        <article className="card empty"><strong>Collega i tuoi servizi</strong><p>Intervals.icu, Open Food Facts e Open-Meteo sono free. MCP opzionali.</p><button className="btn primary" onClick={onGoConnect}>Vai a Integrazioni</button></article>
       </section>
     );
   }
@@ -444,22 +444,22 @@ function TodayView({ state, save, toast, onGoConnect }: { state: Any; save: (s: 
       <div className="grid two">
         <article className="card">
           <div className="card-head"><span className="kicker">Oggi in programma</span><span className="pill">{evs.length ? `${evs.length} eventi` : 'Riposo'}</span></div>
-          {evs.length ? evs.map((e: Any) => <div className="row" key={e.id}><span className="dot" /><div><strong>{e.name}</strong><p>{categoryLabel(e.category)}{e.load ? ` · carico ${fmt(e.load)}` : ''}</p></div></div>) : <p className="empty-mini">Nessuna sessione pianificata. Aggiungila da Allenamento → Settimana o dal calendario Intervals.icu.</p>}
+          {evs.length ? evs.map((e: Any) => <div className="row" key={e.id}><span className="dot" /><div><strong>{e.name}</strong><p>{categoryLabel(e.category)}{e.load ? ` · carico ${fmt(e.load)}` : ''}</p></div></div>) : <p className="empty-mini">Nessuna seduta in programma. Aggiungila da Allenamento → Settimana.</p>}
           <div className="card-head" style={{ marginTop: 16 }}><span className="kicker">Carico settimana</span><span className="mini">{recent7} attività negli ultimi 7 giorni</span></div>
           <WeekBars state={state} />
         </article>
         <article className="card">
           <div className="card-head"><span className="kicker">Bilancio energetico</span><span className="pill">{fmt(nut.kcal)} / {fmt(tg.kcal)} kcal</span></div>
           {remaining === null ? <p className="empty-mini">Target non disponibile: completa il profilo atleta in Corpo ({tg.missing.join(', ')}).</p> : <div className="display sm">{remaining >= 0 ? fmt(remaining) : `+${fmt(Math.abs(remaining))}`}<span className="unit">kcal {remaining >= 0 ? 'rimaste' : 'oltre'}</span></div>}
-          <div className="macro"><div><span>Proteine</span><span>{fmt(nut.protein)} / {fmt(tg.protein)} g</span></div><div className="progress"><span style={{ width: `${Math.min(100, tg.protein ? nut.protein / tg.protein * 100 : 0)}%`, background: '#d94f26' }} /></div></div>
-          <div className="macro"><div><span>Carboidrati</span><span>{fmt(nut.carbs)} / {fmt(tg.carbs)} g</span></div><div className="progress"><span style={{ width: `${Math.min(100, tg.carbs ? nut.carbs / tg.carbs * 100 : 0)}%`, background: '#0a6b57' }} /></div></div>
-          <div className="macro"><div><span>Grassi</span><span>{fmt(nut.fat)} / {fmt(tg.fat)} g</span></div><div className="progress"><span style={{ width: `${Math.min(100, tg.fat ? nut.fat / tg.fat * 100 : 0)}%`, background: '#c98f1f' }} /></div></div>
+          <div className="macro"><div><span>Proteine</span><span>{fmt(nut.protein)} / {fmt(tg.protein)} g</span></div><div className="progress"><span style={{ width: `${Math.min(100, tg.protein ? nut.protein / tg.protein * 100 : 0)}%`, background: 'var(--flame)' }} /></div></div>
+          <div className="macro"><div><span>Carboidrati</span><span>{fmt(nut.carbs)} / {fmt(tg.carbs)} g</span></div><div className="progress"><span style={{ width: `${Math.min(100, tg.carbs ? nut.carbs / tg.carbs * 100 : 0)}%`, background: 'var(--moss)' }} /></div></div>
+          <div className="macro"><div><span>Grassi</span><span>{fmt(nut.fat)} / {fmt(tg.fat)} g</span></div><div className="progress"><span style={{ width: `${Math.min(100, tg.fat ? nut.fat / tg.fat * 100 : 0)}%`, background: 'var(--gold)' }} /></div></div>
           <p className="hint">Acqua {fmt(nut.waterMl)} / {fmt(state?.diet?.waterTargetMl || 2500)} ml. Carico di oggi {fmt(tg.load)}.</p>
         </article>
         <article className="card">
           <div className="card-head"><span className="kicker">Forma e peso</span><span className="pill">{wt ? `${fmt(wt.kg, 1)} kg` : '—'}</span></div>
           <div className="metrics"><div><strong>{r.ctl === null ? '—' : fmt(r.ctl, 1)}</strong><span>Fitness</span></div><div><strong>{r.atl === null ? '—' : fmt(r.atl, 1)}</strong><span>Fatica</span></div><div><strong style={{ color: r.form !== null && r.form >= 0 ? 'var(--moss)' : 'var(--danger)' }}>{r.form === null ? '—' : `${r.form > 0 ? '+' : ''}${fmt(r.form, 1)}`}</strong><span>Forma</span></div></div>
-          <p className="hint">Fitness, fatica e forma arrivano da Intervals.icu; sonno, HRV e FC a riposo sono nel Corpo. Le stime restano marcate come tali.</p>
+          <p className="hint">Fitness, fatica e forma da Intervals.icu; sonno, HRV e FC in Corpo.</p>
         </article>
       </div>
       <article className="card">
@@ -494,7 +494,7 @@ function TrainingView({ state, save, toast, refresh }: { state: Any; save: (s: A
         <div className="grid two">
           <article className="card">
             <div className="card-head"><span className="kicker">Carico per sport</span><span className="mini">ultime attività</span></div>
-            {[...sport.entries()].map(([g, l]) => <div className="macro" key={g}><div><span>{g}</span><span>{fmt(l)}</span></div><div className="progress"><span style={{ width: `${Math.min(100, l / Math.max(...sport.values(), 1) * 100)}%`, background: g === 'Corsa' ? '#e76f51' : g === 'Forza' ? '#6b4fa8' : '#2e6f4e' }} /></div></div>)}
+            {[...sport.entries()].map(([g, l]) => <div className="macro" key={g}><div><span>{g}</span><span>{fmt(l)}</span></div><div className="progress"><span style={{ width: `${Math.min(100, l / Math.max(...sport.values(), 1) * 100)}%`, background: g === 'Corsa' ? 'var(--flame)' : g === 'Forza' ? 'var(--muted)' : 'var(--moss)' }} /></div></div>)}
             {!sport.size && <p className="empty-mini">Nessuna attività: collega Intervals.icu.</p>}
           </article>
           <article className="card">
@@ -585,7 +585,7 @@ function NutritionView({ state, save, toast, refresh }: { state: Any; save: (s: 
   }
   return (
     <section>
-      <div className="view-head"><p className="kicker">CARBURANTE E DIETE</p><h1>Nutrizione.</h1>{tg.available ? <p>Il cibo segue l’allenamento: più carico, più carboidrati. Obiettivo {fmt(tg.kcal)} kcal{tg.tdee ? ` (stima TDEE ${fmt(tg.tdee)}${tg.checkin ? `, check-in ${tg.checkin > 0 ? '+' : ''}${tg.checkin}` : ''})` : ''}, P {fmt(tg.protein)} g, C {fmt(tg.carbs)} g, G {fmt(tg.fat)} g.{tg.load >= 60 ? ' Giorno duro: più carboidrati.' : ''}</p> : <p>Target non disponibile: completa il profilo atleta in Corpo ({tg.missing.join(', ')}). Niente valori inventati.</p>}</div>
+      <div className="view-head"><p className="kicker">CARBURANTE E DIETE</p><h1>Nutrizione.</h1>{tg.available ? <p>Target {fmt(tg.kcal)} kcal · P {fmt(tg.protein)} g · C {fmt(tg.carbs)} g · G {fmt(tg.fat)} g{tg.load >= 60 ? ' · giorno duro' : ''}.</p> : <p>Target non disponibile: completa il profilo in Corpo ({tg.missing.join(', ')}).</p>}</div>
       <div className="subtabs" role="tablist" aria-label="Sezioni nutrizione" onKeyDown={tabKeyNav}>
         {[['piano', 'Piano e gara'], ['diario', 'Diario'], ['ricette', 'Ricette e pasti']].map(([id, label]) => <button key={id} role="tab" aria-selected={sub === id} tabIndex={sub === id ? 0 : -1} className={sub === id ? 'active' : ''} onClick={() => { setSub(id); scrollShellToTop(document, window); }}>{label}</button>)}
       </div>
@@ -596,9 +596,9 @@ function NutritionView({ state, save, toast, refresh }: { state: Any; save: (s: 
         <article className="card">
           <div className="card-head"><span className="kicker">Oggi</span><span className="pill">{fmt(nut.kcal)} kcal</span></div>
           {tg.kcal == null ? <p className="empty-mini">Completa il profilo in Corpo per vedere il target kcal.</p> : <div className="display sm">{nut.kcal - tg.kcal <= 0 ? fmt(tg.kcal - nut.kcal) : `+${fmt(nut.kcal - tg.kcal)}`}<span className="unit">kcal {nut.kcal <= tg.kcal ? 'rimaste' : 'oltre'}</span></div>}
-          <div className="macro"><div><span>Proteine</span><span>{fmt(nut.protein)} / {fmt(tg.protein)} g</span></div><div className="progress"><span style={{ width: `${Math.min(100, tg.protein ? nut.protein / tg.protein * 100 : 0)}%`, background: '#d94f26' }} /></div></div>
-          <div className="macro"><div><span>Carboidrati</span><span>{fmt(nut.carbs)} / {fmt(tg.carbs)} g</span></div><div className="progress"><span style={{ width: `${Math.min(100, tg.carbs ? nut.carbs / tg.carbs * 100 : 0)}%`, background: '#0a6b57' }} /></div></div>
-          <div className="macro"><div><span>Grassi</span><span>{fmt(nut.fat)} / {fmt(tg.fat)} g</span></div><div className="progress"><span style={{ width: `${Math.min(100, tg.fat ? nut.fat / tg.fat * 100 : 0)}%`, background: '#c98f1f' }} /></div></div>
+          <div className="macro"><div><span>Proteine</span><span>{fmt(nut.protein)} / {fmt(tg.protein)} g</span></div><div className="progress"><span style={{ width: `${Math.min(100, tg.protein ? nut.protein / tg.protein * 100 : 0)}%`, background: 'var(--flame)' }} /></div></div>
+          <div className="macro"><div><span>Carboidrati</span><span>{fmt(nut.carbs)} / {fmt(tg.carbs)} g</span></div><div className="progress"><span style={{ width: `${Math.min(100, tg.carbs ? nut.carbs / tg.carbs * 100 : 0)}%`, background: 'var(--moss)' }} /></div></div>
+          <div className="macro"><div><span>Grassi</span><span>{fmt(nut.fat)} / {fmt(tg.fat)} g</span></div><div className="progress"><span style={{ width: `${Math.min(100, tg.fat ? nut.fat / tg.fat * 100 : 0)}%`, background: 'var(--gold)' }} /></div></div>
           <div className="row" style={{ marginTop: 14 }}><button className="btn small" onClick={addWater}>+250 ml acqua</button><span className="mini">{fmt(nut.waterMl)} ml</span></div>
         </article>
         <article className="card">
@@ -606,7 +606,7 @@ function NutritionView({ state, save, toast, refresh }: { state: Any; save: (s: 
           <div className="form-row"><input aria-label="Cerca alimento" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cerca alimento (es. yogurt greco)" /><input aria-label="Barcode" value={barcode} onChange={(e) => setBarcode(e.target.value)} placeholder="Barcode" inputMode="numeric" /></div>
           <div className="row"><select aria-label="Pasto" value={mealType} onChange={(e) => setMealType(e.target.value)}><option value="colazione">Colazione</option><option value="pranzo">Pranzo</option><option value="cena">Cena</option><option value="spuntino">Spuntino</option></select><input aria-label="Porzione in grammi" value={grams} onChange={(e) => setGrams(e.target.value)} placeholder="Porzione g" inputMode="numeric" style={{ maxWidth: 110 }} /><button className="btn primary" onClick={search} disabled={busy}>{busy ? 'Cerco…' : 'Cerca'}</button></div>
           {results.length > 0 && <div className="search-results">{results.slice(0, 8).map((f, i) => <button className="food-result" key={`${f.barcode || f.name}-${i}`} onClick={() => addFood(f)}><strong>{f.name}</strong><span>{f.brand || 'Open Food Facts'} · {fmt(f.kcal)} kcal · P {fmt(f.protein)} C {fmt(f.carbs)} G {fmt(f.fat)}{f.fiber != null ? ` · fibre ${fmt(f.fiber, 1)}` : ''}{f.sodium != null ? ` · sodio ${fmt(f.sodium, 2)}` : ''}</span></button>)}</div>}
-          <p className="hint">Per 100 g. Open Food Facts è crowd-sourced: controlla l’etichetta. I cibi personalizzati si salvano nel tuo profilo.</p>
+          <p className="hint">Per 100 g. Open Food Facts: controlla l’etichetta.</p>
         </article>
       </div>
       <article className="card">
@@ -618,9 +618,9 @@ function NutritionView({ state, save, toast, refresh }: { state: Any; save: (s: 
           <div className="card-head"><span className="kicker">Spesa energetica</span><span className="pill">stima</span></div>
           {ad ? <div>
             <div className="display sm">{fmt(ad.tdee)}<span className="unit">kcal / giorno</span></div>
-            <p className="hint">Media assunzioni {fmt(ad.avgIntake)} kcal su {ad.intakeDays} giorni; peso {ad.deltaKg > 0 ? '+' : ''}{fmt(ad.deltaKg, 2)} kg dal {dateIt(ad.from)} al {dateIt(ad.to)} ({ad.samples} pesate). È una stima dai tuoi dati, non un valore clinico.</p>
+            <p className="hint">Media {fmt(ad.avgIntake)} kcal in {ad.intakeDays} giorni; {ad.deltaKg > 0 ? '+' : ''}{fmt(ad.deltaKg, 2)} kg dal {dateIt(ad.from)} al {dateIt(ad.to)}. Stima, non valore clinico.</p>
             <form onSubmit={saveCheckin} className="form-row"><input aria-label="Correzione kcal" value={ck} onChange={(e) => setCk(e.target.value)} placeholder="Correzione kcal (-300…300)" inputMode="numeric" /><button className="btn" type="submit">Salva check-in</button></form>
-            {ad.lastCheck && <p className="hint">Ultimo check-in {dateIt(ad.lastCheck.date)}: {Number(ad.lastCheck.deltaKcal) >= 0 ? '+' : ''}{fmt(ad.lastCheck.deltaKcal)} kcal applicati all’obiettivo.</p>}
+            {ad.lastCheck && <p className="hint">Ultimo check-in {dateIt(ad.lastCheck.date)}: {Number(ad.lastCheck.deltaKcal) >= 0 ? '+' : ''}{fmt(ad.lastCheck.deltaKcal)} kcal sull’obiettivo.</p>}
           </div> : <p className="empty-mini">Servono almeno 4 giorni di diario e 3 pesate negli ultimi 14 giorni: la stima TDEE compare qui.</p>}
         </article>
         <article className="card">
@@ -680,8 +680,8 @@ function BodyView({ state, save, toast }: { state: Any; save: (s: Any) => Promis
       <RecoveryPanel state={state} save={save} toast={toast} />
       <article className="card">
         <div className="card-head"><span className="kicker">Recupero e tendenze</span><span className="mini">ultimi 28 giorni</span></div>
-        {hrv ? <div className="metrics"><div><strong>{fmt(hrv.last, 0)} ms</strong><span>HRV oggi</span></div><div><strong style={{ color: hrv.z >= -0.5 ? '#2e6f4e' : '#e76f51' }}>{hrv.z > 0 ? '+' : ''}{fmt(hrv.z, 1)}</strong><span>Z-score</span></div><div><strong>{fmt(hrv.mean, 1)} ± {fmt(hrv.sd, 1)}</strong><span>Baseline {hrv.n} g</span></div></div> : <p className="empty-mini">Servono 7 giorni di HRV: la baseline a 28 giorni compare qui.</p>}
-        <p className="hint">Sonno medio 7 g: {sl ? `${fmt(sl.avg7, 1)} h (${sl.n} notti)` : '—'}. Peso: {lastTrend ? `${fmt(lastTrend.kg, 1)} kg · trend EMA ${fmt(lastTrend.ema, 1)} kg` : '—'}. L’EMA pesa di più i giorni recenti; i numeri Intervals restano Intervals, le stime sono marcate.</p>
+        {hrv ? <div className="metrics"><div><strong>{fmt(hrv.last, 0)} ms</strong><span>HRV oggi</span></div><div><strong style={{ color: hrv.z >= -0.5 ? 'var(--moss)' : 'var(--flame)' }}>{hrv.z > 0 ? '+' : ''}{fmt(hrv.z, 1)}</strong><span>Z-score</span></div><div><strong>{fmt(hrv.mean, 1)} ± {fmt(hrv.sd, 1)}</strong><span>Baseline {hrv.n} g</span></div></div> : <p className="empty-mini">Servono 7 giorni di HRV: la baseline a 28 giorni compare qui.</p>}
+        <p className="hint">Sonno 7 g: {sl ? `${fmt(sl.avg7, 1)} h (${sl.n} notti)` : '—'}. Peso: {lastTrend ? `${fmt(lastTrend.kg, 1)} kg · EMA ${fmt(lastTrend.ema, 1)} kg` : '—'}.</p>
       </article>
       <article className="card">
         <div className="card-head"><span className="kicker">Misure recenti</span><span className="mini">{rows.length}</span></div>
@@ -752,7 +752,7 @@ function ChatPanel({ providers, threads, threadId, setThreadId, messages, setMes
       <div className="chat-layout">
         <div className="threads">{threads.length ? threads.map((t) => <button key={t.id} className={`thread${threadId === t.id ? ' active' : ''}`} onClick={() => openThread(t.id)}>{t.title}</button>) : <p className="empty-mini">Nessun thread: scrivi la prima domanda.</p>}</div>
         <div className="chat">
-          <div className="messages" ref={messagesRef} aria-live="polite">{messages.length ? messages.map((m: Any) => <div className={`msg ${m.role}`} key={m.id}><strong>{m.role === 'user' ? 'Tu' : 'Coach'}</strong><p>{m.content}</p></div>) : <p className="empty-mini">Chiedi: “Come sto oggi?”, “Adatta la settimana”, “Cosa mangio prima della soglia?”. Il coach locale funziona senza chiave; con un provider usi la tua API key.</p>}</div>
+          <div className="messages" ref={messagesRef} aria-live="polite">{messages.length ? messages.map((m: Any) => <div className={`msg ${m.role}`} key={m.id}><strong>{m.role === 'user' ? 'Tu' : 'Coach'}</strong><p>{m.content}</p></div>) : <p className="empty-mini">Chiedi: “Come sto oggi?”, “Adatta la settimana”, “Cosa mangio prima della soglia?”. Il coach locale funziona senza chiave.</p>}</div>
           {error && <p className="error" role="alert">{error}</p>}
           <div className="chat-input"><textarea aria-label="Scrivi al coach" value={text} onChange={(e) => setText(e.target.value)} rows={2} placeholder="Scrivi al coach…" /><select aria-label="Provider del coach" value={providerId} onChange={(e) => { setProviderId(e.target.value); setError(''); }}><option value="">Coach locale</option>{providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select><button className="btn primary" onClick={send} disabled={busy}>{busy ? '…' : 'Invia'}</button></div>
         </div>
@@ -874,12 +874,12 @@ function CoachView({ me, state, onRefresh, toast, threads, setThreads, threadId,
   const allScopes = Object.keys(scopeLabels);
   return (
     <section>
-      <div className="view-head"><p className="kicker">IL TUO METODO</p><h1>Coach.</h1><p>Scegli come farti seguire: da solo, con il coach AI, con un coach umano o in squadra. Cambia quando vuoi.</p></div>
+      <div className="view-head"><p className="kicker">IL TUO METODO</p><h1>Coach.</h1><p>Da solo, con il coach AI, un coach umano o la squadra.</p></div>
       <div className="grid two">
         <article className="card">
           <div className="card-head"><span className="kicker">Modalità</span><span className="pill">{modeLabel(mode)}</span></div>
           <div className="mode-grid">{[['solo', 'Solo'], ['ai', 'Coach AI'], ['coach', 'Coach umano'], ['team', 'Squadra']].map(([v, l]) => <button key={v} className={`mode${mode === v ? ' active' : ''}`} onClick={() => saveMode(v)}>{l}</button>)}</div>
-          <p className="hint">Puoi cambiare idea: i dati restano nel tuo profilo e decidi tu quali condividere.</p>
+          <p className="hint">Cambi quando vuoi; decidi tu cosa condividere.</p>
           <div className="card-head" style={{ marginTop: 16 }}><span className="kicker">Coach umano</span></div>
           <div className="row"><button className="btn" onClick={inviteCoach}>Crea invito per un coach</button></div>
           {invite && <div className="code-box"><span>{invite.inviteCode || invite.code || '—'}</span><small>Il coach lo inserisce in “Accetta codice coach”.</small></div>}
@@ -909,18 +909,18 @@ function CoachView({ me, state, onRefresh, toast, threads, setThreads, threadId,
             </div>}
           </div>
           {pError && <p className="error" role="alert">{pError}</p>}
-          <p className="hint">Le chiavi restano cifrate e non tornano al browser. Il coach locale non usa chiavi né rete; con OpenRouter e Anthropic Claude puoi accedere con OAuth (token cifrato sul server, rinnovato da solo), gli altri provider usano la API key. Per sicurezza il server accetta solo gli endpoint ufficiali HTTPS dei provider supportati.</p>
+          <p className="hint">Chiavi cifrate sul server. Coach locale senza chiavi; OAuth per OpenRouter e Claude, API key per gli altri.</p>
         </article>
       </div>
       <ChatPanel providers={me.aiProviders || []} threads={threads} threadId={threadId} setThreadId={setThreadId} messages={messages} setMessages={setMessages} onRefresh={onRefresh} toast={toast} />
       <div className="grid two">
         <article className="card">
           <div className="card-head"><span className="kicker">Roster coach</span><button className="btn small" onClick={coachRoster}>Aggiorna</button></div>
-          {roster.length ? roster.map((r: Any) => <div className="link-row" key={r.id}><div><strong>{r.athlete?.displayName || 'Atleta'}</strong><span>{r.scopes?.map((scope: string) => scopeLabels[scope] || scope).join(', ') || 'nessuno scope'}</span></div><button className="btn small" onClick={() => openAthlete(r.athleteId)}>Apri</button></div>) : <p className="empty-mini">Nessun atleta collegato. Un atleta ti crea un codice invito e tu lo accetti qui sopra.</p>}
+          {roster.length ? roster.map((r: Any) => <div className="link-row" key={r.id}><div><strong>{r.athlete?.displayName || 'Atleta'}</strong><span>{r.scopes?.map((scope: string) => scopeLabels[scope] || scope).join(', ') || 'nessuno scope'}</span></div><button className="btn small" onClick={() => openAthlete(r.athleteId)}>Apri</button></div>) : <p className="empty-mini">Nessun atleta collegato: accetta un codice invito qui sopra.</p>}
         </article>
         <article className="card">
           <div className="card-head"><span className="kicker">Atleta condiviso</span><span className="pill">{coachAthlete ? 'consentito' : '—'}</span></div>
-          {coachAthlete ? <div><strong>{coachAthlete.profile?.displayName || 'Atleta'}</strong><p className="hint">Ambiti: {coachAthlete.scopes?.map((scope: string) => scopeLabels[scope] || scope).join(', ') || 'nessuno'}</p><p className="hint">Attività: {coachAthlete.state?.intervals?.activities?.length || 0} · wellness: {coachAthlete.state?.intervals?.wellness?.length || 0} · pasti oggi: {coachAthlete.state?.nutrition?.[todayStr()]?.meals?.length || 0}</p></div> : <p className="empty-mini">Apri un atleta dal roster per vedere solo i dati consentiti.</p>}
+          {coachAthlete ? <div><strong>{coachAthlete.profile?.displayName || 'Atleta'}</strong><p className="hint">Ambiti: {coachAthlete.scopes?.map((scope: string) => scopeLabels[scope] || scope).join(', ') || 'nessuno'}</p><p className="hint">Attività: {coachAthlete.state?.intervals?.activities?.length || 0} · wellness: {coachAthlete.state?.intervals?.wellness?.length || 0} · pasti oggi: {coachAthlete.state?.nutrition?.[todayStr()]?.meals?.length || 0}</p></div> : <p className="empty-mini">Apri un atleta dal roster per vedere i dati consentiti.</p>}
         </article>
       </div>
     </section>
@@ -968,12 +968,12 @@ function SyncRunsPanel({ toast, onRefresh }: { toast: (s: string) => void; onRef
                 <strong>{r.providerLabel || r.provider} · {whenText} · {r.trigger === 'scheduled' ? 'automatico' : 'manuale'}</strong>
                 <span>{statusLabel[r.status] || r.status} · intervallo {rangeText}</span>
                 <span>Nuovi: {c.wellness || 0} wellness · {c.activities || 0} attività · {c.events || 0} eventi</span>
-                {!!failedResources.length && <span style={{ color: '#b04a32' }}>{failedResources.map((x: Any) => `${x.resource}: ${x.error}`).join(' · ')}</span>}
+                {!!failedResources.length && <span style={{ color: 'var(--danger)' }}>{failedResources.map((x: Any) => `${x.resource}: ${x.error}`).join(' · ')}</span>}
               </div>
               {r.status !== 'ok' && <button className="btn small" onClick={() => retry(r.id)} disabled={busy === r.id}>{busy === r.id ? 'Ritento…' : 'Ritenta'}</button>}
             </div>
           );
-        }) : <p className="empty-mini">Nessuna esecuzione registrata. Collega Intervals.icu o un server MCP e lancia un sync: qui compariranno orari, sorgente, intervallo di date, conteggi ed errori per risorsa.</p>}
+        }) : <p className="empty-mini">Nessun sync registrato: collega una sorgente e lancialo qui.</p>}
     </article>
   );
 }
@@ -1116,8 +1116,8 @@ function McpSourcesCard({ toast, onRefresh, onHistory }: { toast: (s: string) =>
   return (
     <article className="card mcp-sources">
       <div className="card-head"><span className="kicker">Server MCP</span><span className={`pill${sources.length ? ' good' : ''}`}>{sources.length ? `${sources.length} collegati` : 'Nessuno'}</span></div>
-      <p className="hint">Collega un server MCP remoto con sonno, HRV, FC a riposo o readiness: al sync vengono chiamati gli strumenti di benessere dedicati del server (sonno, HRV, FC, readiness) e i giorni vengono fusi per data. Le statistiche attività (distanza, calorie) non bastano. I valori già forniti da Intervals.icu non vengono sovrascritti, i campi mancanti sì.</p>
-      <p className="hint">Serve un server raggiungibile in https. Se usa OAuth 2.1, scegli «Accedi con OAuth»: la pagina di accesso si apre sul server. Il token o la API key servono per i server protetti da chiave.</p>
+      <p className="hint">Server con sonno, HRV, FC o readiness: il sync usa gli strumenti di benessere e fonde i giorni per data. I valori Intervals.icu restano.</p>
+      <p className="hint">Serve un server https. Con OAuth 2.1 scegli «Accedi con OAuth»; altrimenti usa token o API key.</p>
       {loading ? <p className="empty-mini">Carico le sorgenti…</p> : sources.length ? sources.map((s: Any) => (
         <div key={s.provider}>
           <div className="link-row mcp-source-row">
@@ -1126,7 +1126,7 @@ function McpSourcesCard({ toast, onRefresh, onHistory }: { toast: (s: string) =>
               <span>{s.url || '—'}{s.tool ? ` · strumento ${s.tool}` : ' · nessuno strumento scelto'}{s.tools ? ` · ${s.tools} strumenti` : ''}{s.oauth ? ' · OAuth' : ''}</span>
               <span>{s.status === 'error' ? 'Errore nell’ultimo sync' : 'Collegato'} · {freshnessText(s)}</span>
               {!!toolDiagnostics(s.syncMeta) && <span>Strumenti benessere: {toolDiagnostics(s.syncMeta)}</span>}
-              {s.lastError && <span style={{ color: '#b04a32' }}>{s.lastError}</span>}
+              {s.lastError && <span style={{ color: 'var(--danger)' }}>{s.lastError}</span>}
             </div>
             <div className="row">
               <button className="btn small" onClick={() => loadSourceTools(s.provider, s.tool)} disabled={!!busy}>{busy === `tools:${s.provider}` ? 'Scopro…' : 'Scegli strumento'}</button>
@@ -1148,7 +1148,7 @@ function McpSourcesCard({ toast, onRefresh, onHistory }: { toast: (s: string) =>
             </div>
           )}
         </div>
-      )) : <p className="empty-mini">Nessun server MCP collegato. Aggiungine uno qui sotto: serve l’URL https del server e, se lo richiede, il suo token.</p>}
+      )) : <p className="empty-mini">Nessun server MCP. Aggiungilo qui sotto con URL https e token.</p>}
       <form onSubmit={add} className="form">
         <div className="row">
           {[
@@ -1167,7 +1167,7 @@ function McpSourcesCard({ toast, onRefresh, onHistory }: { toast: (s: string) =>
           <button type="button" className="btn" onClick={discover} disabled={!!busy || !url.trim()}>{busy === 'discover' ? 'Scopro…' : 'Scopri strumenti'}</button>
           <button type="submit" className="btn" disabled={!!busy || !name.trim() || !url.trim()}>{busy === 'add' ? 'Collego…' : 'Collega con token'}</button>
         </div>
-        <p className="hint">OAuth per i server che aprono una pagina di accesso (Garmin, WHOOP e Auto sono connettori MissingMCP; l’Auto chiede marchio, API key e VIN durante l’accesso); il token serve per quelli protetti da API key. Dopo il collegamento, anche con OAuth, puoi cambiare lo strumento del sync con «Scegli strumento» senza ricollegare.</p>
+        <p className="hint">OAuth per i server con accesso (Garmin, WHOOP, Auto); token per gli altri. Dopo il collegamento cambi strumento senza ricollegare.</p>
         {!!tools.length && (
           <label>Strumento per il sync
             <select value={tool} onChange={(e) => setTool(e.target.value)}>
@@ -1175,7 +1175,7 @@ function McpSourcesCard({ toast, onRefresh, onHistory }: { toast: (s: string) =>
             </select>
           </label>
         )}
-        {error && <p className="hint" role="alert" style={{ color: '#b04a32' }}>{error}</p>}
+        {error && <p className="hint" role="alert" style={{ color: 'var(--danger)' }}>{error}</p>}
       </form>
     </article>
   );
@@ -1279,53 +1279,53 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
   }
   return (
     <section>
-      <div className="view-head"><p className="kicker">COLLEGAMENTI E DATI</p><h1>Integrazioni.</h1><p>Ogni utente collega i propri servizi. I token dei provider sono cifrati sul server e non vengono mai restituiti al browser; il tuo token MCP personale è mostrato solo a te, mascherato. Free.</p></div>
+      <div className="view-head"><p className="kicker">COLLEGAMENTI E DATI</p><h1>Integrazioni.</h1><p>Collega i tuoi servizi. Token cifrati sul server, mai nel browser.</p></div>
       <div className="grid two">
         <article className="card">
           <div className="card-head"><span className="kicker">Intervals.icu</span><span className={`pill${intervals ? ' good' : ''}`}>{intervals ? 'Collegato' : 'Da collegare'}</span></div>
-          {intervals?.demo ? <p className="hint">Connessione demo: i dati qui sono di esempio. Con la tua API key reale, Intervals.icu porta wellness, attività e calendario.</p> : <form onSubmit={connect} className="form"><label>Athlete ID<input value={athleteId} onChange={(e) => setAthleteId(e.target.value)} placeholder="i123456" autoComplete="off" /></label><label>API key<input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="La tua API key personale" autoComplete="off" /></label><div className="row"><button className="btn primary" type="submit" disabled={busy}>{busy ? 'Sincronizzo…' : 'Collega e sincronizza'}</button>{intervals && <button type="button" className="btn" onClick={() => sync(false)} disabled={busy}>Sync ora</button>}{intervals && <button type="button" className="btn small" onClick={() => sync(true)} disabled={busy}>Sync completo</button>}</div></form>}
+          {intervals?.demo ? <p className="hint">Connessione demo: dati di esempio. Con la tua API key arrivano wellness, attività e calendario.</p> : <form onSubmit={connect} className="form"><label>Athlete ID<input value={athleteId} onChange={(e) => setAthleteId(e.target.value)} placeholder="i123456" autoComplete="off" /></label><label>API key<input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="La tua API key personale" autoComplete="off" /></label><div className="row"><button className="btn primary" type="submit" disabled={busy}>{busy ? 'Sincronizzo…' : 'Collega e sincronizza'}</button>{intervals && <button type="button" className="btn" onClick={() => sync(false)} disabled={busy}>Sync ora</button>}{intervals && <button type="button" className="btn small" onClick={() => sync(true)} disabled={busy}>Sync completo</button>}</div></form>}
           {intervals && <div className="row" style={{ marginTop: 12 }}><span className="mini">Dati {freshnessText({ ...intervals, syncMeta: state.syncMeta?.intervals })}</span><button className="btn small" onClick={disconnect}>Scollega</button></div>}
         </article>
         <article className="card">
           <div className="card-head"><span className="kicker">Fonti gratuite</span><span className="pill good">Senza chiave</span></div>
-          <div className="activity"><span className="sport">OF</span><div><strong>Open Food Facts</strong><p>Ricerca cibo e barcode, macros e micro, Nutri-Score. Chiamato dal server, nessuna chiave.</p></div></div>
-          <div className="activity"><span className="sport">OM</span><div><strong>Open-Meteo</strong><p>Meteo, pioggia, vento e qualità dell’aria per uscite e gare. Chiamato dal server, nessuna chiave.</p></div></div>
-          <p className="hint">I server MCP si collegano nella scheda qui sotto: URL https, token se richiesto e lo strumento da usare per il sync. Da lì parte il loro sync, con la stessa cronologia di Intervals.icu.</p>
+          <div className="activity"><span className="sport">OF</span><div><strong>Open Food Facts</strong><p>Ricerca cibo, barcode e macro. Chiamato dal server, senza chiave.</p></div></div>
+          <div className="activity"><span className="sport">OM</span><div><strong>Open-Meteo</strong><p>Meteo, pioggia e vento per uscite e gare. Senza chiave.</p></div></div>
+          <p className="hint">I server MCP si collegano qui sotto; stesso sync e cronologia di Intervals.icu.</p>
         </article>
         <article className="card">
           <div className="card-head"><span className="kicker">MCP per il coach</span><span className={`pill${me.mcp?.token ? ' good' : ''}`}>{me.mcp?.token ? 'Pronto' : '—'}</span></div>
           {me.mcp?.url ? <div>
             <div className="link-row"><div><strong>URL</strong><span>{me.mcp.url}</span></div><button className="btn small" onClick={() => copyText(me.mcp.url, 'URL MCP copiato')}>Copia</button></div>
             <div className="link-row"><div><strong>Token</strong><span>{showMcpToken ? mcpToken : '••••••••••••••••'}</span></div><div className="row"><button className="btn small" type="button" onClick={() => setShowMcpToken(!showMcpToken)} aria-label={showMcpToken ? 'Nascondi token MCP' : 'Mostra token MCP'}>{showMcpToken ? 'Nascondi' : 'Mostra'}</button><button className="btn small" type="button" onClick={() => copyText(mcpToken, 'Token MCP copiato')}>Copia</button><button className="btn small" type="button" onClick={rotateMcpToken} disabled={rotatingMcpToken}>{rotatingMcpToken ? 'Ruoto…' : 'Ruota token'}</button></div></div>
-            <p className="hint">Nel tuo client MCP (es. Claude/ChatGPT) aggiungi un server MCP remoto: incolla l’URL e, come chiave, il token (header X-API-Key o Bearer). Accesso in sola lettura a oggi, settimana, attività, pasti e piano. Se il token finisce in mani sbagliate, ruotalo: quello vecchio smette subito di funzionare.</p>
+            <p className="hint">Nel tuo client MCP incolla URL e token (X-API-Key o Bearer). Accesso in sola lettura. Ruotalo se finisce in mani sbagliate.</p>
           </div> : <p className="empty-mini">Accedi per ottenere URL e token MCP.</p>}
         </article>
       </div>
       <McpSourcesCard toast={toast} onRefresh={onRefresh} onHistory={() => setSyncReload((n) => n + 1)} />
       <article className="card training-alerts">
         <div className="card-head"><span className="kicker">Avvisi email allenamento</span><span className={`pill${Object.values(alertPreferences).some(Boolean) ? ' good' : ''}`}>{Object.values(alertPreferences).some(Boolean) ? 'Opt-in attivo' : 'Disattivati'}</span></div>
-        <p className="hint">Scegli cosa ricevere via email. Il consenso è revocabile in qualsiasi momento; nessun messaggio viene inviato senza opt-in. Nel preview l’invio è simulato; le email reali richiedono Resend e un URL pubblico di produzione.{me.demo ? ' La demo non invia email reali.' : ''}</p>
+        <p className="hint">Scegli gli avvisi email. Consenso revocabile; nel preview l’invio è simulato.{me.demo ? ' La demo non invia email reali.' : ''}</p>
         <fieldset className="alert-options" disabled={alertBusy}>
           <legend>Le mie notifiche</legend>
-          <label><input type="checkbox" checked={alertPreferences.weeklyRecap} onChange={(e) => updateAlertPreference('weeklyRecap', e.target.checked)} /><span><strong>Recap settimanale</strong><small>Riepilogo delle attività e del carico degli ultimi sette giorni.</small></span></label>
-          <label><input type="checkbox" checked={alertPreferences.hardWorkoutReminder} onChange={(e) => updateAlertPreference('hardWorkoutReminder', e.target.checked)} /><span><strong>Sedute dure imminenti</strong><small>Un promemoria il giorno prima per i workout pianificati con carico ≥ 60.</small></span></label>
-          <label><input type="checkbox" checked={alertPreferences.lowReadiness} onChange={(e) => updateAlertPreference('lowReadiness', e.target.checked)} /><span><strong>Readiness insolitamente bassa</strong><small>Avviso sotto 55, solo con dati recenti; indica se il valore è una stima.</small></span></label>
+          <label><input type="checkbox" checked={alertPreferences.weeklyRecap} onChange={(e) => updateAlertPreference('weeklyRecap', e.target.checked)} /><span><strong>Recap settimanale</strong><small>Attività e carico degli ultimi 7 giorni.</small></span></label>
+          <label><input type="checkbox" checked={alertPreferences.hardWorkoutReminder} onChange={(e) => updateAlertPreference('hardWorkoutReminder', e.target.checked)} /><span><strong>Sedute dure imminenti</strong><small>Promemoria il giorno prima per sedute con carico ≥ 60.</small></span></label>
+          <label><input type="checkbox" checked={alertPreferences.lowReadiness} onChange={(e) => updateAlertPreference('lowReadiness', e.target.checked)} /><span><strong>Readiness insolitamente bassa</strong><small>Avviso sotto 55 con dati recenti; indica se è stima.</small></span></label>
         </fieldset>
         <div className="alert-status" role="status"><strong>Ultimo recap settimanale</strong><span>{recapAttempt ? `${recapStatus[recapAttempt.status] || 'Stato non disponibile'}${recapWhen ? ` · ${recapWhen}` : ''}` : 'Nessun recap inviato finora.'}</span></div>
       </article>
       <article className="card">
         <div className="card-head"><span className="kicker">Stato connessioni</span><span className="mini">{conns.length}</span></div>
-        {conns.length ? conns.map((c: Any) => <div className="link-row" key={c.id || c.provider}><div><strong>{c.provider === 'intervals' ? 'Intervals.icu' : (c.athleteRef || c.provider)}</strong><span>{c.status === 'connected' ? 'Collegato' : c.status === 'error' ? 'Errore' : c.status} · {c.category === 'recovery' ? 'Recupero' : c.category === 'training' ? 'Allenamento' : c.category}{` · ${freshnessText({ ...c, syncMeta: state.syncMeta?.[c.provider] })}`}</span>{!!toolDiagnostics(state.syncMeta?.[c.provider]) && <span>Strumenti: {toolDiagnostics(state.syncMeta?.[c.provider])}</span>}{c.lastError && <span style={{ color: '#b04a32' }}>{c.lastError}</span>}</div></div>) : <p className="empty-mini">Nessuna connessione. Collega Intervals.icu o un server MCP per iniziare.</p>}
-        {me.encryption?.ephemeral && <p className="hint" style={{ color: '#c0392b' }}>TOKEN_ENCRYPTION_KEY non impostata: in sviluppo i nuovi token usano una chiave temporanea e si perdono al riavvio. In produzione login e nuove cifrature restano disattivati finché non la imposti.</p>}
+        {conns.length ? conns.map((c: Any) => <div className="link-row" key={c.id || c.provider}><div><strong>{c.provider === 'intervals' ? 'Intervals.icu' : (c.athleteRef || c.provider)}</strong><span>{c.status === 'connected' ? 'Collegato' : c.status === 'error' ? 'Errore' : c.status} · {c.category === 'recovery' ? 'Recupero' : c.category === 'training' ? 'Allenamento' : c.category}{` · ${freshnessText({ ...c, syncMeta: state.syncMeta?.[c.provider] })}`}</span>{!!toolDiagnostics(state.syncMeta?.[c.provider]) && <span>Strumenti: {toolDiagnostics(state.syncMeta?.[c.provider])}</span>}{c.lastError && <span style={{ color: 'var(--danger)' }}>{c.lastError}</span>}</div></div>) : <p className="empty-mini">Nessuna connessione. Collega Intervals.icu o un server MCP per iniziare.</p>}
+        {me.encryption?.ephemeral && <p className="hint" style={{ color: 'var(--danger)' }}>Chiave di cifratura temporanea in sviluppo: i nuovi token si perdono al riavvio.</p>}
       </article>
       <SyncRunsPanel key={syncReload} toast={toast} onRefresh={onRefresh} />
       <article className="card">
         <div className="card-head"><span className="kicker">I tuoi dati</span><span className="pill">export</span></div>
-        <p className="hint">Scarica in un file JSON tutto ciò che è salvato nel tuo account: profilo, piano, attività, analisi, diario, note ed etichette. I token delle integrazioni restano esclusi.</p>
+        <p className="hint">Scarica profilo, piano, attività, diario, note ed etichette in JSON. Token esclusi.</p>
         <div className="row"><button className="btn" type="button" onClick={exportData} disabled={exporting}>{exporting ? 'Preparo il file…' : 'Esporta i dati'}</button><span className="mini">JSON · {todayStr()}</span></div>
         <div className="danger-zone">
           <div className="card-head"><span className="kicker">Cancella account</span><span className="pill">irreversibile</span></div>
-          <p className="hint">Cancella definitivamente profilo, stato, attività, diario, note, chat, connessioni e token cifrati, link coach e squadre di cui sei proprietario. Non è possibile recuperarli: se ti serve una copia, esporta prima i dati. L’identità di accesso Google/Nhost non viene eliminata da questa app: se accedi di nuovo verrà creato un profilo vuoto.</p>
+          <p className="hint">Cancella profilo, dati, connessioni, token, link coach e squadre. Irreversibile: esporta prima. L’identità Google/Nhost resta.</p>
           <form className="form" onSubmit={(e) => { e.preventDefault(); void deleteAccount(); }}>
             <label>Per confermare scrivi esattamente ELIMINA IL MIO ACCOUNT
               <input value={deleteConfirmation} onChange={(e) => setDeleteConfirmation(e.target.value)} placeholder="ELIMINA IL MIO ACCOUNT" autoComplete="off" autoCapitalize="characters" spellCheck={false} />
@@ -1347,7 +1347,7 @@ function TeamView({ me, onRefresh, toast }: { me: Any; onRefresh: () => Promise<
   async function join(e: FormEvent) { e.preventDefault(); if (!code.trim()) return; try { await api('/api/teams/join', { method: 'POST', body: JSON.stringify({ code }) }); setCode(''); toast('Entrato nella squadra'); await onRefresh(); } catch (err: any) { toast(err.message); } }
   return (
     <section>
-      <div className="view-head"><p className="kicker">SQUADRE</p><h1>Team.</h1><p>Inviti, roster, ruoli. Free, senza pagamenti.</p></div>
+      <div className="view-head"><p className="kicker">SQUADRE</p><h1>Team.</h1><p>Inviti, roster e ruoli. Free.</p></div>
       <div className="grid two">
         <article className="card"><div className="card-head"><span className="kicker">Crea squadra</span></div><form onSubmit={create} className="form"><input aria-label="Nome squadra" value={name} onChange={(e) => setName(e.target.value)} placeholder="Nome squadra" /><button className="btn primary">Crea</button></form></article>
         <article className="card"><div className="card-head"><span className="kicker">Entra con codice</span></div><form onSubmit={join} className="form"><input aria-label="Codice invito squadra" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="Codice invito" /><button className="btn">Entra</button></form></article>

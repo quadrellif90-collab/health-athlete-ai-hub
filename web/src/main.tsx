@@ -47,7 +47,7 @@ class ErrorBoundary extends React.Component<{ children: React.ReactNode }, { fai
     return (
       <main style={{ maxWidth: 480, margin: '12vh auto', padding: '0 20px', textAlign: 'center' }}>
         <h1>Qualcosa è andato storto</h1>
-        <p>L’interfaccia ha incontrato un errore imprevisto. I tuoi dati salvati non sono stati toccati: ricarica la pagina per riprovare.</p>
+        <p>Errore imprevisto. I dati salvati sono al sicuro: ricarica la pagina.</p>
         <button className="btn primary" type="button" onClick={() => window.location.reload()}>Ricarica la pagina</button>
       </main>
     );

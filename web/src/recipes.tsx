@@ -204,7 +204,7 @@ export function RecipesPanel({ state, toast, refresh }: { state: Any; toast: (s:
                   </div>
                 </div>
               ))}
-              <p className="hint">Totale {fmt(draftTotals.grams)} g · {fmt(draftTotals.kcal)} kcal · P {fmt(draftTotals.protein)} · C {fmt(draftTotals.carbs)} · G {fmt(draftTotals.fat)} · per porzione ({draftTotals.servings}) {fmt(draftTotals.caloriesPer)} kcal.</p>
+              <p className="hint">Totale {fmt(draftTotals.grams)} g · {fmt(draftTotals.kcal)} kcal · P {fmt(draftTotals.protein)} · C {fmt(draftTotals.carbs)} · G {fmt(draftTotals.fat)} · porzione {fmt(draftTotals.caloriesPer)} kcal.</p>
             </div>
           )}
           <div className="row">
@@ -212,7 +212,7 @@ export function RecipesPanel({ state, toast, refresh }: { state: Any; toast: (s:
             {editingId && <button type="button" className="btn" onClick={() => { setEditingId(null); setDraft({ name: '', servings: '2', ingredients: [] }); }}>Annulla</button>}
           </div>
         </form>
-        <p className="hint">I valori arrivano da Open Food Facts o dalla libreria interna: la fonte resta registrata su ogni ingrediente.</p>
+        <p className="hint">Valori da Open Food Facts o libreria interna; fonte per ingrediente.</p>
       </article>
 
       <article className="card">

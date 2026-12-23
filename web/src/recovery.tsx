@@ -77,7 +77,7 @@ export function RecoveryPanel({ save, state, toast }: { save: (s: Any) => Promis
         }
         <div className="row">
           <button className="btn primary" type="submit" disabled={busy}>{busy ? 'Salvo…' : 'Salva check-in di oggi'}</button>
-          <span className="mini">Scala 1–5: fatica (fresco → distrutto), indolenzimento (nessuno → molto forte), stress (calmo → molto alto), umore (basso → eccellente).</span>
+          <span className="mini">Scala 1–5: fatica, indolenzimento, stress, umore.</span>
         </div>
       </form>
       {checkins.length > 0 && (
@@ -121,7 +121,7 @@ export function RecoveryPanel({ save, state, toast }: { save: (s: Any) => Promis
         </table>
         </div>
       ) : <p className="empty-mini">Servono dati di sonno, HRV e FC a riposo: le medie compaiono qui.</p>}
-      <p className="hint">{trends?.note || 'Le medie usano solo i giorni con un valore disponibile e dichiarano la fonte: i misurati restano misurati, le stime sono marcate come stime.'}</p>
+      <p className="hint">{trends?.note || 'Medie sui giorni disponibili, con fonte; misure e stime distinte.'}</p>
     </article>
   );
 }

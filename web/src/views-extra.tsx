@@ -88,7 +88,7 @@ function WeeklyLoadChart({ weeks }: { weeks: Any[] }) {
           </li>;
         })}
       </ol>
-      <p className="hint">Carico registrato e numero di attività analizzate con carico disponibile; nessuna stima. La selezione date limita le attività incluse.</p>
+      <p className="hint">Carico delle attività analizzate; la selezione date limita il periodo.</p>
     </section>
   );
 }
@@ -199,7 +199,7 @@ function WorkSummary({ summary, units }: { summary: Any; units: Any }) {
   ];
   return (
     <section className="work-summary" aria-label="Riepilogo della seduta sui soli intervalli di lavoro">
-      <p className="hint">Totali dei soli intervalli di lavoro; riscaldamento, recuperi e defaticamento esclusi. Misure: {summary.source || 'stream Intervals'}.</p>
+      <p className="hint">Totali dei soli intervalli di lavoro. Misure: {summary.source || 'stream Intervals'}.</p>
       <table className="data">
         <tbody>
           {rows.map(([label, value]) => <tr key={label}><th>{label}</th><td>{value}</td></tr>)}
@@ -265,7 +265,7 @@ function WorkoutCompletionConsistency({ summary }: { summary: Any }) {
         <span className="kicker">Costanza · {summary.workoutName}</span>
         <span className="pill">n={summary.sampleSize} sedute</span>
       </div>
-      <p className="hint">Esiti sui {summary.totalWorkIntervals} intervalli di lavoro pianificati nelle ultime otto esecuzioni con confronto. Le sedute senza confronto sono escluse, non considerate mancate.</p>
+      <p className="hint">Esiti sui {summary.totalWorkIntervals} intervalli nelle ultime 8 sedute con confronto.</p>
       <div className="completion-consistency-counts">
         {statuses.map(({ key, label }) => (
           <div className={`completion-consistency-state ${key}`} key={key}>
@@ -299,7 +299,7 @@ function CompletedIntervalBests({ comparison }: { comparison: Any }) {
   return (
     <section className="completed-best-efforts" aria-label="Best effort misurati negli intervalli di lavoro completati">
       <div className="card-head"><span className="kicker">Best effort · lavoro completato</span><span className="pill">stream Intervals</span></div>
-      <p className="hint">Solo intervalli di lavoro completati. Per ogni riga, il best di potenza e il passo più veloce provengono da altre esecuzioni dello stesso workout; i valori sono misure degli stream.</p>
+      <p className="hint">Solo intervalli completati. Best da altre esecuzioni dello stesso workout; misure stream.</p>
       <div className="completed-best-scroll"><table className="data completed-best-table">
         <thead><tr><th>Intervallo</th><th>Potenza</th><th>Passo</th></tr></thead>
         <tbody>{comparison.intervals.map((row: Any) => (
@@ -368,7 +368,7 @@ function IntervalPerformanceTrend({ trend }: { trend: Any }) {
   return (
     <section className="interval-performance-trend" aria-label="Andamento misurato dell’intervallo nel tempo">
       <div className="card-head"><span className="kicker">Andamento intervallo · {trend.workoutName}</span><span className="pill">stream Intervals</span></div>
-      <p className="hint">Fino a otto esecuzioni analizzate dello stesso workout, ordinate per data. Sono mostrate solo le medie presenti negli stream.</p>
+      <p className="hint">Ultime 8 esecuzioni dello stesso workout; solo medie presenti negli stream.</p>
       <label className="interval-trend-picker">
         Intervallo di lavoro
         <select aria-label="Seleziona intervallo di lavoro per andamento" value={selected.index} onChange={(event) => setSelectedIndex(Number(event.target.value))}>
@@ -563,7 +563,7 @@ function WorkoutTimeline({ comparison }: { comparison: Any }) {
               {cursor !== null ? <line className="timeline-cursor" x1={x(cursor)} x2={x(cursor)} y1={0} y2={H} vectorEffect="non-scaling-stroke" /> : null}
               {activePoint ? <circle className="timeline-point" cx={x(activePoint.t)} cy={y(Number(activePoint[TIMELINE_VALUES[key]]))} r={3} /> : null}
             </svg>
-            <p className="hint">Scala {fmt(min)} – {fmt(max)}. Linea e tacche verticali dai confini degli intervalli pianificati.</p>
+            <p className="hint">Scala {fmt(min)}–{fmt(max)}. Tacche: confini degli intervalli pianificati.</p>
           </figure>
         );
       })}
@@ -574,9 +574,9 @@ function WorkoutTimeline({ comparison }: { comparison: Any }) {
           <span>{series.map((key) => `${(TIMELINE_LABELS[key] || key).split(' ')[0]} ${readout(key)}`).join(' · ')}</span>
         </div>
       ) : (
-        <p className="hint">Tocca il grafico o usa le frecce quando è selezionato per leggere i valori misurati a quel punto.</p>
+        <p className="hint">Tocca il grafico o usa le frecce per leggere i valori.</p>
       )}
-      <p className="hint">Linea: valore misurato negli stream Intervals. Fasce: intervallo previsto dal piano, non una misura.</p>
+      <p className="hint">Linea: misura stream. Fasce: target del piano.</p>
     </div>
   );
 }
@@ -723,9 +723,9 @@ function WeekLoadTrend({ trend, loading, alignment, onAlignment, alignmentBusy, 
               </p>
               {hasSessionGaps ? <p className="hint">Dati delle sessioni non disponibili per alcuni periodi.</p> : null}
             </>}
-        <p className="hint">Le sessioni completate includono quelle parziali e le attività svolte senza piano.</p>
+        <p className="hint">Le completate includono sedute parziali e senza piano.</p>
       </div>
-      <p className="hint">Carico del piano e delle attività svolte; nessuna stima. L’ultima colonna è il periodo selezionato, le altre sono le tre settimane precedenti.</p>
+      <p className="hint">Carico da piano e attività svolte; ultima colonna = periodo selezionato.</p>
     </section>
   );
 }
@@ -983,7 +983,7 @@ export function WeekPlanPanel({ state, toast, refresh, defaultFrom, currentPerio
             </div>;
           })}
         </section> : null}
-        <p className="hint">Pianificato {fmt(week?.comparison?.plannedLoad)} · svolto {fmt(week?.comparison?.actualLoad)}. Compliance calcolata sul carico; stato delle sedute stimato da durata e carico. La derivazione FC compare se hai analizzato l’attività.</p>
+        <p className="hint">Pianificato {fmt(week?.comparison?.plannedLoad)} · svolto {fmt(week?.comparison?.actualLoad)}. Compliance sul carico; stato sedute da durata e carico.</p>
         {week?.from ? <WeekNoteEditor periodStart={week.from} note={weekNote} onSaved={setWeekNote} toast={toast} /> : null}
         {noteSummary.count ? <p className="week-note-summary">
           <span>Note salvate in {fmt(noteSummary.count)} dei {fmt(noteSummary.periods)} periodi rivisti.</span>
@@ -1008,7 +1008,7 @@ export function WeekPlanPanel({ state, toast, refresh, defaultFrom, currentPerio
             </section>
           ))}
         </div>
-        <p className="hint">Le sessioni svolte includono attività parziali e senza piano; la compliance confronta il carico svolto con quello pianificato.</p>
+        <p className="hint">Completate anche parziali e senza piano; compliance sul carico.</p>
       </article>
 
       <article className="card">
@@ -1096,7 +1096,7 @@ function WeekSportLoad({ week, loading }: { week: Any; loading: boolean }) {
               </li>
             ))}
           </ul>}
-      <p className="hint">Solo carichi già registrati in piano e attività (incluse quelle senza piano); uno sport senza etichetta è in «Altro» e un carico mancante rende il totale non disponibile, mai stimato.</p>
+      <p className="hint">Solo carichi registrati; sport mancante in «Altro». Carico mancante = totale non disponibile.</p>
     </article>
   );
 }
@@ -1138,8 +1138,8 @@ function WeekSessionGoal({ state, save, toast, completedSessions }: { state: Any
           ? 'Sessioni completate del periodo non disponibili.'
           : completed >= goal
             ? `Obiettivo raggiunto nel periodo (${percent}%).`
-            : `Mancano ${goal - completed} ${goal - completed === 1 ? 'sessione' : 'sessioni'} all’obiettivo del periodo (${percent}%).`} Le completate includono le attività senza piano; piano e compliance non cambiano.</p>
-      </> : <p className="hint">Imposta quante sessioni vuoi completare a settimana: vedrai il progresso reale qui e nell’archivio. Senza obiettivo nessun progresso viene mostrato.</p>}
+            : `Mancano ${goal - completed} ${goal - completed === 1 ? 'sessione' : 'sessioni'} all’obiettivo (${percent}%).`} Le completate includono le attività senza piano.</p>
+      </> : <p className="hint">Imposta le sessioni a settimana per vedere il progresso qui e nell’archivio.</p>}
       <form className="week-goal-form" onSubmit={submit}>
         <label>Sessioni a settimana<input type="number" inputMode="numeric" min={1} max={21} step={1} value={draft} placeholder="Es. 5" aria-label="Obiettivo settimanale di sessioni completate" onChange={(event) => setDraft(event.target.value)} /></label>
         <button className="btn primary small" type="submit" disabled={busy || !draft.trim() || Number(draft) === goal}>{busy ? 'Salvo…' : 'Salva obiettivo'}</button>
@@ -1379,7 +1379,7 @@ export function WeekReviewPage({ state, save, toast, defaultFrom, compareFrom, c
               </div>;
             })}
           </dl>
-          <p className="hint">Recupero accanto al carico: sonno e HRV sono medie dei soli giorni registrati in ciascun periodo, con la fonte indicata sopra; i giorni mancanti non sono stimati.</p>
+          <p className="hint">Sonno e HRV: medie dei soli giorni registrati, con fonte; mancanti non stimati.</p>
         </section> : null}
       </article> : null}
 
@@ -1815,7 +1815,7 @@ export function WorkoutBuilder({ state, toast, refresh }: { state: Any; toast: (
             <div className="form-row"><label>Data<input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label><label>Ora<input type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} /></label></div>
             <div className="row"><button className="btn primary" onClick={() => push()} disabled={busy}>{busy ? '…' : 'Anteprima invio'}</button></div>
             {preview?.preview && <div className="code-box"><span style={{ fontSize: 14, letterSpacing: 0 }}>{preview.preview.name} · {dateIt(preview.preview.start_date_local?.slice(0, 10) || date)}</span><small>{preview.preview.type} · carico {preview.preview.icu_training_load} · {Math.round((preview.preview.moving_time || 0) / 60)}′</small><pre className="workout-text">{preview.description}</pre><div className="row"><button className="btn primary small" onClick={approve} disabled={busy}>Approva e scrivi</button><button className="btn small" onClick={() => setPreview(null)}>Annulla</button></div></div>}
-            <p className="hint">Nulla viene scritto finché non approvi. Intervals.icu accetta l’evento e lo distribuisce ai dispositivi collegati.</p>
+            <p className="hint">Nulla viene scritto finché non approvi. Intervals.icu distribuisce l’evento ai dispositivi.</p>
           </div>
           <div className="card-head" style={{ marginTop: 16 }}><span className="kicker">Libreria sedute</span><span className="mini">{saved.length} personali · {library.length} pronte</span></div>
           {saved.length ? <>
@@ -2017,12 +2017,12 @@ export function AnalysisPanel({ state, toast, refresh, focus, onFocusHandled }: 
           <div className="card-head"><span className="kicker">Potenza e soglia</span><span className="pill">stima da stream</span></div>
           {bests ? <div className="metrics"><div><strong>{fmt(bests.cp)} W</strong><span>Potenza critica</span></div><div><strong>{fmt(bests.wPrime / 1000, 1)} kJ</strong><span>W′</span></div><div><strong>{fmt(summary?.vo2max?.value, 1)}</strong><span>VO2max ml/kg/min</span></div></div> : <p className="empty-mini">Analizza almeno un’attività con potenza per stimare CP, W′ e VO2max.</p>}
           {summary?.powerCurve?.length ? <table className="data"><thead><tr><th>Durata</th><th>Potenza</th><th>W/kg</th></tr></thead><tbody>{summary.powerCurve.map((p: Any) => <tr key={p.seconds}><td>{p.seconds >= 3600 ? `${p.seconds / 3600} h` : `${p.seconds / 60}′`}</td><td>{fmt(p.value)} W</td><td>{Number(state?.profile?.weightKg) > 0 ? fmt(Number(p.value) / Number(state.profile.weightKg), 2) : '—'}</td></tr>)}</tbody></table> : null}
-          <p className="hint">Curva potenza: il valore migliore su tutte le sedute analizzate. CP e W′ dal modello bicomponente su 2-5′ e 10-20′. VO2max: da W/kg a 5′ (bici) o da passo (corsa), ±10%.</p>
+          <p className="hint">Curva potenza: miglior valore su tutte le sedute. CP/W′ su 2-5′ e 10-20′. VO2max ±10%.</p>
         </article>
         <article className="card">
           <div className="card-head"><span className="kicker">Previsioni gara</span><span className="pill">stima Riegel</span></div>
           {summary?.racePredictions?.length ? summary.racePredictions.map((p: Any) => <div className="link-row" key={p.distance}><div><strong>{p.distance >= 1000 ? `${(p.distance / 1000).toFixed(p.distance % 1000 === 0 ? 0 : 1)} km` : `${p.distance} m`}</strong><span>{p.source}</span></div><span className="mono">{clock(p.seconds)}</span></div>) : <p className="empty-mini">Le previsioni compaiono dopo aver analizzato una corsa con distanza.</p>}
-          <p className="hint">Riegel con esponente 1,06 da una prestazione di riferimento (5 km se presente). È una stima, non una promessa.</p>
+          <p className="hint">Riegel (esponente 1,06) da una prestazione di riferimento. Stima, non promessa.</p>
           {summary?.monthlyLoad?.length ? <div className="monthly-load">
             <div className="card-head"><span className="kicker">Carico mensile</span><span className="row"><span className="mini">{summary.monthlyLoad.length} mesi</span><button className="btn small" onClick={() => downloadCsv('sintesi-analisi.csv', summaryChartsCsv(summary.monthlyLoad || [], summary.weeklyPowerTrend || [], summary.weeklyLoad || []))}>Esporta CSV</button></span></div>
             <div className="bars small monthly-bars" role="list" aria-label="Carico mensile dalle attività analizzate">
@@ -2054,11 +2054,11 @@ export function AnalysisPanel({ state, toast, refresh, focus, onFocusHandled }: 
           <label>Al<input type="date" value={rangeTo} onChange={(e) => setDateRange((current) => ({ ...current, to: e.target.value }))} /></label>
           <div className="row"><button className="btn small" onClick={() => load()} disabled={recordBusy !== ''}>Applica</button><button className="btn small" onClick={() => { setDateRange({ from: '', to: '' }); load('', ''); }} disabled={recordBusy !== ''}>Azzera date</button></div>
         </div>
-        {rangeFrom || rangeTo ? <p className="hint">Intervallo: {rangeFrom ? dateIt(rangeFrom) : 'inizio'} → {rangeTo ? dateIt(rangeTo) : 'oggi'}. Record e confronti coprono solo questo periodo.</p> : null}
+        {rangeFrom || rangeTo ? <p className="hint">Intervallo: {rangeFrom ? dateIt(rangeFrom) : 'inizio'} → {rangeTo ? dateIt(rangeTo) : 'oggi'}. Record e confronti solo qui.</p> : null}
         {recordBusy ? <p className="hint">Aggiorno il record personale…</p> : null}
         {summary?.powerBests?.length ? <div className="table-scroll wide"><table className="data"><thead><tr><th>Durata</th><th>Potenza</th><th>Attività</th><th>Data</th><th /></tr></thead><tbody>{summary.powerBests.map((b: Any) => <tr key={`p-${b.seconds}`} className={recordState(b)}><td>{b.seconds >= 3600 ? `${b.seconds / 3600} h` : `${b.seconds / 60}′`}</td><td>{fmt(b.value)} W{b.pr?.isRecord ? <span className="pr-badge">PR</span> : b.pr?.beaten ? <span className="pr-badge new">PR!</span> : null}</td><td>{b.name || '—'}</td><td>{b.date ? dateIt(b.date) : '—'}</td><td>{b.pr?.isRecord ? <button className="btn small" onClick={() => removeRecord({ ...b, metric: 'power', key: b.seconds })} disabled={recordBusy === `power-${b.seconds}`}>Rimuovi</button> : <button className="btn small" onClick={() => markRecord({ ...b, metric: 'power', key: b.seconds })} disabled={recordBusy === `power-${b.seconds}`}>Segna PR</button>}</td></tr>)}</tbody></table></div> : <p className="empty-mini">Nessun best effort di potenza: analizza un’attività con lo stream potenza.</p>}
         {summary?.paceBests?.length ? <div className="table-scroll wide"><table className="data"><thead><tr><th>Distanza</th><th>Tempo</th><th>Passo</th><th>Attività</th><th>Data</th><th /></tr></thead><tbody>{summary.paceBests.map((b: Any) => <tr key={`d-${b.distance}`} className={recordState(b)}><td>{b.distance >= 1000 ? `${(b.distance / 1000).toFixed(b.distance % 1000 === 0 ? 0 : 1)} km` : `${b.distance} m`}</td><td>{clock(b.seconds)}</td><td>{clock(Math.round(b.seconds / (b.distance / 1000)))} /km{b.pr?.isRecord ? <span className="pr-badge">PR</span> : b.pr?.beaten ? <span className="pr-badge new">PR!</span> : null}</td><td>{b.name || '—'}</td><td>{b.date ? dateIt(b.date) : '—'}</td><td>{b.pr?.isRecord ? <button className="btn small" onClick={() => removeRecord({ ...b, metric: 'pace', key: b.distance })} disabled={recordBusy === `pace-${b.distance}`}>Rimuovi</button> : <button className="btn small" onClick={() => markRecord({ ...b, metric: 'pace', key: b.distance })} disabled={recordBusy === `pace-${b.distance}`}>Segna PR</button>}</td></tr>)}</tbody></table></div> : null}
-        <p className="hint">Il valore migliore per ogni durata e distanza tra le sedute analizzate, con l’attività in cui è stato ottenuto. Solo dati presenti negli stream: nessuna stima.</p>
+        <p className="hint">Best per durata e distanza nelle sedute analizzate, con data. Solo stream.</p>
         <RangeComparison comparison={summary?.rangeComparison} />
       </article>
       <article className="card">
@@ -2097,7 +2097,7 @@ export function AnalysisPanel({ state, toast, refresh, focus, onFocusHandled }: 
                 </div>
               </div> : null}
               {templatePrompt === s.activityId ? <div className="template-dialog" role="dialog" aria-label="Salva come template">
-                <p className="hint">Scegli i target del nuovo template. Durate e note con le medie misurate restano in entrambi i casi.</p>
+                <p className="hint">Scegli i target del nuovo template; durate e note restano.</p>
                 <div className="row">
                   <button className="btn small" onClick={() => saveTemplate(s.activityId, false)} disabled={templateBusy === s.activityId}>Mantieni i target pianificati</button>
                   <button className="btn small" onClick={() => saveTemplate(s.activityId, true)} disabled={templateBusy === s.activityId}>Usa i valori misurati come target</button>
@@ -2276,13 +2276,13 @@ export function NutritionPlanPanel({ state, save, toast }: { state: Any; save: (
             {plan.notes?.map((n: string) => <p className="hint" key={n}>• {n}</p>)}
             {plan.meals?.map((m: Any) => <div className="plan-meal" key={m.meal}><strong>{m.meal}{m.adjusted ? ' · ricalcolato' : ''}</strong><span>{fmt(m.kcal)} kcal · P {fmt(m.protein)} · C {fmt(m.carbs)} · G {fmt(m.fat)}</span>{m.items?.map((it: Any) => <span className="plan-item" key={it.id}>{it.name} {it.grams} g</span>)}</div>)}
           </div> : planTargets && planTargets.available === false ? <p className="empty-mini">Piano non disponibile: completa il profilo atleta in Corpo ({(planTargets.missing || []).join(', ')}).</p> : <p className="empty-mini">Carico il piano…</p>}
-          <p className="hint">Il piano ricalcola i pasti non ancora registrati sui macro rimasti. È una stima: gli alimenti si possono selezionare nel diario qui sotto.</p>
+          <p className="hint">Il piano ricalcola i pasti non registrati sui macro rimasti. Stima.</p>
         </article>
         <article className="card">
           <div className="card-head"><span className="kicker">Cosa mangiare attorno all’allenamento</span><span className="pill">fueling</span></div>
           {plan?.training ? <div>
             <div className="metrics"><div><strong>{plan.training.pre.carbs} g</strong><span>Prima · {plan.training.pre.when}</span></div><div><strong>{plan.training.during.carbsPerHour} g/h</strong><span>Durante · {plan.training.during.fluidMlPerHour} ml/h</span></div><div><strong>{plan.training.post.carbs} g</strong><span>Dopo · {plan.training.post.when}</span></div></div>
-            <p className="hint">Totale durante la seduta: {plan.training.during.totalCarbs} g di carboidrati ({plan.training.during.sodiumMgPerHour} mg/h di sodio){plan.training.gels ? ` ≈ ${plan.training.gels} gel da 25 g` : ''}. Proteine dopo: {plan.training.post.protein} g.</p>
+            <p className="hint">Durante: {plan.training.during.totalCarbs} g di carboidrati ({plan.training.during.sodiumMgPerHour} mg/h di sodio){plan.training.gels ? ` ≈ ${plan.training.gels} gel` : ''}. Proteine dopo: {plan.training.post.protein} g.</p>
           </div> : <p className="empty-mini">Nessuna seduta in calendario oggi: il piano usa i macro standard.</p>}
           {insights.length > 0 && <div className="card-head" style={{ marginTop: 14 }}><span className="kicker">Consigli dai tuoi dati</span></div>}
           {insights.map((i) => <p className="hint" key={i}>• {i}</p>)}
@@ -2366,14 +2366,14 @@ export function CoachBoard({ state, save, toast, refresh }: { state: Any; save: 
       <div className="grid two">
         <article className="card">
           <div className="card-head"><span className="kicker">Gear e manutenzione</span><span className="pill">{gear?.due?.length ? `${gear.due.length} in scadenza` : 'ok'}</span></div>
-          {gear?.items?.length ? gear.items.map((x: Any) => <div className="meal" key={x.id}><div><strong>{x.name}</strong><span>{fmt(x.km, 1)} km{x.serviceEveryKm ? ` · tagliando ogni ${fmt(x.serviceEveryKm)} km` : ''}{x.dueInKm != null ? ` · ${x.due ? `${fmt(Math.abs(x.dueInKm))} km oltre` : `${fmt(x.dueInKm)} km`}` : ''}</span><div className="progress"><span style={{ width: `${Math.min(100, x.wearPct || 0)}%`, background: x.due ? '#c0392b' : 'var(--moss)' }} /></div></div><button className="x" onClick={() => delGear(x.id)} aria-label={`Elimina ${x.name}`}>×</button></div>) : <p className="empty-mini">Nessun componente: aggiungi bici o scarpe; i km si calcolano dalle attività con il nome corrispondente.</p>}
+          {gear?.items?.length ? gear.items.map((x: Any) => <div className="meal" key={x.id}><div><strong>{x.name}</strong><span>{fmt(x.km, 1)} km{x.serviceEveryKm ? ` · tagliando ogni ${fmt(x.serviceEveryKm)} km` : ''}{x.dueInKm != null ? ` · ${x.due ? `${fmt(Math.abs(x.dueInKm))} km oltre` : `${fmt(x.dueInKm)} km`}` : ''}</span><div className="progress"><span style={{ width: `${Math.min(100, x.wearPct || 0)}%`, background: x.due ? 'var(--danger)' : 'var(--moss)' }} /></div></div><button className="x" onClick={() => delGear(x.id)} aria-label={`Elimina ${x.name}`}>×</button></div>) : <p className="empty-mini">Nessun componente: aggiungi bici o scarpe; i km si calcolano dalle attività con il nome corrispondente.</p>}
           <form className="form" onSubmit={addGear}>
             <div className="form-row"><label>Nome<input value={g.name} onChange={(e) => setG({ ...g, name: e.target.value })} placeholder="Es. Bici da strada" /></label><label>Tipo<select value={g.kind} onChange={(e) => setG({ ...g, kind: e.target.value })}><option value="bike">Bici</option><option value="shoes">Scarpe</option><option value="chain">Catena</option><option value="tires">Gomme</option><option value="brakes">Pastiglie</option><option value="other">Altro</option></select></label></div>
             <div className="form-row"><label>Corrispondenza nel nome attività<input value={g.match} onChange={(e) => setG({ ...g, match: e.target.value })} placeholder="Es. Canyon" /></label><label>Tagliando ogni km<input type="number" value={g.serviceEveryKm} onChange={(e) => setG({ ...g, serviceEveryKm: e.target.value })} /></label></div>
             <div className="form-row"><label>Km già percorsi (offset)<input type="number" value={g.offsetKm} onChange={(e) => setG({ ...g, offsetKm: e.target.value })} /></label><label>Km dall’ultimo tagliando<input type="number" value={g.sinceServiceKm} onChange={(e) => setG({ ...g, sinceServiceKm: e.target.value })} /></label></div>
             <button className="btn primary" type="submit">Aggiungi componente</button>
           </form>
-          <p className="hint">I chilometri vengono dalle attività sincronizzate; l’offset copre i km percorsi prima di collegare Intervals.icu.</p>
+          <p className="hint">Km dalle attività sincronizzate; l’offset copre i km prima di Intervals.icu.</p>
         </article>
         <article className="card">
           <div className="card-head"><span className="kicker">Gare A/B/C</span><span className="pill">{races.length}</span></div>
@@ -2423,9 +2423,9 @@ export function WeatherCard({ state, save, toast }: { state: Any; save: (s: Any)
       {current ? <div>
         <div className="display sm">{fmt(current.temperature_2m)}°<span className="unit">{label} · percepita {fmt(current.apparent_temperature)}°</span></div>
         <div className="metrics"><div><strong>{fmt(current.precipitation, 1)} mm</strong><span>Pioggia</span></div><div><strong>{fmt(current.wind_speed_10m)} km/h</strong><span>Vento</span></div><div><strong>{w.daily?.temperature_2m_max?.[0] != null ? `${fmt(w.daily.temperature_2m_min?.[0])}–${fmt(w.daily.temperature_2m_max?.[0])}°` : '—'}</strong><span>Oggi</span></div></div>
-        {w.daily?.precipitation_probability_max?.[0] != null && <p className="hint">Pioggia probabile {fmt(w.daily.precipitation_probability_max[0])}% · vento max {fmt(w.daily.wind_speed_10m_max?.[0])} km/h. Con pioggia o vento forte meglio una seduta indoor o sposta di un giorno.</p>}
+        {w.daily?.precipitation_probability_max?.[0] != null && <p className="hint">Pioggia {fmt(w.daily.precipitation_probability_max[0])}% · vento max {fmt(w.daily.wind_speed_10m_max?.[0])} km/h. Se piove o c’è vento, meglio indoor.</p>}
         <p className="hint">Fonte Open-Meteo (senza chiave), {fetchedDate ? `aperto il ${fetchedDate}.` : 'data non disponibile.'}</p>
-      </div> : <p className="empty-mini">Tocca «Usa posizione» per meteo, pioggia e vento di oggi: serve per decidere seduta all’aperto o rullo.</p>}
+      </div> : <p className="empty-mini">Tocca «Usa posizione» per meteo, pioggia e vento di oggi.</p>}
     </article>
   );
 }
