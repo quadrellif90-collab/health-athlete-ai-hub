@@ -764,3 +764,16 @@ table.data tbody tr:hover { background: rgba(var(--moss-rgb), 0.06); }
 .install-banner .btn.primary { background: var(--volt); color: #0a2e2a; border-color: var(--volt); min-height: 44px; }
 .install-banner .install-close { background: transparent; color: var(--hero-ink); border-color: rgba(238, 244, 248, 0.35); min-height: 44px; }
 @media (max-width: 720px) { .install-banner { margin-left: 14px; margin-right: 14px; } .login-card .install-banner { margin-left: 0; margin-right: 0; } }
+
+/* Header compatto a 430 px: brand, pill e Esci su una riga sola, target 44 px. */
+@media (max-width: 430px) {
+  .topbar { padding: 12px 10px 10px; gap: 8px; }
+  .topbar .brand { min-width: 0; }
+  .topbar .brand div { min-width: 0; }
+  .topbar .brand strong { font-size: 16px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .top-right { gap: 4px; }
+  .top-right .pill { padding: 4px 9px; }
+}
+@media (max-width: 400px) {
+  .topbar .brand strong { font-size: 15px; }
+}
