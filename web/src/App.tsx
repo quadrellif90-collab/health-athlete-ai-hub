@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ComponentType, type FormEvent, type KeyboardEvent } from 'react';
 import { installBannerMode, isIosSafari, isStandalone } from './pwa-install.mjs';
+import { scrollShellToTop, viewportAppHeight } from './shell-scroll.mjs';
 import { api, loadConfig, demoLogin, exchangeNhostCallback, getToken, setToken, getStateVersion, setStateVersion, googleLoginUrl, type Config } from './api';
 // Viste pesanti caricate a richiesta: login e shell restano leggeri,
 // i chunk arrivano quando apri la sezione (cache immutabile sugli asset).
@@ -487,7 +488,7 @@ function TrainingView({ state, save, toast, refresh }: { state: Any; save: (s: A
     <section>
       <div className="view-head"><p className="kicker">CARICO, CALENDARIO, ANALISI</p><h1>Allenamento.</h1><p>Tutte le discipline, non solo bici.</p></div>
       <div className="subtabs" role="tablist" aria-label="Sezioni allenamento" onKeyDown={tabKeyNav}>
-        {[['settimana', 'Settimana'], ['revisione', 'Revisione'], ['archivio', 'Archivio'], ['builder', 'Builder'], ['analisi', 'Analisi'], ['forza', 'Forza'], ['board', 'Gare e gear']].map(([id, label]) => <button key={id} role="tab" aria-selected={sub === id} tabIndex={sub === id ? 0 : -1} className={sub === id ? 'active' : ''} onClick={() => { setSub(id); window.scrollTo({ top: 0 }); }}>{label}</button>)}
+        {[['settimana', 'Settimana'], ['revisione', 'Revisione'], ['archivio', 'Archivio'], ['builder', 'Builder'], ['analisi', 'Analisi'], ['forza', 'Forza'], ['board', 'Gare e gear']].map(([id, label]) => <button key={id} role="tab" aria-selected={sub === id} tabIndex={sub === id ? 0 : -1} className={sub === id ? 'active' : ''} onClick={() => { setSub(id); scrollShellToTop(document, window); }}>{label}</button>)}
       </div>
       {sub === 'settimana' && <div>
         <div className="grid two">
@@ -510,8 +511,8 @@ function TrainingView({ state, save, toast, refresh }: { state: Any; save: (s: A
       {sub === 'revisione' && <WeekReviewPage state={state} save={save} toast={toast} defaultFrom={reviewFrom || undefined} compareFrom={reviewCompareFrom || undefined} currentPeriodStart={reviewCurrentFrom || todayStr()} onFromChange={setReviewFrom} onOpenAnalysis={openAnalysis} />}
       {sub === 'archivio' && <WeekArchivePanel
         toast={toast}
-        onOpenPeriod={(from, currentFrom) => { setReviewFrom(from); setReviewCompareFrom(''); setReviewCurrentFrom(currentFrom); setSub('revisione'); window.scrollTo({ top: 0 }); }}
-        onComparePeriods={(from, compareFrom, currentFrom) => { setReviewFrom(from); setReviewCompareFrom(compareFrom); setReviewCurrentFrom(currentFrom); setSub('revisione'); window.scrollTo({ top: 0 }); }}
+        onOpenPeriod={(from, currentFrom) => { setReviewFrom(from); setReviewCompareFrom(''); setReviewCurrentFrom(currentFrom); setSub('revisione'); scrollShellToTop(document, window); }}
+        onComparePeriods={(from, compareFrom, currentFrom) => { setReviewFrom(from); setReviewCompareFrom(compareFrom); setReviewCurrentFrom(currentFrom); setSub('revisione'); scrollShellToTop(document, window); }}
       />}
       {sub === 'builder' && <WorkoutBuilder state={state} toast={toast} refresh={refresh} />}
       {sub === 'analisi' && <AnalysisPanel state={state} toast={toast} refresh={refresh} focus={focusActivity} onFocusHandled={() => setFocusActivity(null)} />}
@@ -586,7 +587,7 @@ function NutritionView({ state, save, toast, refresh }: { state: Any; save: (s: 
     <section>
       <div className="view-head"><p className="kicker">CARBURANTE E DIETE</p><h1>Nutrizione.</h1>{tg.available ? <p>Il cibo segue l’allenamento: più carico, più carboidrati. Obiettivo {fmt(tg.kcal)} kcal{tg.tdee ? ` (stima TDEE ${fmt(tg.tdee)}${tg.checkin ? `, check-in ${tg.checkin > 0 ? '+' : ''}${tg.checkin}` : ''})` : ''}, P {fmt(tg.protein)} g, C {fmt(tg.carbs)} g, G {fmt(tg.fat)} g.{tg.load >= 60 ? ' Giorno duro: più carboidrati.' : ''}</p> : <p>Target non disponibile: completa il profilo atleta in Corpo ({tg.missing.join(', ')}). Niente valori inventati.</p>}</div>
       <div className="subtabs" role="tablist" aria-label="Sezioni nutrizione" onKeyDown={tabKeyNav}>
-        {[['piano', 'Piano e gara'], ['diario', 'Diario'], ['ricette', 'Ricette e pasti']].map(([id, label]) => <button key={id} role="tab" aria-selected={sub === id} tabIndex={sub === id ? 0 : -1} className={sub === id ? 'active' : ''} onClick={() => { setSub(id); window.scrollTo({ top: 0 }); }}>{label}</button>)}
+        {[['piano', 'Piano e gara'], ['diario', 'Diario'], ['ricette', 'Ricette e pasti']].map(([id, label]) => <button key={id} role="tab" aria-selected={sub === id} tabIndex={sub === id ? 0 : -1} className={sub === id ? 'active' : ''} onClick={() => { setSub(id); scrollShellToTop(document, window); }}>{label}</button>)}
       </div>
       {sub === 'piano' && <NutritionPlanPanel state={state} save={save} toast={toast} />}
       {sub === 'ricette' && <RecipesPanel state={state} toast={toast} refresh={refresh} />}
@@ -1410,8 +1411,46 @@ export default function App() {
     };
   }, [me, loading, tab]);
 
+  useEffect(() => {
+    // iPhone: il guscio segue lo schermo visibile (anche con la tastiera
+    // aperta) e il campo in uso resta visibile nell'area che scorre.
+    const viewport = window.visualViewport;
+    const root = document.documentElement;
+    const sync = () => {
+      const height = viewportAppHeight(viewport, window.innerHeight);
+      if (height) root.style.setProperty('--app-h', `${height}px`);
+    };
+    let frame = 0;
+    const update = () => {
+      if (frame) cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        sync();
+        const active = document.activeElement as HTMLElement | null;
+        const main = document.querySelector('.main');
+        if (main && active && active !== document.body && main.contains(active)) {
+          try { active.scrollIntoView({ block: 'nearest' }); } catch { /* niente scrollIntoView */ }
+        }
+      });
+    };
+    sync();
+    viewport?.addEventListener('resize', update);
+    viewport?.addEventListener('scroll', update);
+    window.addEventListener('resize', update);
+    window.addEventListener('orientationchange', update);
+    document.addEventListener('focusin', update);
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      viewport?.removeEventListener('resize', update);
+      viewport?.removeEventListener('scroll', update);
+      window.removeEventListener('resize', update);
+      window.removeEventListener('orientationchange', update);
+      document.removeEventListener('focusin', update);
+      root.style.removeProperty('--app-h');
+    };
+  }, []);
+
   function notify(msg: string) { setToast(msg); window.setTimeout(() => setToast(''), 3200); }
-  function selectTab(id: string) { setTab(id); window.scrollTo({ top: 0 }); }
+  function selectTab(id: string) { setTab(id); scrollShellToTop(document, window); }
   async function loadMe() {
     const m = await api('/api/me');
     setMe(m);

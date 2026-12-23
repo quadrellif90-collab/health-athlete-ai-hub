@@ -716,14 +716,25 @@ table.data tbody tr:hover { background: rgba(var(--moss-rgb), 0.06); }
 .code-box { border-radius: var(--radius-sm); }
 .alert-status, .template-dialog, .analysis-note, .week-note, .week-comparison-period { border-radius: var(--radius-sm); }
 
-/* navigazione mobile in basso: pollice prima, contenuto libero sopra */
+/* iPhone: guscio fisso a schermo intero — header e barra in basso restano
+   fermi, solo .main scorre dentro la propria area; il guscio segue lo schermo
+   visibile (--app-h da visualViewport, anche con la tastiera aperta). */
 @media (max-width: 700px) {
-  .app { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
-  .main { padding: 10px 14px 36px; }
+  html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+  body { position: fixed; inset: 0; width: 100%; }
+  .app { display: flex; flex-direction: column; height: var(--app-h, 100dvh); min-height: 0; padding-bottom: 0; overflow: hidden; }
+  .shell-top { order: 1; flex: none; position: relative; top: auto; }
+  .install-banner { order: 2; flex: none; margin: 10px 14px 0; max-width: none; }
+  .main {
+    order: 3; flex: 1 1 auto; min-height: 0; width: 100%;
+    overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
+    padding: 10px 14px 16px;
+  }
   .topbar { padding: 12px 14px 10px; }
+  /* fuori da .shell-top: il backdrop-filter dell'header intrappolerebbe il fixed */
   .tabs-wrap {
-    /* fuori da .shell-top: il backdrop-filter dell'header intrappolerebbe il fixed */
-    position: fixed; left: 10px; right: 10px; width: auto; max-width: none; top: auto; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 30;
+    order: 4; flex: none; position: relative; left: auto; right: auto; top: auto; bottom: auto;
+    width: auto; max-width: none; margin: 0 10px calc(10px + env(safe-area-inset-bottom)); z-index: 30;
     padding: 8px; border-radius: 24px; border: 1px solid var(--line);
     background: var(--glass); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
     box-shadow: var(--shadow-pop);
@@ -732,10 +743,19 @@ table.data tbody tr:hover { background: rgba(var(--moss-rgb), 0.06); }
   .tabs { padding: 0; gap: 4px; }
   .tabs button { flex: 1 0 auto; padding: 9px 12px; border-color: transparent; background: transparent; }
   .tabs button.active { background: var(--moss); color: var(--on-accent); border-color: var(--moss); }
+  /* .main è il contenitore che scorre: l'intestazione della settimana si ancora in cima a .main */
+  .week-page-head { top: 0; }
   .toast { bottom: calc(96px + env(safe-area-inset-bottom)); }
-  .card { padding: 18px; }
+  .card { padding: 18px; scroll-margin-top: 12px; }
   .card.ink { padding: 22px; }
   .metrics { gap: 6px; }
+  /* anche la schermata di accesso e quella di avvio scorrono dentro il guscio */
+  .login-screen {
+    height: var(--app-h, 100dvh); min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;
+    place-items: start center;
+  }
+  .login-card { margin: auto 0; }
+  .boot { height: var(--app-h, 100dvh); min-height: 0; overflow-y: auto; }
 }
 @media (max-width: 360px) {
   .metrics strong { font-size: 14px; }

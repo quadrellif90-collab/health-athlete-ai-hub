@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api } from './api';
+import { scrollShellToTop } from './shell-scroll.mjs';
 
 type Any = Record<string, any>;
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -107,7 +108,7 @@ export function RecipesPanel({ state, toast, refresh }: { state: Any; toast: (s:
     setEditingId(r.id);
     setDraft({ name: r.name, servings: String(r.servings || 1), ingredients: (r.ingredients || []).map((i: Any) => ({ ...i })) });
     setResults([]);
-    window.scrollTo({ top: 0 });
+    scrollShellToTop(document, window);
   }
 
   async function deleteRecipe(id: string) {
