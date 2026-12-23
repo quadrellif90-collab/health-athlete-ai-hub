@@ -22,7 +22,8 @@ test('stack di sistema Pulse definito e usato per display e testo', () => {
   assert.match(css, /--font-display:/);
   assert.match(css, /--font-text:/);
   assert.match(css, /body \{[^}]*font-family: var\(--font-text\)/);
-  assert.match(css, /\.display \{[^}]*font-family: var\(--font-display\)[^}]*font-weight: 800/);
+  assert.match(css, /\.display \{[^}]*font-family: var\(--font-display\)[^}]*font-weight: 700/);
+  assert.ok(!css.includes('Avenir Next'));
   assert.ok(!css.includes('Anybody'));
   assert.ok(!css.includes('Instrument Sans'));
 });
