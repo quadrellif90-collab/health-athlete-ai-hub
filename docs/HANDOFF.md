@@ -80,7 +80,7 @@ web/src/
   views-format.mjs              formattazione pura estratta da views-extra (numeri, date, etichette, CSV)
   recipes.tsx                   Ricette e pasti
   recovery.tsx                  Check-in recupero
-  styles.css                    design system (chalk/paper/ink/moss/volt, raggi 12–24px)
+  styles.css                    design system (chalk/paper/ink/moss + segnali calmi, tipografia di sistema, card piatte raggio 12–20 px)
   api.ts                        fetch, config, login demo, PKCE Google, callback Nhost
   *.mjs                         logica pura testata (settimane, date, report CSV, ecc.)
 web/public/                     manifest PWA, service worker, icona SVG
@@ -192,7 +192,19 @@ Secondo tentativo reale Filippo: `get_stats` rispondeva ma 14 elementi non erano
 
 ## 3-septies. Redesign UI "Pulse" (locale, 2026-12-22, v0.9.0)
 
-Filippo ha chiesto grafica nuova, moderna e usabile prima del cron esterno (P0-03 in pausa dietro questa priorità). Nuovo design system in `web/src/styles.css`: palette teal/volt su superfici chiare e **tema scuro automatico** da `prefers-color-scheme` (prima solo chiaro), token semantici con contrasti WCAG AA calcolati in entrambi i temi, hero readiness a gradiente scuro con KPI grandi, navigazione mobile fissa in basso a vetro (target >=44 px mantenuti), card radius 20 con ombre morbide, pulsanti primari teal, input con focus ring, barre/progress a gradiente, chat/tabelle/badge/stati vuoti/loading coerenti in tutte le viste incluse quelle lazy. Nessuna dipendenza nuova, nessun font nuovo (Anybody/Instrument Sans), nessun contratto API/testo/funzione cambiato. Da verificare visivamente su iPhone dopo il deploy.
+Filippo ha chiesto grafica nuova, moderna e usabile prima del cron esterno (P0-03 in pausa dietro questa priorità). Nuovo design system in `web/src/styles.css`: palette teal/volt su superfici chiare e **tema scuro automatico** da `prefers-color-scheme` (prima solo chiaro), token semantici con contrasti WCAG AA calcolati in entrambi i temi, hero readiness a gradiente scuro con KPI grandi, navigazione mobile fissa in basso a vetro (target >=44 px mantenuti), card radius 20 con ombre morbide, pulsanti primari teal, input con focus ring, barre/progress a gradiente, chat/tabelle/badge/stati vuoti/loading coerenti in tutte le viste incluse quelle lazy. Nessuna dipendenza nuova, nessun font nuovo (Anybody/Instrument Sans), nessun contratto API/testo/funzione cambiato. Da verificare visivamente su iPhone dopo il deploy. **Superato dal rinnovo visivo del 2026-12-23** (vedi §3-septies-bis): restano i token colore semantici e il tema scuro, ma niente gradienti/ombre/glass, un solo accento calmo.
+
+## 3-septies-bis. Rinnovo visivo Pulse (2026-12-23, commit `712b4ad` e `e113889`)
+
+Un solo passaggio visivo su tutte le schermate, senza cambiare funzioni o etichette:
+
+- **Tipografia di sistema**: `--font-display` e `--font-text` sono lo stack nativo (`system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif`), via `'Avenir Next'`; titoli, numeri e card a peso 700 (prima 800), `kicker` 600 con spaziatura 0.08em, `letter-spacing` ridotto, interlinea 1.5 (body 15.5px). Test `tests/system-fonts.test.mjs` aggiornato (font 700, nessun Avenir Next).
+- **Un accento calmo**: `--moss` teal calmo (`#1e6b5c` chiaro, `#7fc4b4` scuro) guida bottoni, tab attivi, focus, link e grafici; `--volt` diventa un mint tenue (`#cfe6e0`) solo per selezione e testo sull’hero; i segnali semantici sono attenuati (`--flame`, `--gold`, `--azure`, `--danger`) e le barre colorate inline usano i token (prima hex fissi).
+- **Card piatte raggio 12–20 px**: `--radius` 18, `--radius-sm` 14; card 18, hero e login 20, righe interattive 14–16, `--shadow-card`/`--shadow-pop` = `none`; via gradienti (body e login tinta unita, hero `#17332d`/`#0c211c` senza alone, mark piatto, barre/progress tinta unita, niente `::after` decorativo), via `backdrop-filter` (header, barra in basso, intestazione settimana tinta unita).
+- **Più respiro e meno riquadri**: `.main` 20/56 px desktop e 16/20 px mobile, card 22 px (20 mobile), griglia 16 px, righe 13 px, intestazioni 18/24 px; rimossi bordi/riquadri annidati su `.week-comparison-period`, `.completion-consistency-state`, `.template-dialog`, `.analysis-note`, `.week-note`, `.step`, `.mode`, `.thread`, `.food-result`, `.week-sport-load li`, `.code-box`, empty senza bordo né sfondo; mark `.brand .mark` con testo `--on-accent` leggibile (collisione con `.brand span` risolta).
+- **Testi brevi in italiano**: accorciati lead, sottotitoli, hint e avvisi lunghi in `App.tsx`, `views-extra.tsx`, `recipes.tsx`, `recovery.tsx` e `main.tsx`; tutte le etichette, i campi, i pulsanti e i flussi restano.
+
+Verificato su Render a 430×932 e 1280×800: font di sistema e peso 700, card raggio 18 (hero/login 20), `box-shadow: none`, nessun gradiente, nessun raggio > 20 px e nessun overflow orizzontale in Oggi, Allenamento, Nutrizione, Corpo, Profilo e Integrazioni; marca HAH bianca su teal; barra in basso fissa a desktop e in flusso a mobile; anteprima scura con i token scuri applicati inline. Contrasti calcolati WCAG AA in entrambi i temi: chiaro moss/paper 6,34 · muted/chalk 5,78 · hero-muted/hero-bg 7,79 · hero-ink 12,53; scuro moss/paper 8,48 · muted/paper 8,00 · on-accent/moss 8,54 · hero-muted 8,74. CI verde (web, server, docker). **Non verificato**: tema scuro con `prefers-color-scheme` reale (solo token inline), schermata di login aperta (stili da CSS) e resa su iPhone fisico.
 
 ## 3-undecies. P0-01 cancellazione account + P1-03 CAS stato (locale, 2026-12-22)
 
