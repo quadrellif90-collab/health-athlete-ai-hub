@@ -155,6 +155,7 @@ async function sendWebPush(subscription, payload, vapid, options = {}) {
  * conteggi e l'elenco `kept` da salvare nello stato.
  */
 export async function sendPushCampaign(subscriptions, payload, vapid, options = {}) {
+  if (!vapid?.configured) return { kept: [], sent: 0, failed: 0, removed: 0 };
   const list = Array.isArray(subscriptions) ? subscriptions : [];
   const kept = [];
   let sent = 0;
