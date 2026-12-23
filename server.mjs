@@ -1847,7 +1847,7 @@ async function handleAuthed(req, res, url, p, method, user) {
       const state = mode === 'code' ? verifier : pending;
       const authorizeUrl = buildAiOAuthAuthorizeUrl(kind, { state, challenge, callbackUri: aiOAuthRedirectUri(appUrlFromReq(req)), keyLabel: 'Health Athlete AI Hub' });
       await audit(user.id, 'ai.provider.oauth.start', 'ai_provider', null, { kind });
-      return sendJson(res, 200, { ok: true, authorizeUrl, mode, pending, redirectUri: aiOAuthRedirectUri(appUrlFromReq(req)) });
+      return sendJson(res, 200, { ok: true, authorizeUrl, mode, pending: mode === 'code' ? pending : null, redirectUri: aiOAuthRedirectUri(appUrlFromReq(req)) });
     } catch (err) {
       return sendError(res, err.status || 502, err.code || 'ai_oauth', err.message || 'Accesso OAuth non disponibile per questo provider.');
     }
