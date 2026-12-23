@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { withDefaults } from '../server/store.mjs';
 import {
   assessReadiness,
@@ -7,11 +8,24 @@ import {
   hasWeeklyRecapAttempt,
   liveEmailDeliveryAllowed,
   normalizeTrainingAlertPreferences,
+  normalizePushSubscription,
+  normalizePushSubscriptions,
+  addPushSubscription,
+  removePushSubscription,
+  normalizePushLast,
+  pushDeliveryKey,
+  MAX_PUSH_SUBSCRIPTIONS,
   trainingAlertCandidates,
   weekRecapPeriod
 } from '../server/training-alerts.mjs';
 
 const today = '2026-03-08';
+
+function pushKeys() {
+  const ecdh = crypto.createECDH('prime256v1');
+  ecdh.generateKeys();
+  return { p256dh: ecdh.getPublicKey().toString('base64url'), auth: crypto.randomBytes(16).toString('base64url') };
+}
 
 test('abilita email reali solo con APP_URL HTTPS pubblico non-preview', () => {
   assert.equal(liveEmailDeliveryAllowed(''), false);
@@ -24,17 +38,20 @@ test('le preferenze alert sono opt-out per default e accettano solo true boolean
   assert.deepEqual(normalizeTrainingAlertPreferences(), {
     weeklyRecap: false,
     hardWorkoutReminder: false,
-    lowReadiness: false
+    lowReadiness: false,
+    push: false
   });
-  assert.deepEqual(normalizeTrainingAlertPreferences({ weeklyRecap: true, hardWorkoutReminder: 1, unknown: true }), {
+  assert.deepEqual(normalizeTrainingAlertPreferences({ weeklyRecap: true, hardWorkoutReminder: 1, push: true, unknown: true }), {
     weeklyRecap: true,
     hardWorkoutReminder: false,
-    lowReadiness: false
+    lowReadiness: false,
+    push: true
   });
   assert.deepEqual(withDefaults({}).preferences.trainingAlerts, {
     weeklyRecap: false,
     hardWorkoutReminder: false,
-    lowReadiness: false
+    lowReadiness: false,
+    push: false
   });
 });
 
@@ -85,4 +102,54 @@ test('deduplica recap per settimana e alert per chiave anche dopo un fallimento'
   assert.equal(hasTrainingAlertAttempt([{ key: 'low-readiness:2026-03-08', status: 'sent' }], 'low-readiness:2026-03-09'), false);
   assert.equal(hasWeeklyRecapAttempt({ period, status: 'sending', attemptedAt: '2026-03-08T11:59:00.000Z' }, period, `${today}T12:00:00.000Z`), true);
   assert.equal(hasWeeklyRecapAttempt({ period, status: 'sending', attemptedAt: '2026-03-08T11:00:00.000Z' }, period, `${today}T12:00:00.000Z`), false);
+});
+
+
+test('iscrizione push: endpoint https pubblico e chiavi p256dh/auth valide', () => {
+  const keys = pushKeys();
+  const ok = normalizePushSubscription({ endpoint: 'https://fcm.googleapis.com/fcm/send/abc123', keys });
+  assert.equal(ok.id.length, 22);
+  assert.equal(ok.endpoint, 'https://fcm.googleapis.com/fcm/send/abc123');
+  assert.equal(ok.keys.p256dh, keys.p256dh);
+  assert.equal(ok.keys.auth, keys.auth);
+
+  assert.equal(normalizePushSubscription({ endpoint: 'http://fcm.googleapis.com/fcm/send/abc', keys }), null, 'solo https');
+  assert.equal(normalizePushSubscription({ endpoint: 'https://localhost/push', keys }), null, 'niente localhost');
+  assert.equal(normalizePushSubscription({ endpoint: 'https://192.168.1.10/push', keys }), null, 'niente IP');
+  assert.equal(normalizePushSubscription({ endpoint: 'https://fcm.googleapis.com/push', keys: { ...keys, auth: 'corto' } }), null, 'auth 16 byte');
+  assert.equal(normalizePushSubscription({ endpoint: 'https://fcm.googleapis.com/push', keys: { ...keys, p256dh: 'A'.repeat(86) } }), null, 'p256dh valida');
+  const other = crypto.createECDH('prime256v1'); other.generateKeys();
+  const compressed = Buffer.concat([Buffer.from([2]), other.getPublicKey().subarray(1)]).toString('base64url');
+  assert.equal(normalizePushSubscription({ endpoint: 'https://fcm.googleapis.com/push', keys: { ...keys, p256dh: compressed } }), null, 'punto non compresso');
+});
+
+test('iscrizioni push: deduplica per dispositivo, tetto 8 e rimozione per endpoint', () => {
+  const keys = pushKeys();
+  let list = [];
+  for (let i = 0; i < MAX_PUSH_SUBSCRIPTIONS + 1; i += 1) {
+    list = addPushSubscription(list, { endpoint: `https://fcm.googleapis.com/fcm/send/dev-${i}`, keys }, new Date(Date.UTC(2026, 2, 8, 10, i)));
+  }
+  assert.equal(list.length, MAX_PUSH_SUBSCRIPTIONS);
+  assert.ok(!list.some((item) => item.endpoint.endsWith('dev-0')), 'scarta la più vecchia');
+
+  const again = addPushSubscription(list, { endpoint: 'https://fcm.googleapis.com/fcm/send/dev-1', keys }, new Date(Date.UTC(2026, 2, 8, 11)));
+  assert.equal(again.length, MAX_PUSH_SUBSCRIPTIONS);
+  assert.equal(again.filter((item) => item.endpoint.endsWith('dev-1')).length, 1, 'niente duplicati');
+  assert.equal(again.find((item) => item.endpoint.endsWith('dev-1')).createdAt, '2026-03-08T10:01:00.000Z', 'conserva createdAt');
+
+  const removed = removePushSubscription(again, 'https://fcm.googleapis.com/fcm/send/dev-1');
+  assert.equal(removed.length, MAX_PUSH_SUBSCRIPTIONS - 1);
+  assert.ok(!removed.some((item) => item.endpoint.endsWith('dev-1')));
+
+  const stored = withDefaults({ trainingAlerts: { pushSubscriptions: again, pushLast: { at: '2026-03-08T10:30:00.000Z', kind: 'weekly-recap', ok: true, sent: 2, failed: 0 } } });
+  assert.equal(stored.trainingAlerts.pushSubscriptions.length, MAX_PUSH_SUBSCRIPTIONS);
+  assert.deepEqual(stored.trainingAlerts.pushLast, { at: '2026-03-08T10:30:00.000Z', kind: 'weekly-recap', ok: true, sent: 2, failed: 0 });
+});
+
+test('ultimo invio push e chiave di consegna dedicata', () => {
+  assert.deepEqual(normalizePushLast({ at: '2026-03-08T10:30:00.000Z', kind: 'hard-workout', ok: false, sent: 0, failed: 1 }), { at: '2026-03-08T10:30:00.000Z', kind: 'hard-workout', ok: false, sent: 0, failed: 1 });
+  assert.equal(normalizePushLast({ at: 'non-data', kind: 'weekly-recap', ok: true, sent: 1, failed: 0 }), null);
+  assert.equal(normalizePushLast({ at: '2026-03-08T10:30:00.000Z', kind: 'altro', ok: true, sent: 1, failed: 0 }), null);
+  assert.equal(pushDeliveryKey('hard-workout:2026-03-09'), 'push:hard-workout:2026-03-09');
+  assert.equal(hasTrainingAlertAttempt([{ key: 'push:hard-workout:2026-03-09', status: 'sent' }], pushDeliveryKey('hard-workout:2026-03-09')), true);
 });

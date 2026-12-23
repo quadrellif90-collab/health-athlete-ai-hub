@@ -75,3 +75,33 @@ self.addEventListener('fetch', (event) => {
     })
   );
 });
+
+// Notifiche push: payload JSON breve { title, body, url, kind }. Nessuna chiave
+// VAPID qui: la pubblica arriva dal server solo quando l'atleta attiva il push.
+self.addEventListener('push', (event) => {
+  let data = {};
+  try { data = event.data ? event.data.json() : {}; } catch { data = {}; }
+  const title = typeof data.title === 'string' && data.title ? data.title.slice(0, 120) : 'Health Athlete AI Hub';
+  const body = typeof data.body === 'string' ? data.body.slice(0, 240) : '';
+  const url = typeof data.url === 'string' && data.url.startsWith('/') && !data.url.startsWith('//') ? data.url : '/';
+  event.waitUntil(self.registration.showNotification(title, {
+    body,
+    icon: '/icon-192.png',
+    badge: '/icon-192.png',
+    data: { url }
+  }));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const data = event.notification.data || {};
+  const url = typeof data.url === 'string' && data.url.startsWith('/') && !data.url.startsWith('//') ? data.url : '/';
+  event.waitUntil((async () => {
+    const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const same = all.find((client) => {
+      try { return new URL(client.url).origin === self.location.origin; } catch { return false; }
+    });
+    if (same) return same.focus();
+    return self.clients.openWindow ? self.clients.openWindow(url) : undefined;
+  })());
+});

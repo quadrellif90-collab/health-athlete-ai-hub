@@ -30,7 +30,7 @@ before(async () => {
   base = `http://127.0.0.1:${port}`;
   const env = { ...process.env };
   for (const key of Object.keys(env)) {
-    if (key.startsWith('NHOST_') || key.startsWith('TOKEN_ENCRYPTION') || key === 'APP_URL' || key === 'SENTRY_DSN' || key === 'RESEND_API_KEY') delete env[key];
+    if (key.startsWith('NHOST_') || key.startsWith('TOKEN_ENCRYPTION') || key.startsWith('VAPID_') || key === 'APP_URL' || key === 'SENTRY_DSN' || key === 'RESEND_API_KEY') delete env[key];
   }
   Object.assign(env, { NODE_ENV: 'development', DEMO_MODE: 'true', PORT: String(port) });
   child = spawn(process.execPath, ['server.mjs'], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -68,7 +68,7 @@ test('smoke esteso: route di lettura critiche autenticate rispondono ok', async 
     '/api/coach/roster', '/api/coach/links', '/api/teams', '/api/analysis',
     '/api/foods/library', '/api/workouts', '/api/gear', '/api/races', '/api/focus',
     '/api/chat/threads', '/api/ai/providers', '/api/nutrition/plan',
-    '/api/nutrition/adherence', '/api/export'
+    '/api/nutrition/adherence', '/api/export', '/api/push/status'
   ];
   for (const p of paths) {
     const res = await fetch(`${base}${p}`, { headers: auth });
@@ -80,7 +80,7 @@ test('smoke esteso: route di lettura critiche autenticate rispondono ok', async 
 });
 
 test('smoke esteso: le stesse route senza sessione sono 401, ignote 404 italiano', async () => {
-  for (const p of ['/api/plan/week', '/api/recovery', '/api/connections', '/api/export']) {
+  for (const p of ['/api/plan/week', '/api/recovery', '/api/connections', '/api/export', '/api/push/status']) {
     const res = await fetch(`${base}${p}`);
     assert.equal(res.status, 401, p);
   }

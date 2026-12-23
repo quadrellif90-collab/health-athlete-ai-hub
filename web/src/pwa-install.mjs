@@ -1,5 +1,5 @@
 // Logica pura banner "Installa app" (testata in tests/pwa.test.mjs).
-// Niente notifiche push qui: senza chiavi VAPID non si promette nulla.
+// Le notifiche push stanno in push.mjs: senza chiavi VAPID restano spente.
 
 /** Già installata/standalone: niente banner. */
 export function isStandalone({ displayModeStandalone = false, navigatorStandalone = false } = {}) {

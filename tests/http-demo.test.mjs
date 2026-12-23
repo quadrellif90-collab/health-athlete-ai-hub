@@ -1,5 +1,6 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import net from 'node:net';
 import path from 'node:path';
@@ -27,7 +28,7 @@ before(async () => {
   base = `http://127.0.0.1:${port}`;
   const env = { ...process.env };
   for (const key of Object.keys(env)) {
-    if (key.startsWith('NHOST_') || key.startsWith('TOKEN_ENCRYPTION') || key === 'APP_URL' || key === 'SENTRY_DSN' || key === 'RESEND_API_KEY') delete env[key];
+    if (key.startsWith('NHOST_') || key.startsWith('TOKEN_ENCRYPTION') || key.startsWith('VAPID_') || key === 'APP_URL' || key === 'SENTRY_DSN' || key === 'RESEND_API_KEY') delete env[key];
   }
   Object.assign(env, {
     NODE_ENV: 'development',
@@ -507,6 +508,52 @@ test('HTTP demo: MCP — sync, retry e scollega su una sorgente inesistente risp
   const del = await fetch(`${base}/api/connections/${encodeURIComponent('mcp:inesistente')}`, { method: 'DELETE', headers: mutatingHeaders(auth) });
   assert.equal(del.status, 200);
   assert.equal((await del.json()).ok, true);
+});
+
+test('HTTP demo: push — stato senza chiavi VAPID, iscrizione per dispositivo e preferenza', async () => {
+  const auth = { Authorization: 'Bearer demo:athlete' };
+  const noSession = await fetch(`${base}/api/push/status`);
+  assert.equal(noSession.status, 401);
+
+  const status = await fetch(`${base}/api/push/status`, { headers: auth });
+  assert.equal(status.status, 200);
+  const statusBody = await status.json();
+  assert.equal(statusBody.ok, true);
+  assert.equal(statusBody.configured, false);
+  assert.equal(statusBody.publicKey, null);
+  assert.equal(statusBody.subscriptions, 0);
+  assert.equal(statusBody.lastPush, null);
+  assert.ok(!JSON.stringify(statusBody).includes('privateKey'));
+
+  const ecdh = crypto.createECDH('prime256v1');
+  ecdh.generateKeys();
+  const subscription = { endpoint: 'https://fcm.googleapis.com/fcm/send/demo-dispositivo', keys: { p256dh: ecdh.getPublicKey().toString('base64url'), auth: crypto.randomBytes(16).toString('base64url') } };
+  const bad = await fetch(`${base}/api/push/subscribe`, { method: 'POST', headers: mutatingHeaders(auth), body: JSON.stringify({ subscription: { ...subscription, endpoint: 'http://fcm.googleapis.com/fcm/send/x' } }) });
+  assert.equal(bad.status, 400);
+  assert.match((await bad.json()).error.message, /Iscrizione push/);
+
+  const sub = await fetch(`${base}/api/push/subscribe`, { method: 'POST', headers: mutatingHeaders(auth), body: JSON.stringify({ subscription }) });
+  assert.equal(sub.status, 200);
+  const subBody = await sub.json();
+  assert.equal(subBody.subscriptions, 1);
+  const again = await fetch(`${base}/api/push/subscribe`, { method: 'POST', headers: mutatingHeaders(auth), body: JSON.stringify({ subscription }) });
+  assert.equal((await again.json()).subscriptions, 1, 'stesso dispositivo non duplica');
+
+  const prefs = await fetch(`${base}/api/training-alerts/preferences`, { method: 'PUT', headers: mutatingHeaders(auth), body: JSON.stringify({ preferences: { weeklyRecap: true, hardWorkoutReminder: false, lowReadiness: false, push: true } }) });
+  assert.equal(prefs.status, 200);
+  const prefsBody = await prefs.json();
+  assert.equal(prefsBody.state.preferences.trainingAlerts.push, true);
+  assert.equal(prefsBody.state.preferences.trainingAlerts.weeklyRecap, true);
+
+  const legacy = await fetch(`${base}/api/training-alerts/preferences`, { method: 'PUT', headers: mutatingHeaders(auth), body: JSON.stringify({ preferences: { weeklyRecap: true, hardWorkoutReminder: false, lowReadiness: false } }) });
+  assert.equal(legacy.status, 200);
+  assert.equal((await legacy.json()).state.preferences.trainingAlerts.push, true, 'client vecchio non spegne il push');
+  const badPrefs = await fetch(`${base}/api/training-alerts/preferences`, { method: 'PUT', headers: mutatingHeaders(auth), body: JSON.stringify({ preferences: { weeklyRecap: true, hardWorkoutReminder: false, lowReadiness: false, push: 'sì' } }) });
+  assert.equal(badPrefs.status, 400);
+
+  const unsub = await fetch(`${base}/api/push/unsubscribe`, { method: 'POST', headers: mutatingHeaders(auth), body: JSON.stringify({ endpoint: subscription.endpoint }) });
+  assert.equal(unsub.status, 200);
+  assert.equal((await unsub.json()).subscriptions, 0);
 });
 
 test('HTTP demo: SIGTERM chiude il processo con exit 0 (deploy senza tagli)', async () => {

@@ -4,7 +4,7 @@ import { inviteCode, decryptSecret } from './security.mjs';
 import { parseTokenBlob } from './mcp-oauth.mjs';
 import { graphQLRequest, graphqlEndpoint, isGraphQLAdminContext } from './nhost-graphql.mjs';
 import { demoEnabled } from './runtime-config.mjs';
-import { DEFAULT_TRAINING_ALERT_PREFERENCES, normalizeTrainingAlertPreferences } from './training-alerts.mjs';
+import { DEFAULT_TRAINING_ALERT_PREFERENCES, normalizeTrainingAlertPreferences, normalizePushSubscriptions, normalizePushLast } from './training-alerts.mjs';
 import { normalizeWeeklySessionGoal } from './week-insights.mjs';
 import { logEvent } from './observability.mjs';
 import { normalizeStateVersion, isMissingStateVersionColumn, isUniqueConstraintError, stateConflictError } from './state-cas.mjs';
@@ -58,7 +58,7 @@ function defaultState() {
     intervals: { fetchedAt: null, wellness: [], activities: [], events: [] },
     preferences: { units: 'metric', weekStart: 'monday', weeklySessionGoal: null, trainingAlerts: { ...DEFAULT_TRAINING_ALERT_PREFERENCES } }, workouts: [], analyses: [], gear: [], strength: [],
     races: [], focuses: [], weather: null, availability: {}, coach: { customRules: [], proposals: [] },
-    trainingAlerts: { weeklyRecap: null, deliveries: [] }, records: []
+    trainingAlerts: { weeklyRecap: null, deliveries: [], pushSubscriptions: [], pushLast: null }, records: []
   };
 }
 
@@ -187,7 +187,9 @@ export function withDefaults(data) {
     deliveries: Array.isArray(storedAlerts.deliveries) ? storedAlerts.deliveries
       .filter((item) => item && typeof item.key === 'string' && item.key.length <= 120
         && ['sending', 'sent', 'simulated', 'failed'].includes(item.status) && typeof item.attemptedAt === 'string')
-      .slice(-60) : []
+      .slice(-60) : [],
+    pushSubscriptions: normalizePushSubscriptions(storedAlerts.pushSubscriptions),
+    pushLast: normalizePushLast(storedAlerts.pushLast)
   };
   out.nutrition = data.nutrition && typeof data.nutrition === 'object' ? data.nutrition : {};
   for (const key of ['workouts', 'analyses', 'gear', 'strength', 'races', 'focuses', 'recipes', 'savedMeals', 'foods', 'checkins', 'records']) if (!Array.isArray(out[key])) out[key] = [];

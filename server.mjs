@@ -36,7 +36,8 @@ import { validateCheckin, upsertCheckin, recoveryTrends, latestCheckin, subjecti
 import { buildWorkout, workoutLibrary, toIntervalsEvent, plannedWorkoutForActivity, weekPlanVsActual, checkWeek, proposeWeek, gearStatus, COACH_RULES } from './server/planning.mjs';
 import { dailyPlan, raceStrategy, adherence, nutritionInsights, focusProgress, FOCUS_PLANS, FOODS } from './server/fueling.mjs';
 import { strengthProgression, sessionVolume, normalizeSet, EXERCISES } from './server/strength.mjs';
-import { normalizeTrainingAlertPreferences, trainingAlertCandidates, weekRecapPeriod, hasWeeklyRecapAttempt, hasTrainingAlertAttempt, isStaleSending, liveEmailDeliveryAllowed } from './server/training-alerts.mjs';
+import { normalizeTrainingAlertPreferences, trainingAlertCandidates, weekRecapPeriod, hasWeeklyRecapAttempt, hasTrainingAlertAttempt, isStaleSending, liveEmailDeliveryAllowed, normalizePushSubscription, normalizePushSubscriptions, addPushSubscription, removePushSubscription, normalizePushLast, pushDeliveryKey } from './server/training-alerts.mjs';
+import { vapidConfig, pushAlertPayload, sendPushCampaign } from './server/web-push.mjs';
 import { readResponseJson } from './server/provider-http.mjs';
 import { createRateLimiter, createDedupe, sanitizeLogText } from './server/rate-limit.mjs';
 import { stampSession, isSessionCurrent, SESSION_MAX_AGE_SECONDS } from './server/session.mjs';
@@ -85,6 +86,7 @@ const RATE_LIMITERS = {
   sync: createRateLimiter({ limit: 30, windowMs: 10 * 60 * 1000 }),
   chat: createRateLimiter({ limit: 20, windowMs: 10 * 60 * 1000 }),
   accountDeletion: createRateLimiter({ limit: 5, windowMs: 10 * 60 * 1000 }),
+  push: createRateLimiter({ limit: 20, windowMs: 10 * 60 * 1000 }),
   mcp: createRateLimiter({ limit: 240, windowMs: 60 * 1000 })
 };
 const sentryDedupe = createDedupe({ windowMs: 60 * 1000 });
@@ -209,6 +211,27 @@ async function saveTrainingAlertAttempt(userId, key, status, attemptedAt) {
       deliveries: [...deliveries.filter((item) => item.key !== key), { key, status, attemptedAt }].slice(-60)
     };
   });
+}
+
+/** Invio push (VAPID dal server) a tutti i dispositivi iscritti dell'utente. */
+async function sendPushToUser(userId, message) {
+  const vapid = vapidConfig(process.env);
+  if (!vapid.configured) return { skipped: 'vapid', sent: 0, failed: 0, removed: 0 };
+  const state = await getState(userId);
+  const subs = normalizePushSubscriptions(state.trainingAlerts?.pushSubscriptions);
+  if (!subs.length) return { skipped: 'nessun-dispositivo', sent: 0, failed: 0, removed: 0 };
+  let payload;
+  try { payload = pushAlertPayload(message); }
+  catch { return { skipped: 'payload', sent: 0, failed: 0, removed: 0 }; }
+  const campaign = await sendPushCampaign(subs, payload, vapid);
+  const lastPush = { at: new Date().toISOString(), kind: message.kind, ok: campaign.sent > 0, sent: campaign.sent, failed: campaign.failed };
+  await mutateState(userId, (st) => {
+    const keptIds = new Set(campaign.kept.map((item) => item.id));
+    const current = normalizePushSubscriptions(st.trainingAlerts?.pushSubscriptions);
+    st.trainingAlerts = { ...(st.trainingAlerts || {}), pushSubscriptions: current.filter((item) => keptIds.has(item.id)), pushLast: lastPush };
+  });
+  logEvent(campaign.sent > 0 ? 'info' : 'warn', 'push-invio', { kind: message.kind, sent: campaign.sent, failed: campaign.failed, removed: campaign.removed });
+  return { ...campaign, ok: lastPush.ok };
 }
 const SYNC_INCREMENTAL_DAYS = 21;
 function syncOldestFrom(lastSyncAt) {
@@ -540,7 +563,8 @@ async function executeWeeklyRecap() {
     try {
       let state = await getState(profile.id);
       const period = weekRecapPeriod(new Date(), resolveTimezone(state?.profile));
-      if (!normalizeTrainingAlertPreferences(state.preferences?.trainingAlerts).weeklyRecap) {
+      const prefs = normalizeTrainingAlertPreferences(state.preferences?.trainingAlerts);
+      if (!prefs.weeklyRecap) {
         out.skippedUsers += 1;
         continue;
       }
@@ -555,13 +579,19 @@ async function executeWeeklyRecap() {
       }
       attemptedAt = new Date().toISOString();
       await saveWeeklyRecapAttempt(profile.id, period, 'sending', attemptedAt);
+      const recapText = weekRecapText(state, profile.displayName);
       const result = profile.email
-        ? await sendRecapEmail(profile.email, 'Health Athlete AI Hub — recap settimana', weekRecapText(state, profile.displayName))
+        ? await sendRecapEmail(profile.email, 'Health Athlete AI Hub — recap settimana', recapText)
         : { ok: false };
       await saveWeeklyRecapAttempt(profile.id, period, result.simulated ? 'simulated' : result.ok ? 'sent' : 'failed', attemptedAt);
       if (result.simulated) out.simulated += 1;
       else if (result.ok) out.sent += 1;
       else out.failed += 1;
+      if (prefs.push) {
+        await sendPushToUser(profile.id, { kind: 'weekly-recap', title: 'Recap settimanale', text: recapText, url: '/' }).catch((err) => {
+          logEvent('warn', 'push-errore', { kind: 'weekly-recap', message: String((err && err.message) || err) });
+        });
+      }
     } catch {
       out.failed += 1;
       if (attemptedAt) await saveWeeklyRecapAttempt(profile.id, period, 'failed', attemptedAt).catch(() => {});
@@ -587,24 +617,45 @@ async function executeTrainingAlerts() {
       for (const candidate of candidates) {
         const preference = candidate.type === 'hard-workout' ? 'hardWorkoutReminder' : 'lowReadiness';
         state = await getState(profile.id);
-        if (!normalizeTrainingAlertPreferences(state.preferences?.trainingAlerts)[preference]) continue;
+        const prefs = normalizeTrainingAlertPreferences(state.preferences?.trainingAlerts);
+        if (!prefs[preference]) continue;
         eligible = true;
         const deliveries = Array.isArray(state.trainingAlerts?.deliveries) ? state.trainingAlerts.deliveries : [];
         const previous = deliveries.find((item) => item.key === candidate.key);
         if (previous && isStaleSending(previous)) {
           await saveTrainingAlertAttempt(profile.id, candidate.key, 'failed', previous.attemptedAt);
           out.failed += 1;
-          continue;
+        } else if (!hasTrainingAlertAttempt(deliveries, candidate.key)) {
+          const attemptedAt = new Date().toISOString();
+          await saveTrainingAlertAttempt(profile.id, candidate.key, 'sending', attemptedAt);
+          const email = trainingAlertEmail(profile, candidate);
+          const result = profile.email ? await sendRecapEmail(profile.email, email.subject, email.text) : { ok: false };
+          await saveTrainingAlertAttempt(profile.id, candidate.key, result.simulated ? 'simulated' : result.ok ? 'sent' : 'failed', attemptedAt);
+          if (result.simulated) out.simulated += 1;
+          else if (result.ok) out.sent += 1;
+          else out.failed += 1;
         }
-        if (hasTrainingAlertAttempt(deliveries, candidate.key)) continue;
-        const attemptedAt = new Date().toISOString();
-        await saveTrainingAlertAttempt(profile.id, candidate.key, 'sending', attemptedAt);
+        if (!prefs.push) continue;
+        const pushKey = pushDeliveryKey(candidate.key);
+        const latest = await getState(profile.id);
+        const pushDeliveries = Array.isArray(latest.trainingAlerts?.deliveries) ? latest.trainingAlerts.deliveries : [];
+        if (hasTrainingAlertAttempt(pushDeliveries, pushKey)) continue;
+        const pushAt = new Date().toISOString();
+        await saveTrainingAlertAttempt(profile.id, pushKey, 'sending', pushAt);
         const email = trainingAlertEmail(profile, candidate);
-        const result = profile.email ? await sendRecapEmail(profile.email, email.subject, email.text) : { ok: false };
-        await saveTrainingAlertAttempt(profile.id, candidate.key, result.simulated ? 'simulated' : result.ok ? 'sent' : 'failed', attemptedAt);
-        if (result.simulated) out.simulated += 1;
-        else if (result.ok) out.sent += 1;
-        else out.failed += 1;
+        const push = await sendPushToUser(profile.id, { kind: candidate.type, title: email.subject, text: email.text, url: '/' }).catch((err) => {
+          logEvent('warn', 'push-errore', { kind: candidate.type, message: String((err && err.message) || err) });
+          return null;
+        });
+        if (push && !push.skipped) {
+          await saveTrainingAlertAttempt(profile.id, pushKey, push.ok ? 'sent' : 'failed', pushAt);
+        } else {
+          // VAPID mancanti o nessun dispositivo: il prossimo cron riprova.
+          await mutateState(profile.id, (st) => {
+            const list = Array.isArray(st.trainingAlerts?.deliveries) ? st.trainingAlerts.deliveries : [];
+            st.trainingAlerts = { ...(st.trainingAlerts || {}), deliveries: list.filter((item) => item.key !== pushKey) };
+          });
+        }
       }
       if (!eligible) out.skippedUsers += 1;
     } catch { out.failed += 1; }
@@ -910,17 +961,53 @@ async function handleAuthed(req, res, url, p, method, user) {
     const body = await readJson(req, 8 * 1024);
     const input = body.preferences;
     const keys = ['weeklyRecap', 'hardWorkoutReminder', 'lowReadiness'];
-    if (!input || typeof input !== 'object' || Array.isArray(input) || keys.some((key) => typeof input[key] !== 'boolean')) {
+    if (!input || typeof input !== 'object' || Array.isArray(input) || keys.some((key) => typeof input[key] !== 'boolean')
+      || (input.push !== undefined && typeof input.push !== 'boolean')) {
       return sendError(res, 400, 'preferences', 'Preferenze degli avvisi non valide.');
     }
     const state = await getState(user.id);
+    const current = normalizeTrainingAlertPreferences(state.preferences?.trainingAlerts);
     state.preferences = {
       ...(state.preferences || {}),
-      trainingAlerts: normalizeTrainingAlertPreferences(input),
+      trainingAlerts: normalizeTrainingAlertPreferences({ ...input, push: input.push === undefined ? current.push : input.push }),
       trainingAlertsUpdatedAt: new Date().toISOString()
     };
     const stateVersion = await saveState(user.id, state);
     return sendJson(res, 200, { ok: true, state, stateVersion });
+  }
+  if (p === '/api/push/status' && method === 'GET') {
+    const st = await getState(user.id);
+    const vapid = vapidConfig(process.env);
+    const subs = normalizePushSubscriptions(st.trainingAlerts?.pushSubscriptions);
+    return sendJson(res, 200, {
+      ok: true,
+      configured: vapid.configured,
+      publicKey: vapid.configured ? vapid.publicKey : null,
+      subscriptions: subs.length,
+      lastPush: normalizePushLast(st.trainingAlerts?.pushLast)
+    });
+  }
+  if (p === '/api/push/subscribe' && method === 'POST') {
+    if (!enforceRateLimit(req, res, RATE_LIMITERS.push)) return;
+    const body = await readJson(req, 16 * 1024);
+    const sub = normalizePushSubscription(body?.subscription || body);
+    if (!sub) return sendError(res, 400, 'subscription', 'Iscrizione push non valida.');
+    await mutateState(user.id, (st) => {
+      st.trainingAlerts = { ...(st.trainingAlerts || {}), pushSubscriptions: addPushSubscription(st.trainingAlerts?.pushSubscriptions, sub, new Date()) };
+    });
+    const st = await getState(user.id);
+    return sendJson(res, 200, { ok: true, subscribed: true, subscriptions: normalizePushSubscriptions(st.trainingAlerts?.pushSubscriptions).length });
+  }
+  if (p === '/api/push/unsubscribe' && method === 'POST') {
+    if (!enforceRateLimit(req, res, RATE_LIMITERS.push)) return;
+    const body = await readJson(req, 16 * 1024);
+    const endpoint = String(body?.endpoint || '').trim();
+    if (!endpoint || endpoint.length > 1200) return sendError(res, 400, 'endpoint', 'Endpoint push non valido.');
+    await mutateState(user.id, (st) => {
+      st.trainingAlerts = { ...(st.trainingAlerts || {}), pushSubscriptions: removePushSubscription(st.trainingAlerts?.pushSubscriptions, endpoint) };
+    });
+    const st = await getState(user.id);
+    return sendJson(res, 200, { ok: true, subscribed: false, subscriptions: normalizePushSubscriptions(st.trainingAlerts?.pushSubscriptions).length });
   }
   if (p === '/api/state' && method === 'GET') {
     const { state, version } = await getStateWithVersion(user.id);

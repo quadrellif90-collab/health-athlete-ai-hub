@@ -1,9 +1,11 @@
+import crypto from 'node:crypto';
 import { dayInTimezone, resolveTimezone } from './timezone.mjs';
 
 export const DEFAULT_TRAINING_ALERT_PREFERENCES = Object.freeze({
   weeklyRecap: false,
   hardWorkoutReminder: false,
-  lowReadiness: false
+  lowReadiness: false,
+  push: false
 });
 
 const HARD_WORKOUT_LOAD_THRESHOLD = 60;
@@ -142,4 +144,91 @@ export function isStaleSending(record, now = new Date()) {
   const attemptedAt = Date.parse(record.attemptedAt || '');
   const nowMs = new Date(now).getTime();
   return !Number.isFinite(attemptedAt) || !Number.isFinite(nowMs) || nowMs - attemptedAt >= STALE_SENDING_MS;
+}
+
+export const MAX_PUSH_SUBSCRIPTIONS = 8;
+export const PUSH_ALERT_KINDS = Object.freeze(['weekly-recap', 'hard-workout', 'low-readiness']);
+
+const BASE64URL = /^[A-Za-z0-9_-]+$/;
+
+function decodeBase64Url(value) {
+  const text = String(value || '').trim();
+  if (!text || text.length > 200 || !BASE64URL.test(text)) return null;
+  try {
+    const buf = Buffer.from(text, 'base64url');
+    if (!buf.length) return null;
+    return buf.toString('base64url') === text ? buf : null;
+  } catch { return null; }
+}
+
+/** Identificativo stabile del dispositivo (hash dell'endpoint, mai loggato). */
+export function pushSubscriptionId(endpoint) {
+  return crypto.createHash('sha256').update(String(endpoint || '')).digest('base64url').slice(0, 22);
+}
+
+/**
+ * Iscrizione push del browser: endpoint https pubblico, chiavi p256dh (65 byte
+ * P-256 non compressa) e auth (16 byte) in base64url. Niente http, IP o rete locale.
+ */
+export function normalizePushSubscription(value) {
+  const input = value && typeof value === 'object' ? value : {};
+  const endpoint = String(input.endpoint || '').trim();
+  if (!endpoint || endpoint.length > 1200) return null;
+  let url = null;
+  try { url = new URL(endpoint); } catch { return null; }
+  if (url.protocol !== 'https:' || url.username || url.password || url.hash) return null;
+  const host = url.hostname.toLowerCase();
+  if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) return null;
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':') || host.startsWith('[')) return null;
+  const p256dh = decodeBase64Url(input.keys?.p256dh);
+  const auth = decodeBase64Url(input.keys?.auth);
+  if (!p256dh || p256dh.length !== 65 || p256dh[0] !== 4) return null;
+  if (!auth || auth.length !== 16) return null;
+  return {
+    id: pushSubscriptionId(endpoint),
+    endpoint,
+    keys: { p256dh: p256dh.toString('base64url'), auth: auth.toString('base64url') }
+  };
+}
+
+export function normalizePushSubscriptions(list) {
+  const out = [];
+  const seen = new Set();
+  for (const item of Array.isArray(list) ? list : []) {
+    const sub = normalizePushSubscription(item);
+    if (!sub || seen.has(sub.id)) continue;
+    seen.add(sub.id);
+    const createdAt = item?.createdAt;
+    out.push(typeof createdAt === 'string' && Number.isFinite(Date.parse(createdAt)) ? { ...sub, createdAt } : sub);
+  }
+  return out.slice(-MAX_PUSH_SUBSCRIPTIONS);
+}
+
+export function addPushSubscription(list, subscription, now = new Date()) {
+  const sub = normalizePushSubscription(subscription);
+  const current = normalizePushSubscriptions(list);
+  if (!sub) return current;
+  const createdAt = new Date(now).toISOString();
+  const existing = current.find((item) => item.id === sub.id);
+  const next = current.filter((item) => item.id !== sub.id);
+  next.push({ ...sub, createdAt: existing?.createdAt || createdAt });
+  return next.slice(-MAX_PUSH_SUBSCRIPTIONS);
+}
+
+export function removePushSubscription(list, endpoint) {
+  const id = pushSubscriptionId(String(endpoint || '').trim());
+  return normalizePushSubscriptions(list).filter((item) => item.id !== id);
+}
+
+export function normalizePushLast(value) {
+  const input = value && typeof value === 'object' ? value : null;
+  if (!input || typeof input.at !== 'string' || !Number.isFinite(Date.parse(input.at))) return null;
+  if (!PUSH_ALERT_KINDS.includes(input.kind)) return null;
+  const count = (v) => Math.max(0, Math.min(MAX_PUSH_SUBSCRIPTIONS, Math.round(Number(v) || 0)));
+  return { at: input.at, kind: input.kind, ok: input.ok === true, sent: count(input.sent), failed: count(input.failed) };
+}
+
+/** Chiave dedicata della consegna push (nel registro deliveries, distinta dall'email). */
+export function pushDeliveryKey(key) {
+  return `push:${String(key || '').slice(0, 110)}`;
 }

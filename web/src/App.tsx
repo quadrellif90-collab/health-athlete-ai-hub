@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ComponentType, type FormEvent, type KeyboardEvent } from 'react';
 import { installBannerMode, isIosSafari, isStandalone } from './pwa-install.mjs';
+import { pushEnvironment, pushLastText, subscribeOptions, subscriptionPayload } from './push.mjs';
 import { scrollShellToTop, viewportAppHeight } from './shell-scroll.mjs';
 import { tabKeyTarget } from './nav.mjs';
 import { BottomNav, ProfileBack, ProfileHub } from './nav-bar';
@@ -1309,6 +1310,12 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
   const [apiKey, setApiKey] = useState('');
   const [busy, setBusy] = useState('');
   const [alertBusy, setAlertBusy] = useState(false);
+  const [pushStatus, setPushStatus] = useState<Any>(null);
+  const [pushLoaded, setPushLoaded] = useState(false);
+  const [pushLoadError, setPushLoadError] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushError, setPushError] = useState('');
   const [exporting, setExporting] = useState(false);
   const [deleteConfirmation, setDeleteConfirmation] = useState('');
   const [deletingAccount, setDeletingAccount] = useState(false);
@@ -1323,23 +1330,102 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
   const alertPreferences = {
     weeklyRecap: state.preferences?.trainingAlerts?.weeklyRecap === true,
     hardWorkoutReminder: state.preferences?.trainingAlerts?.hardWorkoutReminder === true,
-    lowReadiness: state.preferences?.trainingAlerts?.lowReadiness === true
+    lowReadiness: state.preferences?.trainingAlerts?.lowReadiness === true,
+    push: state.preferences?.trainingAlerts?.push === true
   };
+  const emailAlertsOn = alertPreferences.weeklyRecap || alertPreferences.hardWorkoutReminder || alertPreferences.lowReadiness;
+  const alertsOn = emailAlertsOn || alertPreferences.push;
+  const pushSupport = pushEnvironment();
+  const pushConfigured = pushStatus?.configured === true && typeof pushStatus?.publicKey === 'string';
+  const pushAvailable = pushConfigured && pushSupport.supported;
+  const pushDisabledReason = !pushLoaded
+    ? 'Controllo le notifiche push…'
+    : pushLoadError
+      ? 'Stato delle notifiche push non disponibile: riprova più tardi.'
+      : !pushConfigured
+        ? 'Notifiche push non configurate sul server (mancano le chiavi VAPID): le email funzionano come prima.'
+        : !pushSupport.supported
+          ? 'Questo browser non supporta le notifiche push: usa l’app installata su iPhone o un browser aggiornato.'
+          : '';
+  useEffect(() => {
+    let alive = true;
+    api('/api/push/status')
+      .then((d) => { if (alive) { setPushStatus(d); setPushLoadError(false); } })
+      .catch(() => { if (alive) { setPushStatus({ configured: false, publicKey: null, subscriptions: 0, lastPush: null }); setPushLoadError(true); } })
+      .finally(() => { if (alive) setPushLoaded(true); });
+    if (pushSupport.supported) {
+      Promise.race([
+        navigator.serviceWorker.ready,
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000))
+      ]).then(async (reg) => {
+        if (!reg || !alive) return;
+        const sub = await reg.pushManager.getSubscription().catch(() => null);
+        if (alive) setPushSubscribed(!!sub);
+      }).catch(() => {});
+    }
+    return () => { alive = false; };
+  }, []);
   const recapAttempt = state.trainingAlerts?.weeklyRecap;
   const recapDate = recapAttempt?.attemptedAt ? new Date(recapAttempt.attemptedAt) : null;
   const recapWhen = recapDate && !Number.isNaN(recapDate.getTime())
     ? new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(recapDate)
     : '';
   const recapStatus: Any = { sent: 'Inviato', simulated: 'Simulato nel preview', failed: 'Fallito', sending: 'In corso' };
-  async function updateAlertPreference(key: 'weeklyRecap' | 'hardWorkoutReminder' | 'lowReadiness', enabled: boolean) {
+  async function updateAlertPreference(key: 'weeklyRecap' | 'hardWorkoutReminder' | 'lowReadiness' | 'push', enabled: boolean, silent = false): Promise<boolean> {
     const preferences = { ...alertPreferences, [key]: enabled };
     setAlertBusy(true);
     try {
       const result = await api('/api/training-alerts/preferences', { method: 'PUT', body: JSON.stringify({ preferences }) });
       setState(result.state || { ...state, preferences: { ...(state.preferences || {}), trainingAlerts: preferences } });
-      toast(enabled ? 'Consenso agli avvisi attivato' : 'Consenso agli avvisi revocato');
-    } catch (err: any) { toast(err.message || 'Salvataggio preferenze non riuscito'); }
+      if (!silent) toast(enabled ? 'Consenso agli avvisi attivato' : 'Consenso agli avvisi revocato');
+      return true;
+    } catch (err: any) { if (!silent) toast(err.message || 'Salvataggio preferenze non riuscito'); return false; }
     finally { setAlertBusy(false); }
+  }
+  async function togglePush(enabled: boolean) {
+    if (pushBusy || alertBusy || !pushAvailable || typeof pushStatus?.publicKey !== 'string') return;
+    setPushBusy(true); setPushError('');
+    try {
+      if (!pushSupport.supported) throw new Error('Questo browser non supporta le notifiche push.');
+      const reg = await Promise.race([
+        navigator.serviceWorker.ready,
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 4000))
+      ]);
+      if (!reg) throw new Error('Service worker non pronto: riapri l’app installata e riprova.');
+      if (enabled) {
+        const permission = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+        if (permission !== 'granted') throw new Error('Permesso notifiche negato: riabilitalo dalle impostazioni del browser e riprova.');
+        let subscription = await reg.pushManager.getSubscription();
+        if (!subscription) subscription = await reg.pushManager.subscribe(subscribeOptions(pushStatus.publicKey));
+        await api('/api/push/subscribe', { method: 'POST', body: JSON.stringify({ subscription: subscriptionPayload(subscription) }) });
+        const saved = await updateAlertPreference('push', true, true);
+        if (!saved) {
+          await api('/api/push/unsubscribe', { method: 'POST', body: JSON.stringify({ endpoint: subscription.endpoint }) }).catch(() => {});
+          await subscription.unsubscribe().catch(() => {});
+          throw new Error('Notifiche push non attivate: il consenso non è stato salvato.');
+        }
+        setPushSubscribed(true);
+        const status = await api('/api/push/status').catch(() => null);
+        if (status) setPushStatus(status);
+        toast('Notifiche push attive su questo dispositivo');
+      } else {
+        const subscription = await reg.pushManager.getSubscription();
+        let remaining = pushStatus.subscriptions || 0;
+        if (subscription) {
+          const result = await api('/api/push/unsubscribe', { method: 'POST', body: JSON.stringify({ endpoint: subscription.endpoint }) });
+          remaining = Number.isInteger(result.subscriptions) ? result.subscriptions : 0;
+          await subscription.unsubscribe().catch(() => {});
+        }
+        setPushSubscribed(false);
+        setPushStatus((prev: Any) => ({ ...(prev || {}), subscriptions: remaining }));
+        const saved = await updateAlertPreference('push', remaining > 0, true);
+        if (!saved) throw new Error('Notifiche push disattivate su questo dispositivo, ma il consenso non è stato aggiornato: riprova.');
+        toast('Notifiche push disattivate');
+      }
+    } catch (err: any) {
+      const message = err.message || 'Notifiche push non disponibili: riprova.';
+      setPushError(message); toast(message);
+    } finally { setPushBusy(false); }
   }
   async function connect(e: FormEvent) {
     e.preventDefault();
@@ -1437,8 +1523,8 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
       </div>
       <McpSourcesCard toast={toast} onRefresh={onRefresh} onHistory={() => setSyncReload((n) => n + 1)} />
       <article className="card training-alerts">
-        <div className="card-head"><span className="kicker">Avvisi email allenamento</span><span className={`pill${Object.values(alertPreferences).some(Boolean) ? ' good' : ''}`}>{Object.values(alertPreferences).some(Boolean) ? 'Opt-in attivo' : 'Disattivati'}</span></div>
-        <p className="hint">Scegli gli avvisi email. Consenso revocabile; nel preview l’invio è simulato.{me.demo ? ' La demo non invia email reali.' : ''}</p>
+        <div className="card-head"><span className="kicker">Avvisi email allenamento</span><span className={`pill${alertsOn ? ' good' : ''}`}>{alertsOn ? 'Opt-in attivo' : 'Disattivati'}</span></div>
+        <p className="hint">Scegli gli avvisi email e, se vuoi, anche push sul telefono. Consenso revocabile; nel preview l’invio email è simulato.{me.demo ? ' La demo non invia email reali.' : ''}</p>
         <fieldset className="alert-options" disabled={alertBusy}>
           <legend>Le mie notifiche</legend>
           <label><input type="checkbox" checked={alertPreferences.weeklyRecap} onChange={(e) => updateAlertPreference('weeklyRecap', e.target.checked)} /><span><strong>Recap settimanale</strong><small>Attività e carico degli ultimi 7 giorni.</small></span></label>
@@ -1446,6 +1532,18 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
           <label><input type="checkbox" checked={alertPreferences.lowReadiness} onChange={(e) => updateAlertPreference('lowReadiness', e.target.checked)} /><span><strong>Readiness insolitamente bassa</strong><small>Avviso sotto 55 con dati recenti; indica se è stima.</small></span></label>
         </fieldset>
         {alertBusy ? <p className="mini" role="status">Salvo la preferenza…</p> : null}
+        <div className="push-block">
+          <label className="alert-toggle">
+            <input type="checkbox" checked={pushSubscribed} onChange={(e) => { void togglePush(e.target.checked); }} disabled={!pushAvailable || pushBusy || alertBusy} aria-describedby="push-hint" />
+            <span><strong>Notifiche push sul telefono</strong><small>Stessi avvisi qui sopra, anche ad app chiusa. Il permesso lo chiediamo solo ora.</small></span>
+          </label>
+          {pushBusy ? <p className="mini" role="status">Aggiorno le notifiche push…</p> : null}
+          {pushDisabledReason
+            ? <p className="hint" id="push-hint" role="status">{pushDisabledReason}</p>
+            : <p className="hint" id="push-hint">Vale solo per questo dispositivo: ogni telefono o browser si attiva a parte.{pushStatus?.subscriptions ? ` Dispositivi iscritti: ${pushStatus.subscriptions}.` : ''}</p>}
+          {pushError ? <p className="hint push-error" role="alert">{pushError}</p> : null}
+          <div className="alert-status" role="status"><strong>Ultimo invio push</strong><span>{pushLastText(pushStatus?.lastPush)}</span></div>
+        </div>
         <div className="alert-status" role="status"><strong>Ultimo recap settimanale</strong><span>{recapAttempt ? `${recapStatus[recapAttempt.status] || 'Stato non disponibile'}${recapWhen ? ` · ${recapWhen}` : ''}` : 'Nessun recap inviato finora.'}</span></div>
       </article>
       <article className="card">

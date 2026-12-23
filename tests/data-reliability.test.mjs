@@ -70,6 +70,19 @@ test('schema stato preserva i campi server-owned e le chiavi legacy', () => {
   assert.deepEqual(check.state.legacyField, { keep: true });
 });
 
+test('schema stato: un client senza push non spegne il consenso push attivo', () => {
+  const current = {
+    preferences: { trainingAlerts: { weeklyRecap: true, hardWorkoutReminder: false, lowReadiness: false, push: true } },
+    trainingAlerts: { pushSubscriptions: [], pushLast: null }
+  };
+  const legacy = validateClientState({ preferences: { trainingAlerts: { weeklyRecap: true, hardWorkoutReminder: false, lowReadiness: false } } }, current);
+  assert.equal(legacy.ok, true);
+  assert.equal(legacy.state.preferences.trainingAlerts.push, true);
+  const explicit = validateClientState({ preferences: { trainingAlerts: { weeklyRecap: true, hardWorkoutReminder: false, lowReadiness: false, push: false } } }, current);
+  assert.equal(explicit.ok, true);
+  assert.equal(explicit.state.preferences.trainingAlerts.push, false);
+});
+
 test('BMR Mifflin usa la costante per sesso e limita gli input', () => {
   const now = new Date('2026-06-01T12:00:00Z');
   const female = { profile: { sex: 'F', birthYear: 1986, heightCm: 165 } };

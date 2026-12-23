@@ -44,8 +44,12 @@ test('service worker: mai cache API/auth/MCP, navigazioni network-first', () => 
   assert.match(sw, /req\.mode === 'navigate'/);
   assert.match(sw, /skipWaiting/);
   assert.match(sw, /clients\.claim/);
-  // Nessuna promessa push senza VAPID.
-  assert.doesNotMatch(sw, /push|Notification|vapid/i);
+  // Notifiche push: handler presenti, nessuna chiave VAPID nel sorgente.
+  assert.match(sw, /addEventListener\('push'/);
+  assert.match(sw, /showNotification/);
+  assert.match(sw, /addEventListener\('notificationclick'/);
+  assert.match(sw, /clients\.matchAll/);
+  assert.doesNotMatch(sw, /VAPID_PRIVATE_KEY|VAPID_PUBLIC_KEY|applicationServerKey/);
 });
 
 test('registrazione SW solo in produzione HTTPS', () => {

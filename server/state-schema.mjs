@@ -130,6 +130,15 @@ export function validateClientState(input, current) {
     } else {
       delete out.preferences.mcpTokenVersion;
     }
+    // Il consenso push è nuovo: un client rimasto indietro che non manda
+    // `push` non deve spegnere quello già attivo sul server.
+    const incomingPush = out.preferences.trainingAlerts && typeof out.preferences.trainingAlerts === 'object'
+      ? out.preferences.trainingAlerts.push : undefined;
+    if (typeof incomingPush !== 'boolean') {
+      if (cur.preferences?.trainingAlerts?.push === true) {
+        out.preferences.trainingAlerts = { ...(out.preferences.trainingAlerts && typeof out.preferences.trainingAlerts === 'object' ? out.preferences.trainingAlerts : {}), push: true };
+      }
+    }
   }
 
   return { ok: true, state: out };
