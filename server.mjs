@@ -1803,22 +1803,34 @@ async function handleAuthed(req, res, url, p, method, user) {
     const threads = await listThreads(user.id);
     const thread = threads.find((t) => t.id === threadId);
     if (!thread) return sendError(res, 404, 'thread', 'Thread non trovato.');
-    await addMessage(user.id, threadId, 'user', content.slice(0, 8000));
+    // Scelta esplicita del client (stringa vuota = Coach locale) oppure, se il
+    // client non la indica, il provider salvato nel thread.
+    const requested = body.providerId === undefined || body.providerId === null ? thread.providerId : typeof body.providerId === 'string' ? body.providerId : '';
+    const pid = String(requested || '').trim().slice(0, 80);
+    let provider = null;
+    if (pid) {
+      provider = await getAiProvider(user.id, pid);
+      if (!provider) return sendError(res, 404, 'provider', 'Provider AI non trovato: scegline un altro in Coach → I tuoi coach AI.');
+    }
     const st = await getState(user.id);
     const ctx = buildContext(st, user.displayName);
     let reply;
     try {
-      const pid = body.providerId || thread.providerId;
-      const provider = pid ? await getAiProvider(user.id, pid) : null;
       if (provider && provider.kind !== 'local') {
-        const key = decryptSecret(provider.encryptedApiKey);
-        reply = await chatWithProvider(provider, key, [{ role: 'user', content }], ctx);
+        const history = (await getMessages(user.id, threadId))
+          .filter((m) => m && (m.role === 'user' || m.role === 'assistant'))
+          .map((m) => ({ role: m.role, content: String(m.content || '') }));
+        history.push({ role: 'user', content });
+        reply = await chatWithProvider(provider, decryptSecret(provider.encryptedApiKey), history, ctx);
       } else {
         reply = localCoach(ctx);
       }
     } catch (err) {
-      reply = `Coach locale: il provider AI non ha risposto (${err.message || 'errore'}).\n\n${localCoach(ctx)}`;
+      // Errore reale del provider o della rete: nessuna risposta finta e il
+      // thread resta com’era; l’app mostra il messaggio in italiano.
+      return sendError(res, err.status || 502, err.code || 'ai', err.message || 'Il coach AI non ha risposto: riprova.');
     }
+    await addMessage(user.id, threadId, 'user', content.slice(0, 8000));
     await addMessage(user.id, threadId, 'assistant', reply.slice(0, 12000));
     return sendJson(res, 200, { ok: true, reply, messages: await getMessages(user.id, threadId) });
   }

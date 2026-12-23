@@ -104,6 +104,77 @@ test('HTTP demo: callback OAuth MCP con sessione resta gestito dal server', asyn
   assert.equal(res.headers.get('location'), '/?mcp=error&reason=state');
 });
 
+test('HTTP demo: chat con il coach locale risponde senza chiave e salva i messaggi', async () => {
+  const auth = { Authorization: 'Bearer demo:athlete' };
+  const created = await fetch(`${base}/api/chat/threads`, {
+    method: 'POST', headers: mutatingHeaders(auth), body: JSON.stringify({ title: 'Coach' })
+  });
+  assert.equal(created.status, 200);
+  const thread = (await created.json()).thread;
+  const sent = await fetch(`${base}/api/chat/threads/${thread.id}/messages`, {
+    method: 'POST', headers: mutatingHeaders(auth), body: JSON.stringify({ content: 'Come sto oggi?' })
+  });
+  assert.equal(sent.status, 200);
+  const body = await sent.json();
+  assert.equal(body.ok, true);
+  assert.match(body.reply, /Check-in del/);
+  assert.equal(body.messages.length, 2);
+  assert.equal(body.messages[0].role, 'user');
+  assert.equal(body.messages[1].role, 'assistant');
+  assert.match(body.messages[1].content, /Check-in del/);
+});
+
+test('HTTP demo: provider AI senza chiave dà un errore italiano, non una risposta finta', async () => {
+  const auth = { Authorization: 'Bearer demo:athlete' };
+  const saved = await fetch(`${base}/api/ai/providers`, {
+    method: 'POST', headers: mutatingHeaders(auth), body: JSON.stringify({ name: 'Senza chiave', kind: 'openai', keepKey: true })
+  });
+  assert.equal(saved.status, 200);
+  const provider = (await saved.json()).provider;
+  assert.equal(provider.hasKey, false);
+  assert.ok(!JSON.stringify(provider).includes('encryptedApiKey'), 'nessuna chiave cifrata al browser');
+  const created = await fetch(`${base}/api/chat/threads`, {
+    method: 'POST', headers: mutatingHeaders(auth), body: JSON.stringify({ title: 'Coach', providerId: provider.id })
+  });
+  const thread = (await created.json()).thread;
+  const failed = await fetch(`${base}/api/chat/threads/${thread.id}/messages`, {
+    method: 'POST', headers: mutatingHeaders(auth), body: JSON.stringify({ content: 'Come sto oggi?', providerId: provider.id })
+  });
+  assert.equal(failed.status, 422);
+  const failedBody = await failed.json();
+  assert.equal(failedBody.ok, false);
+  assert.equal(failedBody.error.code, 'ai_key_missing');
+  assert.match(failedBody.error.message, /API key mancante/);
+  const afterFail = await (await fetch(`${base}/api/chat/threads/${thread.id}`, { headers: auth })).json();
+  assert.deepEqual(afterFail.messages, [], 'nessun messaggio finto salvato nel thread');
+
+  const local = await fetch(`${base}/api/chat/threads/${thread.id}/messages`, {
+    method: 'POST', headers: mutatingHeaders(auth), body: JSON.stringify({ content: 'Come sto oggi?', providerId: '' })
+  });
+  assert.equal(local.status, 200);
+  const localBody = await local.json();
+  assert.equal(localBody.ok, true);
+  assert.match(localBody.reply, /Check-in del/);
+});
+
+test('HTTP demo: chat con un provider inesistente risponde 404 italiano', async () => {
+  const auth = { Authorization: 'Bearer demo:athlete' };
+  const created = await fetch(`${base}/api/chat/threads`, {
+    method: 'POST', headers: mutatingHeaders(auth), body: JSON.stringify({ title: 'Coach' })
+  });
+  const thread = (await created.json()).thread;
+  const res = await fetch(`${base}/api/chat/threads/${thread.id}/messages`, {
+    method: 'POST', headers: mutatingHeaders(auth), body: JSON.stringify({ content: 'Ciao', providerId: 'non-esiste' })
+  });
+  assert.equal(res.status, 404);
+  const body = await res.json();
+  assert.equal(body.ok, false);
+  assert.equal(body.error.code, 'provider');
+  assert.match(body.error.message, /Provider AI non trovato/);
+  const msgs = await (await fetch(`${base}/api/chat/threads/${thread.id}`, { headers: auth })).json();
+  assert.deepEqual(msgs.messages, []);
+});
+
 test('HTTP demo: login demo, lettura e PUT stato valido/invalido', async () => {
   const login = await fetch(`${base}/api/demo-login`, {
     method: 'POST',

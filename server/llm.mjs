@@ -208,25 +208,56 @@ export function validateProviderBase(kind, configured) {
   return providerBase(String(kind || '').toLowerCase(), configured);
 }
 
+function providerError(message, status = 502, code = 'ai_provider') {
+  const err = new Error(message);
+  err.status = status;
+  err.code = code;
+  return err;
+}
+
 async function fetchJson(url, options, timeout = 45000) {
-  const res = await fetch(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(timeout) });
-  const text = await readResponseText(res, { label: 'del provider AI' });
+  let res;
+  try {
+    res = await fetch(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(timeout) });
+  } catch (err) {
+    if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
+      throw providerError('Il provider AI non ha risposto in tempo: riprova.', 504, 'ai_timeout');
+    }
+    throw providerError('Il provider AI non è raggiungibile: controlla la rete e riprova.', 502, 'ai_network');
+  }
+  let text = '';
+  try {
+    text = await readResponseText(res, { label: 'del provider AI' });
+  } catch (err) {
+    if (err?.status) throw err;
+    throw providerError('Risposta del provider AI non leggibile: riprova.', 502, 'ai_response');
+  }
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = null; }
   if (!res.ok) {
-    const msg = data?.error?.message || data?.message || text.slice(0, 180) || res.statusText;
-    const err = new Error(`Provider ${res.status}: ${msg}`); err.status = res.status;
-    throw err;
+    // Messaggi in italiano senza riportare il testo grezzo del provider:
+    // può citare la chiave API, che resta solo sul server.
+    if (res.status === 401 || res.status === 403) throw providerError(`Chiave API rifiutata dal provider (HTTP ${res.status}): controllala in Coach → I tuoi coach AI.`, 502, 'ai_key');
+    if (res.status === 429) throw providerError('Il provider AI ha raggiunto il limite di richieste (HTTP 429): riprova tra qualche minuto.', 502, 'ai_rate_limit');
+    if (res.status === 404) throw providerError('Provider o modello non trovato (HTTP 404): controlla il modello in Coach → I tuoi coach AI.', 502, 'ai_model');
+    if (res.status >= 500) throw providerError(`Il provider AI non è disponibile al momento (HTTP ${res.status}): riprova tra poco.`, 502, 'ai_unavailable');
+    throw providerError(`Il provider AI ha rifiutato la richiesta (HTTP ${res.status}): controlla il provider e riprova.`, 502, 'ai_request');
   }
+  if (data === null && text.trim()) throw providerError('Il provider AI ha risposto in un formato non leggibile: riprova.', 502, 'ai_response');
   return data;
 }
 
 export async function chatWithProvider(provider, apiKey, messages, ctx) {
-  const kind = String(provider.kind || 'local').toLowerCase();
-  if (kind === 'local' || !apiKey) return localCoach(ctx);
+  const kind = String(provider?.kind || 'local').toLowerCase();
+  if (kind === 'local') return localCoach(ctx);
+  if (!apiKey) {
+    const who = provider?.name ? ` per «${provider.name}»` : '';
+    throw providerError(`API key mancante${who}: ricollegalo in Coach → I tuoi coach AI.`, 422, 'ai_key_missing');
+  }
   const base = providerBase(kind, provider.baseUrl);
   const system = systemPrompt(ctx);
-  const history = messages.slice(-14).map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content).slice(0, 6000) }));
+  const history = (Array.isArray(messages) ? messages : []).slice(-14).map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content || '').slice(0, 6000) }));
+  const emptyReply = () => providerError('Il provider AI ha risposto senza testo: riprova.', 502, 'ai_empty');
 
   if (kind === 'anthropic') {
     const data = await fetchJson(`${base}/messages`, {
@@ -235,7 +266,8 @@ export async function chatWithProvider(provider, apiKey, messages, ctx) {
       body: JSON.stringify({ model: provider.model || 'claude-3-5-haiku-latest', max_tokens: 900, system, messages: history })
     });
     const text = Array.isArray(data?.content) ? data.content.map((x) => x.text || '').join('') : '';
-    return text.trim() || 'Risposta vuota dal provider.';
+    if (!text.trim()) throw emptyReply();
+    return text.trim();
   }
   if (kind === 'google') {
     const model = provider.model || 'gemini-2.5-flash';
@@ -247,13 +279,15 @@ export async function chatWithProvider(provider, apiKey, messages, ctx) {
     });
     const parts = data?.candidates?.[0]?.content?.parts || [];
     const text = parts.map((p) => p.text || '').join('');
-    return text.trim() || 'Risposta vuota dal provider.';
+    if (!text.trim()) throw emptyReply();
+    return text.trim();
   }
   const data = await fetchJson(`${base}/chat/completions`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
     body: JSON.stringify({ model: provider.model || 'gpt-4o-mini', temperature: 0.5, messages: [{ role: 'system', content: system }, ...history] })
   });
-  const text = data?.choices?.[0]?.message?.content || '';
-  return String(text).trim() || 'Risposta vuota dal provider.';
+  const text = String(data?.choices?.[0]?.message?.content || '');
+  if (!text.trim()) throw emptyReply();
+  return text.trim();
 }

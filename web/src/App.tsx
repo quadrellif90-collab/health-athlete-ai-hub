@@ -694,6 +694,7 @@ function ChatPanel({ providers, threads, threadId, setThreadId, messages, setMes
   const [text, setText] = useState('');
   const [providerId, setProviderId] = useState('');
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
   const messagesRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!threadId) { setMessages([]); return; }
@@ -703,14 +704,23 @@ function ChatPanel({ providers, threads, threadId, setThreadId, messages, setMes
     const element = messagesRef.current;
     if (element) element.scrollTop = element.scrollHeight;
   }, [messages]);
-  async function openThread(id: string) { setThreadId(id); }
+  useEffect(() => {
+    if (providerId && !providers.some((p: Any) => p.id === providerId)) setProviderId('');
+  }, [providers, providerId]);
+  async function openThread(id: string) {
+    const t = threads.find((x: Any) => x.id === id);
+    setError('');
+    setProviderId(t?.providerId && providers.some((p: Any) => p.id === t.providerId) ? t.providerId : '');
+    setThreadId(id);
+  }
   async function newThread() {
+    setError('');
     try { const d = await api('/api/chat/threads', { method: 'POST', body: JSON.stringify({ title: 'Coach', providerId: providerId || null }) }); setThreadId(d.thread.id); setMessages([]); await onRefresh(); }
-    catch (e: any) { toast(e.message); }
+    catch (e: any) { const message = e.message || 'Nuova chat non riuscita: riprova.'; setError(message); toast(message); }
   }
   async function send() {
     if (!text.trim() || busy) return;
-    setBusy(true);
+    setBusy(true); setError('');
     const msg = text.trim();
     setText('');
     let tid = threadId;
@@ -722,11 +732,13 @@ function ChatPanel({ providers, threads, threadId, setThreadId, messages, setMes
       }
       setMessages([...messages, { id: `local-${Date.now()}`, role: 'user', content: msg }]);
       optimistic = true;
-      const d = await api(`/api/chat/threads/${tid}/messages`, { method: 'POST', body: JSON.stringify({ content: msg, providerId: providerId || null }) });
+      const d = await api(`/api/chat/threads/${tid}/messages`, { method: 'POST', body: JSON.stringify({ content: msg, providerId }) });
       setMessages(d.messages || []);
       await onRefresh();
     } catch (e: any) {
-      toast(e.message || 'Chat non riuscita');
+      const message = e.message || 'Chat non riuscita: riprova.';
+      setError(message);
+      toast(message);
       setText((current) => current || msg);
       if (optimistic && tid) {
         api(`/api/chat/threads/${tid}`).then((d) => setMessages(d.messages || [])).catch(() => {});
@@ -740,7 +752,8 @@ function ChatPanel({ providers, threads, threadId, setThreadId, messages, setMes
         <div className="threads">{threads.length ? threads.map((t) => <button key={t.id} className={`thread${threadId === t.id ? ' active' : ''}`} onClick={() => openThread(t.id)}>{t.title}</button>) : <p className="empty-mini">Nessun thread: scrivi la prima domanda.</p>}</div>
         <div className="chat">
           <div className="messages" ref={messagesRef} aria-live="polite">{messages.length ? messages.map((m: Any) => <div className={`msg ${m.role}`} key={m.id}><strong>{m.role === 'user' ? 'Tu' : 'Coach'}</strong><p>{m.content}</p></div>) : <p className="empty-mini">Chiedi: “Come sto oggi?”, “Adatta la settimana”, “Cosa mangio prima della soglia?”. Il coach locale funziona senza chiave; con un provider usi la tua API key.</p>}</div>
-          <div className="chat-input"><textarea aria-label="Scrivi al coach" value={text} onChange={(e) => setText(e.target.value)} rows={2} placeholder="Scrivi al coach…" /><select aria-label="Provider del coach" value={providerId} onChange={(e) => setProviderId(e.target.value)}><option value="">Coach locale</option>{providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select><button className="btn primary" onClick={send} disabled={busy}>{busy ? '…' : 'Invia'}</button></div>
+          {error && <p className="error" role="alert">{error}</p>}
+          <div className="chat-input"><textarea aria-label="Scrivi al coach" value={text} onChange={(e) => setText(e.target.value)} rows={2} placeholder="Scrivi al coach…" /><select aria-label="Provider del coach" value={providerId} onChange={(e) => { setProviderId(e.target.value); setError(''); }}><option value="">Coach locale</option>{providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select><button className="btn primary" onClick={send} disabled={busy}>{busy ? '…' : 'Invia'}</button></div>
         </div>
       </div>
     </article>
