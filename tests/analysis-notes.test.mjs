@@ -96,3 +96,28 @@ test('analysis notes use account-scoped GraphQL reads, upserts, and deletes', as
     for (const [name, value] of Object.entries(env)) value === undefined ? delete process.env[name] : process.env[name] = value;
   }
 });
+
+test('analysis list loads without notes when the analysis_notes table is not applied', async () => {
+  const env = {};
+  for (const name of ['NHOST_GRAPHQL_URL', 'NHOST_SUBDOMAIN', 'NHOST_REGION', 'NHOST_GRAPHQL_ADMIN_SECRET']) env[name] = process.env[name];
+  const originalFetch = globalThis.fetch;
+  process.env.NHOST_GRAPHQL_URL = 'https://example.test/v1/graphql';
+  delete process.env.NHOST_GRAPHQL_ADMIN_SECRET;
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls += 1;
+    return { ok: false, status: 400, json: async () => ({ errors: [{ message: 'field "analysis_notes" not found in type: query_root' }] }) };
+  };
+  try {
+    await initStore();
+    const notes = await withGraphQLContext(async () => {
+      setGraphQLAccessToken('athlete-a-jwt');
+      return listAnalysisNotes('athlete-a', ['ride-a']);
+    });
+    assert.deepEqual(notes, {});
+    assert.equal(calls, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [name, value] of Object.entries(env)) value === undefined ? delete process.env[name] : process.env[name] = value;
+  }
+});

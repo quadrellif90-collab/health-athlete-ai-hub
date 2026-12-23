@@ -343,10 +343,17 @@ export async function listAnalysisNotes(userId, activityIds = null) {
     return Object.fromEntries(notes.map((entry) => [entry.activityId, entry.note]));
   }
 
-  const data = ids
-    ? await graphQLRequest('query($userId: uuid!, $activityIds: [String!]!) { analysis_notes(where: {user_id: {_eq: $userId}, activity_id: {_in: $activityIds}}) { activity_id note } }', { userId, activityIds: ids })
-    : await graphQLRequest('query($userId: uuid!) { analysis_notes(where: {user_id: {_eq: $userId}}, order_by: {activity_id: asc}) { activity_id note } }', { userId });
-  return Object.fromEntries(rows(data, 'analysis_notes').map((entry) => [entry.activity_id, entry.note]));
+  try {
+    const data = ids
+      ? await graphQLRequest('query($userId: uuid!, $activityIds: [String!]!) { analysis_notes(where: {user_id: {_eq: $userId}, activity_id: {_in: $activityIds}}) { activity_id note } }', { userId, activityIds: ids })
+      : await graphQLRequest('query($userId: uuid!) { analysis_notes(where: {user_id: {_eq: $userId}}, order_by: {activity_id: asc}) { activity_id note } }', { userId });
+    return Object.fromEntries(rows(data, 'analysis_notes').map((entry) => [entry.activity_id, entry.note]));
+  } catch (err) {
+    // Tabella/metadata non ancora applicati su Nhost: le analisi si caricano
+    // senza note personali, mai 502. Causa sanitizzata nei log.
+    logEvent('warn', 'analysis-notes-non-disponibili', { cause: (err.graphqlMessages || []).join(' | ').slice(0, 300) || String(err.message || err) });
+    return {};
+  }
 }
 
 export async function saveAnalysisNote(userId, activityId, note) {
