@@ -444,6 +444,11 @@ function openOAuthState(state) {
 function oauthRedirectUri(req) {
   return `${appUrlFromReq(req).replace(/\/+$/, '')}/api/connections/mcp/oauth/callback`;
 }
+/** Ritorno all’app dal callback OAuth: mai una pagina JSON grezza nel browser. */
+function redirectToApp(res, query) {
+  res.writeHead(302, { Location: `/?${query}`, 'Cache-Control': 'no-store' });
+  res.end();
+}
 
 let nightlyRun = null;
 function runNightly() {
@@ -780,9 +785,18 @@ async function handleRequest(req, res) {
     return sendJson(res, 200, { ok: true, nightly, alerts, weekly });
   }
 
+  // Callback OAuth MCP: si gestisce prima della sessione obbligatoria, così
+  // una sessione scaduta torna nell’app invece di mostrare un JSON 401.
+  const mcpOAuthCallback = p === '/api/connections/mcp/oauth/callback' && method === 'GET';
   let user = null;
-  try { user = await authenticate(req, res); } catch (err) { return sendError(res, err.status || 401, 'auth', err.message || 'Non autenticato'); }
-  if (!user) return sendError(res, 401, 'auth', 'Accedi per usare Health Athlete AI Hub.');
+  try { user = await authenticate(req, res); } catch (err) {
+    if (mcpOAuthCallback) return redirectToApp(res, 'mcp=error&reason=auth');
+    return sendError(res, err.status || 401, 'auth', err.message || 'Non autenticato');
+  }
+  if (!user) {
+    if (mcpOAuthCallback) return redirectToApp(res, 'mcp=error&reason=auth');
+    return sendError(res, 401, 'auth', 'Accedi per usare Health Athlete AI Hub.');
+  }
 
   if (method === 'POST') {
     const syncPaths = ['/api/connections/intervals', '/api/connections/intervals/sync', '/api/connections/mcp/tools', '/api/connections/mcp', '/api/connections/mcp/sync', '/api/connections/mcp/oauth/start', '/api/connections/sync-runs/retry', '/api/connections/intervals/sync-runs/retry', '/api/connections/auto-sync'];
@@ -932,7 +946,7 @@ async function handleAuthed(req, res, url, p, method, user) {
     }
   }
   if (p === '/api/connections/mcp/oauth/callback' && method === 'GET') {
-    const redirect = (query) => { res.writeHead(302, { Location: `/?${query}`, 'Cache-Control': 'no-store' }); res.end(); };
+    const redirect = (query) => redirectToApp(res, query);
     const state = openOAuthState(url.searchParams.get('state'));
     if (!state) return redirect('mcp=error&reason=state');
     if (state.uid && state.uid !== user.id) return redirect('mcp=error&reason=user');

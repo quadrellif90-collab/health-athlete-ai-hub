@@ -87,6 +87,23 @@ test('HTTP demo: /api/state senza sessione risponde 401', async () => {
   assert.equal(body.ok, false);
 });
 
+test('HTTP demo: callback OAuth MCP senza sessione torna all’app con errore auth', async () => {
+  const res = await fetch(`${base}/api/connections/mcp/oauth/callback?state=x&code=y`, { redirect: 'manual' });
+  assert.equal(res.status, 302, 'niente 401 JSON: si torna all’app');
+  assert.equal(res.headers.get('location'), '/?mcp=error&reason=auth');
+  assert.equal(res.headers.get('cache-control'), 'no-store');
+  assert.equal(await res.text(), '', 'nessun corpo JSON nel redirect');
+});
+
+test('HTTP demo: callback OAuth MCP con sessione resta gestito dal server', async () => {
+  const res = await fetch(`${base}/api/connections/mcp/oauth/callback?state=non-valido&code=y`, {
+    headers: { Authorization: 'Bearer demo:athlete' },
+    redirect: 'manual'
+  });
+  assert.equal(res.status, 302);
+  assert.equal(res.headers.get('location'), '/?mcp=error&reason=state');
+});
+
 test('HTTP demo: login demo, lettura e PUT stato valido/invalido', async () => {
   const login = await fetch(`${base}/api/demo-login`, {
     method: 'POST',
