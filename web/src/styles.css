@@ -190,6 +190,9 @@ h1, h2, h3, p { margin: 0; }
 .link-row span { display: block; font-size: 11px; color: var(--muted); }
 .link-row .btn { flex: none; }
 .link-row .workout-origin { display: inline-flex; width: fit-content; margin-top: 5px; padding: 3px 7px; font-size: 10px; }
+.mcp-sources .mcp-source-row { flex-wrap: wrap; }
+.mcp-sources .mcp-source-row > div:first-child { flex: 1 1 240px; }
+.mcp-sources .mcp-source-row > .row { margin-left: auto; }
 .link-row .workout-origin.unknown { border: 1px solid var(--line); background: rgba(var(--ink-rgb), 0.04); color: var(--muted); }
 .form-row.workout-library-filters { margin: 8px 0 4px; }
 .workout-library-filter-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 0; }

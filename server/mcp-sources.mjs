@@ -132,6 +132,11 @@ function jsonRpcMessage(text) {
   try {
     const data = JSON.parse(text);
     return data && typeof data === 'object' ? data : null;
+  } catch { /* prova con NaN/Infinity di Python */ }
+  // garmin_mcp (Python) può scrivere NaN/Infinity: JSON non valido per JS.
+  try {
+    const data = JSON.parse(String(text).replace(/([:\s,])(?:NaN|-?Infinity)(?=\s*[,\]}])/g, '$1null'));
+    return data && typeof data === 'object' ? data : null;
   } catch { return null; }
 }
 
@@ -247,6 +252,15 @@ export async function mcpCallTool(url, token, name, args = {}, options = {}) {
     const detail = Array.isArray(out.result.content) ? out.result.content.map((c) => c?.text).filter(Boolean).join(' ').slice(0, 200) : '';
     throw fail(502, cleanProviderError(detail, toolName), detail || `isError senza dettaglio da ${toolName}`, 400);
   }
+  // Strumenti garmin_mcp: alcuni errori arrivano come testo normale
+  // ("Error retrieving ...", "No ... data found", "Date range too large").
+  const texts = Array.isArray(out.result?.content) ? out.result.content.filter((c) => c && c.type === 'text' && typeof c.text === 'string') : [];
+  if (texts.length === 1 && !out.result?.structuredContent) {
+    const text = texts[0].text.trim();
+    if (text && parseTextPayload(text) === null && /^(Error\b|No .*found|Invalid date|Date range too large|end_date must)/i.test(text)) {
+      throw fail(502, cleanProviderError(text, toolName), text.slice(0, 200), 400);
+    }
+  }
   return out.result;
 }
 
@@ -295,11 +309,11 @@ const WELLNESS_KEYS = ['sleepHours', 'sleepQuality', 'sleepScore', 'hrv', 'resti
 const DATE_KEYS = ['date', 'day', 'startdate', 'start_date', 'localdate', 'local_date', 'calendardate', 'calendar_date', 'statsdate', 'stats_date', 'summarydate', 'summary_date', 'cdate', 'timestamp', 'datetime', 'start', 'sleepdate', 'sleep_date', 'measurementdate', 'measurement_date', 'recordeddate', 'recorded_date', 'daydate', 'summary_day'];
 
 const FIELD_ALIASES = {
-  sleepHours: ['sleephours', 'sleep_hours', 'sleep', 'sleepduration', 'sleep_duration', 'sleepdurationseconds', 'sleepdurationinseconds', 'sleeptimeseconds', 'sleep_time_seconds', 'totalsleeptimeseconds', 'total_sleep_time_seconds', 'totalsleeptime', 'total_sleep', 'totalsleep', 'hours_slept', 'hoursslept', 'time_asleep', 'timeasleep', 'asleep', 'asleep_duration', 'asleepseconds', 'sleep_seconds', 'sleep_secs', 'sleep_minutes', 'sleepmins', 'totalsleepminutes', 'total_sleep_minutes', 'sleepdurationminutes', 'sleep_duration_minutes', 'durationminutes', 'duration_minutes', 'totalsleepduration', 'asleepminutes', 'minutesasleep', 'minutes_asleep'],
+  sleepHours: ['sleephours', 'sleep_hours', 'sleep_hours_total', 'sleep', 'sleepduration', 'sleep_duration', 'sleepdurationseconds', 'sleepdurationinseconds', 'sleeptimeseconds', 'sleep_time_seconds', 'totalsleeptimeseconds', 'total_sleep_time_seconds', 'totalsleeptime', 'total_sleep', 'totalsleep', 'hours_slept', 'hoursslept', 'time_asleep', 'timeasleep', 'asleep', 'asleep_duration', 'asleepseconds', 'sleep_seconds', 'sleep_secs', 'sleep_minutes', 'sleepmins', 'totalsleepminutes', 'total_sleep_minutes', 'sleepdurationminutes', 'sleep_duration_minutes', 'durationminutes', 'duration_minutes', 'totalsleepduration', 'asleepminutes', 'minutesasleep', 'minutes_asleep'],
   sleepQuality: ['sleepquality', 'sleep_quality'],
   sleepScore: ['sleepscore', 'sleep_score', 'sleep_score_value', 'overallscore', 'sleepscorevalue', 'score'],
-  hrv: ['hrv', 'hrvrmssd', 'hrv_rmssd', 'hrvrmssdms', 'rmssd', 'hrvavg', 'hrvaverage', 'hrv_ms', 'lastnightavg', 'lastnightaverage', 'hrvlastnightavg', 'overnightavg', 'hrvvalue', 'weeklyaverage', 'weekly_average', 'averagehrv', 'avghrv', 'hrvaveragevalue', 'baseline', 'balancedlow', 'lastnight', 'overnight', 'rmssdvalue', 'hrvtrend', 'trendvalue'],
-  restingHr: ['restinghr', 'resting_hr', 'restingheartrate', 'resting_heart_rate', 'restingheartrateinbpm', 'rhr', 'resthr', 'averagerestingheartrate', 'average_resting_heart_rate', 'restingheartratevalue', 'restingvalue', 'minrestingheartrate'],
+  hrv: ['hrv', 'hrvrmssd', 'hrv_rmssd', 'hrvrmssdms', 'rmssd', 'hrvavg', 'hrvaverage', 'hrv_ms', 'lastnightavg', 'lastnightaverage', 'hrvlastnightavg', 'overnightavg', 'hrvvalue', 'weeklyaverage', 'weekly_average', 'averagehrv', 'avghrv', 'hrvaveragevalue', 'baseline', 'balancedlow', 'lastnight', 'overnight', 'rmssdvalue', 'hrvtrend', 'trendvalue', 'last_night_avg_hrv_ms', 'weekly_avg_hrv_ms', 'last_night_5min_high_hrv_ms', 'avg_overnight_hrv'],
+  restingHr: ['restinghr', 'resting_hr', 'restingheartrate', 'resting_heart_rate', 'restingheartrateinbpm', 'resting_heart_rate_bpm', 'restingheartratevalue', 'restingvalue', 'minrestingheartrate', 'rhr', 'resthr', 'averagerestingheartrate', 'average_resting_heart_rate', 'last_7_days_avg_resting_hr', 'lastsevendaysavgrestingheartrate'],
   weightKg: ['weightkg', 'weight_kg', 'weight', 'bodyweight', 'body_weight', 'weight_g', 'weightgrams', 'bodymass', 'body_mass', 'masskg', 'mass_kg', 'bodymasskg', 'body_mass_kg', 'weightvalue', 'latestweight', 'currentweight'],
   steps: ['steps', 'stepcount', 'step_count', 'totalsteps', 'total_steps', 'dailysteps', 'daily_steps', 'totalstepcount'],
   stress: ['stress', 'stresslevel', 'stress_level', 'averagestresslevel', 'average_stress_level', 'avgstresslevel', 'overallstresslevel', 'stressscore', 'stress_score'],
@@ -466,14 +480,18 @@ export function wellnessRow(raw, source = 'mcp') {
     }
   }
   if (row.sleepHours === null) {
-    // Fasi sonno (deep+rem+light) in minuti/secondi: somma reale, non stima.
-    const phase = (names) => num(numericValue(findField(map, names)));
-    const deep = phase(['deepsleepminutes', 'deep_sleep_minutes', 'deepsleep', 'deep']);
-    const rem = phase(['remsleepminutes', 'rem_sleep_minutes', 'remsleep', 'rem']);
-    const light = phase(['lightsleepminutes', 'light_sleep_minutes', 'lightsleep', 'light']);
+    // Fasi sonno (deep+rem+light) in minuti o secondi (garmin_mcp): somma reale.
+    const phaseHours = (minutesNames, secondsNames) => {
+      const seconds = num(numericValue(findField(map, secondsNames)));
+      if (seconds !== null) return seconds / 3600;
+      const minutes = num(numericValue(findField(map, minutesNames)));
+      return minutes !== null ? minutes / 60 : null;
+    };
+    const deep = phaseHours(['deepsleepminutes', 'deep_sleep_minutes', 'deepsleep', 'deep'], ['deepsleepseconds', 'deep_sleep_seconds']);
+    const rem = phaseHours(['remsleepminutes', 'rem_sleep_minutes', 'remsleep', 'rem'], ['remsleepseconds', 'rem_sleep_seconds']);
+    const light = phaseHours(['lightsleepminutes', 'light_sleep_minutes', 'lightsleep', 'light'], ['lightsleepseconds', 'light_sleep_seconds']);
     if (deep !== null || rem !== null || light !== null) {
-      const totalMin = (deep || 0) + (rem || 0) + (light || 0);
-      row.sleepHours = boundedSleep(totalMin > 24 ? totalMin / 60 : totalMin);
+      row.sleepHours = boundedSleep((deep || 0) + (rem || 0) + (light || 0));
     }
   }
   if (!WELLNESS_KEYS.some((key) => row[key] !== null)) return null;

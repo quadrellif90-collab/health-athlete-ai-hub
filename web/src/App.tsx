@@ -1119,7 +1119,7 @@ function McpSourcesCard({ toast, onRefresh, onHistory }: { toast: (s: string) =>
       <p className="hint">Serve un server raggiungibile in https. Se usa OAuth 2.1, scegli «Accedi con OAuth»: la pagina di accesso si apre sul server. Il token o la API key servono per i server protetti da chiave.</p>
       {loading ? <p className="empty-mini">Carico le sorgenti…</p> : sources.length ? sources.map((s: Any) => (
         <div key={s.provider}>
-          <div className="link-row">
+          <div className="link-row mcp-source-row">
             <div>
               <strong>{s.label}</strong>
               <span>{s.url || '—'}{s.tool ? ` · strumento ${s.tool}` : ' · nessuno strumento scelto'}{s.tools ? ` · ${s.tools} strumenti` : ''}{s.oauth ? ' · OAuth' : ''}</span>
