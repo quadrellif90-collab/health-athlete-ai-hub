@@ -1,6 +1,8 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ComponentType, type FormEvent, type KeyboardEvent } from 'react';
 import { installBannerMode, isIosSafari, isStandalone } from './pwa-install.mjs';
 import { scrollShellToTop, viewportAppHeight } from './shell-scroll.mjs';
+import { tabKeyTarget } from './nav.mjs';
+import { BottomNav, ProfileBack, ProfileHub } from './nav-bar';
 import { api, loadConfig, demoLogin, exchangeNhostCallback, getToken, setToken, getStateVersion, setStateVersion, googleLoginUrl, type Config } from './api';
 // Viste pesanti caricate a richiesta: login e shell restano leggeri,
 // i chunk arrivano quando apri la sezione (cache immutabile sugli asset).
@@ -48,12 +50,10 @@ const MODE_LABELS: Record<string, string> = { solo: 'Solo', ai: 'Coach AI', coac
 const modeLabel = (mode: string) => MODE_LABELS[mode] || mode;
 const categoryLabel = (value: any) => ({ WORKOUT: 'Allenamento', RACE_A: 'Gara A', RACE_B: 'Gara B', RACE_C: 'Gara C', SICK: 'Malattia', INJURED: 'Infortunio', HOLIDAY: 'Ferie', NOTE: 'Nota' } as Record<string, string>)[String(value || '').toUpperCase()] || String(value || 'Allenamento');
 function tabKeyNav(event: KeyboardEvent<HTMLDivElement>) {
-  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
   const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
-  const current = tabs.indexOf(document.activeElement as HTMLButtonElement);
-  if (current < 0) return;
+  const next = tabKeyTarget(event.key, tabs.indexOf(document.activeElement as HTMLButtonElement), tabs.length);
+  if (next < 0) return;
   event.preventDefault();
-  const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (current + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
   tabs[next].focus();
   tabs[next].click();
 }
@@ -1366,6 +1366,7 @@ export default function App() {
   const [error, setError] = useState('');
   const [authError, setAuthError] = useState('');
   const [tab, setTab] = useState('today');
+  const [profileSection, setProfileSection] = useState('hub');
   const [toast, setToast] = useState('');
   const [threads, setThreads] = useState<Any[]>([]);
   const [threadId, setThreadId] = useState<string | null>(null);
@@ -1374,8 +1375,6 @@ export default function App() {
   const [autoSyncing, setAutoSyncing] = useState(false);
   const autoSyncDone = useRef(false);
   const shellTopRef = useRef<HTMLDivElement | null>(null);
-  const tabsRef = useRef<HTMLElement | null>(null);
-  const [tabsMore, setTabsMore] = useState(false);
 
   useEffect(() => {
     const node = shellTopRef.current;
@@ -1389,26 +1388,6 @@ export default function App() {
     const observer = new ResizeObserver(update);
     observer.observe(node);
     return () => { observer.disconnect(); document.documentElement.style.removeProperty('--shell-top-h'); };
-  }, [me, loading, tab]);
-
-  useEffect(() => {
-    const node = tabsRef.current;
-    if (!node) return;
-    const update = () => setTabsMore(node.scrollWidth - node.scrollLeft - node.clientWidth > 2);
-    update();
-    node.addEventListener('scroll', update, { passive: true });
-    window.addEventListener('resize', update);
-    let observer: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== 'undefined') {
-      observer = new ResizeObserver(update);
-      observer.observe(node);
-      for (const button of node.querySelectorAll('button')) observer.observe(button);
-    }
-    return () => {
-      node.removeEventListener('scroll', update);
-      window.removeEventListener('resize', update);
-      observer?.disconnect();
-    };
   }, [me, loading, tab]);
 
   useEffect(() => {
@@ -1450,7 +1429,21 @@ export default function App() {
   }, []);
 
   function notify(msg: string) { setToast(msg); window.setTimeout(() => setToast(''), 3200); }
-  function selectTab(id: string) { setTab(id); scrollShellToTop(document, window); }
+  function selectTab(id: string) {
+    setTab(id);
+    // Profilo riapre sempre l'hub, anche se eri dentro Coach, Integrazioni o Squadra.
+    if (id === 'profile') setProfileSection('hub');
+    scrollShellToTop(document, window);
+  }
+  function openProfileSection(section: string) {
+    setProfileSection(section);
+    setTab('profile');
+    scrollShellToTop(document, window);
+  }
+  function backToProfileHub() {
+    setProfileSection('hub');
+    scrollShellToTop(document, window);
+  }
   async function loadMe() {
     const m = await api('/api/me');
     setMe(m);
@@ -1490,7 +1483,7 @@ export default function App() {
     catch (e: any) { setAuthError(e.message || 'Login Google non riuscito'); setBusy(false); }
   }
   function resetSession() {
-    setToken(null); setStateVersion(null); setMe(null); setState({}); setThreads([]); setThreadId(null); setMessages([]); setCoachAthlete(null); setTab('today');
+    setToken(null); setStateVersion(null); setMe(null); setState({}); setThreads([]); setThreadId(null); setMessages([]); setCoachAthlete(null); setTab('today'); setProfileSection('hub');
   }
   async function logout() {
     try { await api('/api/auth/logout', { method: 'POST' }); }
@@ -1534,7 +1527,6 @@ export default function App() {
   if (error || !config) return <div className="boot error">{error || 'Configurazione non disponibile'}</div>;
   if (!me) return <Login config={config} onDemo={loginDemo} onGoogle={loginGoogle} error={authError} busy={busy} />;
 
-  const tabs: [string, string][] = [['today', 'Oggi'], ['training', 'Allenamento'], ['nutrition', 'Nutrizione'], ['body', 'Corpo'], ['coach', 'Coach'], ['connect', 'Integrazioni'], ['team', 'Squadra']];
   const mode = me.profile?.mode || 'solo';
   return (
     <div className="app">
@@ -1544,23 +1536,22 @@ export default function App() {
           <div className="top-right"><span className="pill">{modeLabel(mode)}</span><span className="pill">{me.demo ? 'Demo' : 'Account'}</span>{autoSyncing && <span className="pill" role="status">Aggiorno i dati…</span>}<button className="btn small" onClick={logout}>Esci</button></div>
         </header>
       </div>
-      <div className={`tabs-wrap${tabsMore ? ' has-more' : ''}`}>
-        <nav className="tabs" ref={tabsRef} aria-label="Sezioni" role="tablist" onKeyDown={tabKeyNav}>
-          {tabs.map(([id, label]) => <button key={id} id={`tab-${id}`} role="tab" aria-selected={tab === id} aria-controls={`panel-${id}`} tabIndex={tab === id ? 0 : -1} className={tab === id ? 'active' : ''} onClick={() => selectTab(id)}>{label}</button>)}
-        </nav>
-      </div>
       <InstallBanner />
       <main className="main">
         <Suspense fallback={<p className="hint" role="status">Carico la sezione…</p>}>
-        {tab === 'today' && <div role="tabpanel" id="panel-today" aria-labelledby="tab-today"><TodayView state={state} save={saveState} toast={notify} onGoConnect={() => selectTab('connect')} /></div>}
+        {tab === 'today' && <div role="tabpanel" id="panel-today" aria-labelledby="tab-today"><TodayView state={state} save={saveState} toast={notify} onGoConnect={() => openProfileSection('connect')} /></div>}
         {tab === 'training' && <div role="tabpanel" id="panel-training" aria-labelledby="tab-training"><TrainingView state={state} save={saveState} toast={notify} refresh={refresh} /></div>}
         {tab === 'nutrition' && <div role="tabpanel" id="panel-nutrition" aria-labelledby="tab-nutrition"><NutritionView state={state} save={saveState} toast={notify} refresh={refresh} /></div>}
         {tab === 'body' && <div role="tabpanel" id="panel-body" aria-labelledby="tab-body"><BodyView state={state} save={saveState} toast={notify} /></div>}
-        {tab === 'coach' && <div role="tabpanel" id="panel-coach" aria-labelledby="tab-coach"><CoachView me={me} state={state} onRefresh={refresh} toast={notify} threads={threads} setThreads={setThreads} threadId={threadId} setThreadId={setThreadId} messages={messages} setMessages={setMessages} coachAthlete={coachAthlete} setCoachAthlete={setCoachAthlete} /></div>}
-        {tab === 'connect' && <div role="tabpanel" id="panel-connect" aria-labelledby="tab-connect"><ConnectView me={me} state={state} setState={setState} onRefresh={refresh} toast={notify} onAccountDeleted={resetSession} /></div>}
-        {tab === 'team' && <div role="tabpanel" id="panel-team" aria-labelledby="tab-team"><TeamView me={me} onRefresh={refresh} toast={notify} /></div>}
+        {tab === 'profile' && <div role="tabpanel" id="panel-profile" aria-labelledby="tab-profile">
+          {profileSection === 'hub' && <ProfileHub onOpen={openProfileSection} />}
+          {profileSection === 'coach' && <div><ProfileBack onBack={backToProfileHub} /><CoachView me={me} state={state} onRefresh={refresh} toast={notify} threads={threads} setThreads={setThreads} threadId={threadId} setThreadId={setThreadId} messages={messages} setMessages={setMessages} coachAthlete={coachAthlete} setCoachAthlete={setCoachAthlete} /></div>}
+          {profileSection === 'connect' && <div><ProfileBack onBack={backToProfileHub} /><ConnectView me={me} state={state} setState={setState} onRefresh={refresh} toast={notify} onAccountDeleted={resetSession} /></div>}
+          {profileSection === 'team' && <div><ProfileBack onBack={backToProfileHub} /><TeamView me={me} onRefresh={refresh} toast={notify} /></div>}
+        </div>}
         </Suspense>
       </main>
+      <BottomNav tab={tab} onSelect={selectTab} onKeyNav={tabKeyNav} />
       {toast && <div className="toast" role="status">{toast}</div>}
     </div>
   );
