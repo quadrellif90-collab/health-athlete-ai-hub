@@ -280,6 +280,11 @@ h1, h2, h3, p { margin: 0; }
 .x { width: 44px; height: 44px; border: 1px solid var(--line); border-radius: 50%; font-size: 20px; color: var(--muted); flex: none; }
 .row + .form-row { margin-top: 10px; }
 
+/* scanner barcode: la fotocamera resta locale, esce solo il codice letto */
+.barcode-scan { margin-top: 10px; }
+.barcode-video { display: block; width: 100%; max-width: 100%; max-height: 220px; margin-top: 8px; border-radius: var(--radius-sm); border: 1px solid var(--glass-edge); background: var(--hero-bg); object-fit: cover; }
+.barcode-error { color: var(--danger); }
+
 /* chat */
 .chat-layout { display: grid; grid-template-columns: 1fr; gap: 10px; }
 @media (min-width: 700px) { .chat-layout { grid-template-columns: 150px 1fr; } }

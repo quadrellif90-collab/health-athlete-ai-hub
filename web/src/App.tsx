@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ComponentType, type FormEvent, type KeyboardEvent } from 'react';
 import { installBannerMode, isIosSafari, isStandalone } from './pwa-install.mjs';
 import { pushEnvironment, pushLastText, subscribeOptions, subscriptionPayload } from './push.mjs';
+import { barcodeEnvironment, barcodeSupportMessage, cameraErrorMessage, createBarcodeDetector, pickBarcodeCode, rearCameraConstraints, stopCameraStream } from './barcode.mjs';
 import { scrollShellToTop, viewportAppHeight } from './shell-scroll.mjs';
 import { tabKeyTarget } from './nav.mjs';
 import { BottomNav, ProfileBack, ProfileHub } from './nav-bar';
@@ -537,6 +538,117 @@ function TrainingView({ state, save, toast, refresh }: { state: Any; save: (s: A
   );
 }
 
+/** Scanner barcode: apre la fotocamera posteriore, legge un codice e ferma subito lo stream. */
+function BarcodeScanner({ onDetected, toast }: { onDetected: (code: string) => void; toast: (s: string) => void }) {
+  const [env] = useState(() => barcodeEnvironment());
+  const [open, setOpen] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [error, setError] = useState('');
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const aliveRef = useRef(true);
+  const detectedRef = useRef(onDetected);
+  const toastRef = useRef(toast);
+  detectedRef.current = onDetected;
+  toastRef.current = toast;
+
+  function stopStream(video?: HTMLVideoElement | null) {
+    stopCameraStream(streamRef.current);
+    streamRef.current = null;
+    const target = video || videoRef.current;
+    if (target) target.srcObject = null;
+  }
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      stopCameraStream(streamRef.current);
+      streamRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    const video = videoRef.current;
+    const stream = streamRef.current;
+    if (!video || !stream) return;
+    const detector = createBarcodeDetector();
+    if (!detector) {
+      const message = barcodeSupportMessage({ supported: false, reason: 'detector' });
+      setError(message);
+      toastRef.current(message);
+      stopStream(video);
+      setOpen(false);
+      return;
+    }
+    let cancelled = false;
+    let timer = 0;
+    video.srcObject = stream;
+    const tick = async () => {
+      if (cancelled) return;
+      try {
+        const code = pickBarcodeCode(await detector.detect(video));
+        if (code && !cancelled) {
+          cancelled = true;
+          stopStream(video);
+          setOpen(false);
+          setError('');
+          detectedRef.current(code);
+          return;
+        }
+      } catch { /* anteprima non ancora pronta: riprova al giro dopo */ }
+      if (!cancelled) timer = window.setTimeout(tick, 250);
+    };
+    void video.play().catch(() => {}).then(() => { if (!cancelled) void tick(); });
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      if (video.srcObject) video.srcObject = null;
+      stopCameraStream(streamRef.current);
+      streamRef.current = null;
+    };
+  }, [open]);
+
+  async function openCamera() {
+    if (starting || open) return;
+    setError('');
+    if (!env.supported) {
+      const message = barcodeSupportMessage(env);
+      setError(message);
+      toast(message);
+      return;
+    }
+    setStarting(true);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia(rearCameraConstraints());
+      if (!aliveRef.current) { stopCameraStream(stream); return; }
+      streamRef.current = stream;
+      setOpen(true);
+    } catch (err: any) {
+      const message = cameraErrorMessage(err);
+      setError(message);
+      toast(message);
+    } finally { setStarting(false); }
+  }
+
+  function closeCamera() {
+    stopStream();
+    setOpen(false);
+  }
+
+  return (
+    <div className="barcode-scan" role="group" aria-label="Scansione barcode con la fotocamera">
+      <div className="row">
+        <button type="button" className="btn small" onClick={open ? closeCamera : () => { void openCamera(); }} disabled={starting} aria-busy={starting}>{starting ? 'Apro…' : open ? 'Chiudi' : 'Scansiona barcode'}</button>
+        {open ? <span className="mini" role="status">Inquadra il codice a barre.</span> : null}
+      </div>
+      {open ? <video ref={videoRef} className="barcode-video" autoPlay muted playsInline aria-label="Anteprima fotocamera per scansionare il barcode" /> : null}
+      {error ? <p className="hint barcode-error" role="alert">{error}</p> : null}
+    </div>
+  );
+}
+
 function NutritionView({ state, save, toast, refresh }: { state: Any; save: (s: Any) => Promise<void>; toast: (s: string) => void; refresh: () => Promise<void> }) {
   const [sub, setSub] = useState('piano');
   const [q, setQ] = useState('');
@@ -555,11 +667,12 @@ function NutritionView({ state, save, toast, refresh }: { state: Any; save: (s: 
   const nut = todayMeals(state);
   const tg = targets(state);
   const ad = adaptiveTdee(state, tg.bmr);
-  async function search() {
+  async function search(codeOverride?: unknown) {
     if (busy) return;
-    if (!q.trim() && !barcode.trim()) { toast('Scrivi un alimento o un barcode'); return; }
+    const code = (typeof codeOverride === 'string' ? codeOverride : barcode).trim();
+    if (!q.trim() && !code) { toast('Scrivi un alimento o un barcode'); return; }
     setBusy('search');
-    try { const data = await api(`/api/foods/search?q=${encodeURIComponent(q)}&barcode=${encodeURIComponent(barcode)}`); setResults(data.foods || []); if (!data.foods?.length) toast('Nessun alimento trovato'); }
+    try { const data = await api(`/api/foods/search?q=${encodeURIComponent(q)}&barcode=${encodeURIComponent(code)}`); setResults(data.foods || []); if (!data.foods?.length) toast('Nessun alimento trovato'); }
     catch (e: any) { toast(e.message || 'Ricerca non riuscita'); }
     finally { setBusy(''); }
   }
@@ -644,6 +757,7 @@ function NutritionView({ state, save, toast, refresh }: { state: Any; save: (s: 
           <div className="card-head"><span className="kicker">Aggiungi cibo</span><span className="mini">Open Food Facts free</span></div>
           <div className="form-row"><input aria-label="Cerca alimento" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cerca alimento (es. yogurt greco)" /><input aria-label="Barcode" value={barcode} onChange={(e) => setBarcode(e.target.value)} placeholder="Barcode" inputMode="numeric" /></div>
           <div className="row"><select aria-label="Pasto" value={mealType} onChange={(e) => setMealType(e.target.value)}><option value="colazione">Colazione</option><option value="pranzo">Pranzo</option><option value="cena">Cena</option><option value="spuntino">Spuntino</option></select><input aria-label="Porzione in grammi" value={grams} onChange={(e) => setGrams(e.target.value)} placeholder="Porzione g" inputMode="numeric" style={{ maxWidth: 110 }} /><button className="btn primary" onClick={search} disabled={!!busy}>{busy === 'search' ? 'Cerco…' : 'Cerca'}</button></div>
+          <BarcodeScanner onDetected={(code) => { setBarcode(code); void search(code); }} toast={toast} />
           {results.length > 0 && <div className="search-results">{results.slice(0, 8).map((f, i) => <button className="food-result" key={`${f.barcode || f.name}-${i}`} onClick={() => addFood(f)} disabled={!!busy} aria-busy={busy === `food:${f.name}`}><strong>{f.name}</strong><span>{f.brand || 'Open Food Facts'} · {fmt(f.kcal)} kcal · P {fmt(f.protein)} C {fmt(f.carbs)} G {fmt(f.fat)}{f.fiber != null ? ` · fibre ${fmt(f.fiber, 1)}` : ''}{f.sodium != null ? ` · sodio ${fmt(f.sodium, 2)}` : ''}{busy === `food:${f.name}` ? ' · aggiungo…' : ''}</span></button>)}</div>}
           <p className="hint">Per 100 g. Open Food Facts: controlla l’etichetta.</p>
         </article>
