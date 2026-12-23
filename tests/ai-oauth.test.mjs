@@ -89,7 +89,7 @@ test('Claude: lo scambio del codice usa il token endpoint JSON con il verifier',
   };
   try {
     const token = await exchangeAiOAuthCode('anthropic', { code: 'CODE-2', state: 'VERIFIER-2', verifier: 'VERIFIER-2' });
-    assert.equal(requestUrl, 'https://console.anthropic.com/v1/oauth/token');
+    assert.equal(requestUrl, 'https://platform.claude.com/v1/oauth/token');
     assert.equal(requestOptions.headers['Content-Type'], 'application/json');
     assert.equal(requestOptions.headers['User-Agent'], 'anthropic');
     const sent = JSON.parse(requestOptions.body);
@@ -102,6 +102,28 @@ test('Claude: lo scambio del codice usa il token endpoint JSON con il verifier',
     assert.equal(token.accessToken, 'sk-ant-oat01-test');
     assert.equal(token.refreshToken, 'sk-ant-ort01-test');
     assert.equal(token.expiresIn, 3600);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('Claude: se platform.claude.com risponde 404 si riprova sul vecchio host del token', async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push(String(url));
+    if (String(url).startsWith('https://platform.claude.com/')) return json({ error: 'not_found' }, 404);
+    assert.equal(JSON.parse(options.body).grant_type, 'refresh_token');
+    return json({ access_token: 'sk-ant-oat01-old-host', refresh_token: 'sk-ant-ort01-old-host', expires_in: 3600 });
+  };
+  try {
+    const token = await refreshAiOAuthToken('anthropic', { refreshToken: 'sk-ant-ort01-x' });
+    assert.deepEqual(calls, [
+      'https://platform.claude.com/v1/oauth/token',
+      'https://console.anthropic.com/v1/oauth/token'
+    ]);
+    assert.equal(token.accessToken, 'sk-ant-oat01-old-host');
+    assert.equal(token.refreshToken, 'sk-ant-ort01-old-host');
   } finally {
     globalThis.fetch = originalFetch;
   }

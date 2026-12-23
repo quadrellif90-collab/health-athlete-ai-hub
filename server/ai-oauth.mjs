@@ -27,7 +27,10 @@ const OAUTH_PROVIDERS = {
   anthropic: {
     mode: 'code',
     authorizeEndpoint: 'https://claude.ai/oauth/authorize',
-    tokenEndpoint: 'https://console.anthropic.com/v1/oauth/token',
+    // Il token endpoint si è spostato su platform.claude.com: il vecchio host
+    // console.anthropic.com resta come ripiego se risponde 404.
+    tokenEndpoint: 'https://platform.claude.com/v1/oauth/token',
+    tokenEndpoints: ['https://platform.claude.com/v1/oauth/token', 'https://console.anthropic.com/v1/oauth/token'],
     clientId: '9d1c250a-e61b-44d9-88ed-5944d1962f5e',
     redirectUri: 'https://console.anthropic.com/oauth/code/callback',
     scope: 'org:create_api_key user:profile user:inference',
@@ -129,6 +132,19 @@ function tokenResult(data) {
   };
 }
 
+/** POST al token endpoint; se il primo host risponde 404 prova i successivi. */
+async function tokenPost(config, payload, headers, fetchImpl) {
+  const endpoints = Array.isArray(config.tokenEndpoints) && config.tokenEndpoints.length ? config.tokenEndpoints : [config.tokenEndpoint];
+  let last = null;
+  for (let i = 0; i < endpoints.length; i += 1) {
+    const res = await httpJson(endpoints[i], { method: 'POST', headers, body: JSON.stringify(payload) }, fetchImpl);
+    last = res;
+    if (res.status === 404 && i < endpoints.length - 1) continue;
+    break;
+  }
+  return last;
+}
+
 /** Scambia il codice di autorizzazione con il token (o la chiave OpenRouter). */
 export async function exchangeAiOAuthCode(kind, { code, state, verifier, fetchImpl } = {}) {
   const config = aiOAuthConfig(kind);
@@ -136,16 +152,12 @@ export async function exchangeAiOAuthCode(kind, { code, state, verifier, fetchIm
   if (!code || !verifier) throw fail(400, 'Codice OAuth o verifier PKCE mancanti: riavvia l’accesso.', 'ai_oauth_code');
   const impl = fetchImpl || globalThis.fetch;
   if (config.mode === 'redirect') {
-    const res = await httpJson(config.tokenEndpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code, code_verifier: verifier, code_challenge_method: 'S256' })
-    }, impl);
+    const res = await tokenPost(config, { code, code_verifier: verifier, code_challenge_method: 'S256' }, { 'Content-Type': 'application/json' }, impl);
     if (!res.ok || !res.data?.key) {
       const badCode = res.status === 403 || res.status === 400;
       throw fail(badCode ? 400 : 502, badCode
         ? 'Accesso OpenRouter non riuscito: codice scaduto o non valido. Riprova.'
-        : 'Accesso OpenRouter non riuscito: riprova tra poco.', 'ai_oauth_exchange');
+        : `Accesso OpenRouter non riuscito (HTTP ${res.status}): riprova tra poco.`, 'ai_oauth_exchange');
     }
     return { accessToken: String(res.data.key), refreshToken: null, expiresIn: null };
   }
@@ -157,16 +169,12 @@ export async function exchangeAiOAuthCode(kind, { code, state, verifier, fetchIm
     redirect_uri: config.redirectUri
   };
   if (state) payload.state = state;
-  const res = await httpJson(config.tokenEndpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'User-Agent': 'anthropic' },
-    body: JSON.stringify(payload)
-  }, impl);
+  const res = await tokenPost(config, payload, { 'Content-Type': 'application/json', 'User-Agent': 'anthropic' }, impl);
   if (!res.ok || !res.data?.access_token) {
     const badCode = [400, 401, 403].includes(res.status);
     throw fail(badCode ? 400 : 502, badCode
       ? 'Accesso Claude non riuscito: codice scaduto o non valido. Riprova.'
-      : 'Accesso Claude non riuscito: riprova tra poco.', 'ai_oauth_exchange');
+      : `Accesso Claude non riuscito (HTTP ${res.status}): riprova tra poco.`, 'ai_oauth_exchange');
   }
   return tokenResult(res.data);
 }
@@ -181,11 +189,7 @@ export async function refreshAiOAuthToken(kind, { refreshToken, fetchImpl } = {}
     throw fail(401, 'Sessione OAuth scaduta: ricollega il provider in Coach → I tuoi coach AI.', 'ai_oauth_expired');
   }
   const impl = fetchImpl || globalThis.fetch;
-  const res = await httpJson(config.tokenEndpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'User-Agent': 'anthropic' },
-    body: JSON.stringify({ grant_type: 'refresh_token', refresh_token: refreshToken, client_id: config.clientId })
-  }, impl);
+  const res = await tokenPost(config, { grant_type: 'refresh_token', refresh_token: refreshToken, client_id: config.clientId }, { 'Content-Type': 'application/json', 'User-Agent': 'anthropic' }, impl);
   if (!res.ok || !res.data?.access_token) {
     throw fail(401, 'Sessione OAuth scaduta o revocata: ricollega il provider in Coach → I tuoi coach AI.', 'ai_oauth_expired');
   }
