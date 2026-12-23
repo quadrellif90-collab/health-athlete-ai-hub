@@ -101,15 +101,15 @@ Tutte sotto `/api`; sessione richiesta tranne `/api/health`, `/api/config` e `/a
 - Supply chain: workflow CI con action pinnate a SHA **preparato** in `docs/workflow-checks-pinned.md`, da applicare via web UI GitHub (l'integrazione non può modificare i workflow); immagine Docker ancora su tag `node:22-slim`, digest da risolvere dal registry e pinnare (procedura nello stesso documento, nessun digest inventato).
 - Le tabelle con dati personali applicano filtri per utente in Hasura; il ruolo `user` non può leggere i campi delle credenziali provider cifrate. Il server li legge e aggiorna con il segreto admin e filtro esplicito sull'utente; le letture coach cross-account avvengono solo dopo il controllo del link attivo e degli scope di consenso (`activities`, `wellness`, `nutrition`, `notes`, `chat`, `plans`). Il segreto admin non arriva al browser.
 
-## Moduli (tab)
+## Moduli (barra in basso)
+
+Barra in basso fissa con cinque voci sempre visibili (icona a linea, etichetta, stato attivo, area ≥ 44 px, nessuna voce fuori schermo): Oggi, Allenamento, Nutrizione, Corpo e Profilo. Coach, Integrazioni e Squadra si aprono da Profilo, che fa da hub con un ritorno all’elenco.
 
 1. **Oggi** — readiness, sonno/HRV/FC, meteo, eventi di oggi, carico 7 giorni, bilancio kcal/macro, forma/peso.
 2. **Allenamento** — schede: *Settimana* (carico per sport, prossimi workout, piano contro fatto, regole del coach, nuovo evento), *Builder* (passi, ripetute, target, stima carico, libreria, anteprima e push), *Analisi* (curva potenza, CP/W′, VO2max, previsioni, dettaglio per attività), *Forza* (registro serie, volume, progressione, e1RM), *Gare e gear* (gare A/B/C, disponibilità settimanale, componenti e tagliandi).
 3. **Nutrizione** — schede: *Piano e gara* (piano pasti ricalcolato, fueling attorno alla seduta, consigli, strategia gara, aderenza, filtri dieta, focus plan), *Diario* (target, ricerca Open Food Facts/barcode con fallback alla libreria interna, pasti, acqua, TDEE adattivo, check-in) e *Ricette e pasti* (ricette con ingredienti e porzioni, macro per porzione, pasti salvati dal diario, aggiunta di una porzione direttamente al diario preservando la fonte del cibo).
 4. **Corpo** — peso, misure (vita, torace), recupero (baseline HRV, sonno, trend EMA).
-5. **Coach** — modalità (solo/AI/umano/squadra), inviti e consensi, roster, provider AI, chat.
-6. **Integrazioni** — Intervals.icu, server MCP con sync e cronologia, fonti gratuite, MCP per il coach, stato connessioni.
-7. **Squadra** — crea squadra, entra con codice, membri e ruoli.
+5. **Profilo** — hub con tre sezioni: **Coach** (modalità solo/AI/umano/squadra, inviti e consensi, roster, provider AI, chat), **Integrazioni** (Intervals.icu, server MCP con sync e cronologia, fonti gratuite, MCP per il coach, stato connessioni) e **Squadra** (crea squadra, entra con codice, membri e ruoli).
 
 ## Sviluppo
 
