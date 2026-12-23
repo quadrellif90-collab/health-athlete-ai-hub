@@ -1246,7 +1246,7 @@ export default function App() {
     const observer = new ResizeObserver(update);
     observer.observe(node);
     return () => { observer.disconnect(); document.documentElement.style.removeProperty('--shell-top-h'); };
-  }, [me]);
+  }, [me, loading, tab]);
 
   function notify(msg: string) { setToast(msg); window.setTimeout(() => setToast(''), 3200); }
   function selectTab(id: string) { setTab(id); window.scrollTo({ top: 0 }); }
