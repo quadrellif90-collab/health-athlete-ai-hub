@@ -121,6 +121,13 @@ export function decodeMcpMeta(scopes) {
   return out;
 }
 
+/** Scopes con lo strumento scelto: conserva URL, conteggio strumenti e OAuth. */
+export function mcpScopesWithTool(scopes, tool, tools) {
+  const meta = decodeMcpMeta(scopes);
+  const count = Number.isFinite(Number(tools)) && Number(tools) > 0 ? Number(tools) : meta.tools;
+  return encodeMcpMeta({ url: meta.url, tool, tools: count, oauth: meta.oauth === true });
+}
+
 function jsonRpcMessage(text) {
   try {
     const data = JSON.parse(text);
@@ -168,14 +175,22 @@ async function rpcOnce(url, token, payload, options = {}) {
       signal: AbortSignal.timeout(Number(options.timeout) || 20000)
     });
   } catch (err) {
-    throw fail(502, `Server MCP non raggiungibile: ${String(err?.message || err)}`, null, 502);
+    if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
+      throw fail(504, 'Il server MCP non ha risposto in tempo: riprova.', String(err?.message || err), 504);
+    }
+    throw fail(502, 'Server MCP non raggiungibile: controlla l’URL e la connessione e riprova.', String(err?.message || err), 502);
   }
   const sessionId = (res.headers && typeof res.headers.get === 'function' ? res.headers.get('mcp-session-id') : '') || '';
   const text = await readResponseText(res, { label: 'del server MCP' });
   if (!res.ok) {
     const parsed = jsonRpcMessage(text);
     const detail = parsed?.error?.message || String(text || '').slice(0, 200) || res.statusText || 'errore';
-    if (res.status === 401 || res.status === 403) throw fail(401, `Il server MCP ha rifiutato il token (${res.status}). Se il server accetta solo il login OAuth, serve un token o una API key generati dal suo pannello.`);
+    if (res.status === 401 || res.status === 403) {
+      const message = token
+        ? `Il server MCP ha rifiutato il token (${res.status}): controllalo oppure usa «Accedi con OAuth».`
+        : `Il server MCP richiede l’accesso (${res.status}): inserisci il token oppure usa «Accedi con OAuth».`;
+      throw fail(401, message, `Server MCP ${res.status}: ${detail}`, res.status);
+    }
     throw fail(502, cleanProviderError(detail), `Server MCP ${res.status}: ${detail}`, res.status);
   }
   const message = parseMessage(text, res.headers && typeof res.headers.get === 'function' ? res.headers.get('content-type') : '');
@@ -646,6 +661,12 @@ export function selectWellnessTools(tools, preferredTool) {
     ? preferred
     : list.find((tool) => /_stats$|^get_stats$|daily|summary|health/.test(tool.name.toLowerCase()) && !wellness.some((w) => w.name === tool.name)) || null;
   return { wellness, fallback, preferred };
+}
+
+/** Strumento predefinito per il sync: primo di benessere dedicato, poi ripiego, poi il primo. */
+export function defaultToolFor(tools) {
+  const { wellness, fallback } = selectWellnessTools(tools);
+  return wellness[0]?.name || fallback?.name || (Array.isArray(tools) ? tools[0]?.name : null) || null;
 }
 
 /** Chiama uno strumento sulla finestra (per giorno se a data singola) e fonde le righe. */

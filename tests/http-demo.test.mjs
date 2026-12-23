@@ -454,6 +454,58 @@ test('HTTP demo: cron con chiave è idempotente a doppia chiamata', async () => 
   assert.deepEqual(bodyA.nightly, bodyB.nightly);
 });
 
+test('HTTP demo: MCP — strumenti e scelta dello strumento per una sorgente non collegata danno errori italiani', async () => {
+  const auth = { Authorization: 'Bearer demo:athlete' };
+  const discover = (body) => fetch(`${base}/api/connections/mcp/tools`, { method: 'POST', headers: mutatingHeaders(auth), body: JSON.stringify(body) });
+  const missingTools = await discover({ provider: 'mcp:inesistente' });
+  assert.equal(missingTools.status, 404);
+  const missingBody = await missingTools.json();
+  assert.equal(missingBody.error.code, 'not_found');
+  assert.match(missingBody.error.message, /Sorgente MCP non collegata/);
+
+  const badProvider = await discover({ provider: 'intervals' });
+  assert.equal(badProvider.status, 400);
+  assert.match((await badProvider.json()).error.message, /sorgente MCP/);
+
+  const badUrl = await discover({ url: 'http://esempio.invalid/mcp', token: '' });
+  assert.equal(badUrl.status, 400);
+  assert.match((await badUrl.json()).error.message, /https/);
+
+  const patch = (path, body) => fetch(`${base}${path}`, { method: 'PATCH', headers: mutatingHeaders(auth), body: JSON.stringify(body) });
+  const noTool = await patch('/api/connections/mcp/mcp%3Ainesistente/tool', { tool: '' });
+  assert.equal(noTool.status, 400);
+  assert.match((await noTool.json()).error.message, /Scegli lo strumento/);
+
+  const notMcp = await patch('/api/connections/mcp/intervals/tool', { tool: 'get_sleep_summary' });
+  assert.equal(notMcp.status, 400);
+  assert.equal((await notMcp.json()).error.code, 'provider');
+
+  const missingSource = await patch('/api/connections/mcp/mcp%3Ainesistente/tool', { tool: 'get_sleep_summary' });
+  assert.equal(missingSource.status, 404);
+  const missingSourceBody = await missingSource.json();
+  assert.equal(missingSourceBody.error.code, 'not_found');
+  assert.match(missingSourceBody.error.message, /Sorgente MCP non collegata/);
+});
+
+test('HTTP demo: MCP — sync, retry e scollega su una sorgente inesistente rispondono in italiano', async () => {
+  const auth = { Authorization: 'Bearer demo:athlete' };
+  const badUrl = await fetch(`${base}/api/connections/mcp`, { method: 'POST', headers: mutatingHeaders(auth), body: JSON.stringify({ name: 'Prova MCP', url: 'http://esempio.invalid/mcp', token: 'x' }) });
+  assert.equal(badUrl.status, 400);
+  assert.match((await badUrl.json()).error.message, /https/);
+
+  const sync = await fetch(`${base}/api/connections/mcp/sync`, { method: 'POST', headers: mutatingHeaders(auth), body: JSON.stringify({ provider: 'mcp:inesistente' }) });
+  assert.equal(sync.status, 404);
+  assert.match((await sync.json()).error.message, /Sorgente MCP non collegata/);
+
+  const retry = await fetch(`${base}/api/connections/sync-runs/retry`, { method: 'POST', headers: mutatingHeaders(auth), body: JSON.stringify({ runId: 'non-esiste' }) });
+  assert.equal(retry.status, 404);
+  assert.match((await retry.json()).error.message, /Esecuzione non trovata/);
+
+  const del = await fetch(`${base}/api/connections/${encodeURIComponent('mcp:inesistente')}`, { method: 'DELETE', headers: mutatingHeaders(auth) });
+  assert.equal(del.status, 200);
+  assert.equal((await del.json()).ok, true);
+});
+
 test('HTTP demo: SIGTERM chiude il processo con exit 0 (deploy senza tagli)', async () => {
   const port = await freePort();
   const env = { ...process.env, NODE_ENV: 'development', DEMO_MODE: 'true', PORT: String(port) };

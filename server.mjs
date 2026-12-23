@@ -21,7 +21,7 @@ import { isAuthorizedCronRequest, trimmedCronSecret, cronSecretLengths } from '.
 import { isSameOriginRequest, requestOrigin } from './server/http-security.mjs';
 import { withGraphQLContext, setGraphQLAccessToken, withGraphQLAdmin } from './server/nhost-graphql.mjs';
 import { syncIntervals, mergeIntervals, addTombstone, foodLookup, weatherLookup, intervalsActivityStreams, intervalsPushEvent, intervalsDeleteEvent } from './server/providers.mjs';
-import { syncMcpSource, mcpTools, selectWellnessTools, normalizeMcpUrl, mcpProviderId, isMcpProvider, encodeMcpMeta, decodeMcpMeta, providerLabel } from './server/mcp-sources.mjs';
+import { syncMcpSource, mcpTools, defaultToolFor, mcpScopesWithTool, normalizeMcpUrl, mcpProviderId, isMcpProvider, encodeMcpMeta, decodeMcpMeta, providerLabel } from './server/mcp-sources.mjs';
 import { discoverMcpOAuth, registerOAuthClient, buildAuthorizeUrl, exchangeOAuthCode, refreshOAuthToken, pkcePair, sealState, openState, serializeTokenBlob, parseTokenBlob, expiresAtFrom, tokenNeedsRefresh } from './server/mcp-oauth.mjs';
 import { buildContext, chatWithProvider, localCoach, validateProviderBase } from './server/llm.mjs';
 import { aiOAuthKinds, isAiOAuthKind, aiOAuthMode, aiOAuthRedirectUri, buildAiOAuthAuthorizeUrl, parsePastedCode, exchangeAiOAuthCode, refreshAiOAuthToken, aiOAuthTokenBlob } from './server/ai-oauth.mjs';
@@ -334,21 +334,8 @@ async function saveMcpCredential(userId, provider, conn, secret) {
     lastError: conn.lastError || null
   });
 }
-/**
- * Strumento MCP salvato alla connessione: il primo di benessere dedicato
- * (sonno/HRV/FC/readiness), mai statistiche attività tipo get_stats se esiste
- * un'alternativa. Al sync la selezione multi-strumento avviene comunque in
- * syncMcpSource sulla lista completa.
- */
-function defaultMcpTool(tools) {
-  const { wellness, fallback } = selectWellnessTools(tools);
-  return wellness[0]?.name || fallback?.name || tools?.[0]?.name || null;
-}
-/** Access token valido per la sorgente, rinnovandolo se è OAuth e sta per scadere. */
-async function mcpAccessToken(userId, provider, conn, stored) {
-  if (!stored) return null;
-  if (stored.kind !== 'oauth') return stored.accessToken;
-  if (!tokenNeedsRefresh(stored) || !stored.refreshToken) return stored.accessToken;
+/** Rinnova il token OAuth della sorgente e salva il nuovo blob cifrato. */
+async function refreshMcpCredential(userId, provider, conn, stored) {
   const fresh = await refreshOAuthToken({
     tokenEndpoint: stored.tokenEndpoint, refreshToken: stored.refreshToken,
     clientId: stored.clientId, clientSecret: stored.clientSecret, resource: stored.resource
@@ -360,7 +347,33 @@ async function mcpAccessToken(userId, provider, conn, stored) {
     expiresAt: expiresAtFrom(fresh.expiresIn)
   };
   await saveMcpCredential(userId, provider, conn, serializeTokenBlob(next));
-  return next.accessToken;
+  return next;
+}
+/** Access token valido per la sorgente, rinnovandolo se è OAuth e sta per scadere. */
+async function mcpAccessToken(userId, provider, conn, stored) {
+  if (!stored) return null;
+  if (stored.kind !== 'oauth') return stored.accessToken;
+  if (!tokenNeedsRefresh(stored) || !stored.refreshToken) return stored.accessToken;
+  return (await refreshMcpCredential(userId, provider, conn, stored)).accessToken;
+}
+/**
+ * Strumenti di una sorgente MCP già collegata, con il token salvato sul server
+ * (token semplice o OAuth, rinnovato una volta se il server lo rifiuta).
+ */
+async function mcpConnectionTools(userId, provider) {
+  const conn = await getConnection(userId, provider);
+  if (!conn) { const err = new Error('Sorgente MCP non collegata: aggiungila da Integrazioni.'); err.status = 404; err.code = 'not_found'; throw err; }
+  const meta = decodeMcpMeta(conn.scopes);
+  if (!meta.url) { const err = new Error('URL del server MCP mancante: ricollega la sorgente.'); err.status = 400; err.code = 'url'; throw err; }
+  const stored = parseTokenBlob(decryptSecret(conn.encryptedSecret));
+  const token = await mcpAccessToken(userId, provider, conn, stored);
+  try {
+    return { conn, meta, tools: await mcpTools(meta.url, token) };
+  } catch (err) {
+    if (err?.status !== 401 || stored?.kind !== 'oauth' || !stored.refreshToken) throw err;
+    const next = await refreshMcpCredential(userId, provider, conn, stored);
+    return { conn, meta, tools: await mcpTools(meta.url, next.accessToken) };
+  }
 }
 /** Esegue un sync da un server MCP e registra l'esecuzione come quelle di Intervals.icu. */
 async function runMcpSyncInner(userId, provider, options = {}) {
@@ -392,12 +405,7 @@ async function runMcpSyncInner(userId, provider, options = {}) {
     } catch (err) {
       // Un 401 con refresh token disponibile significa token scaduto: si rinnova e si riprova una volta.
       if (err?.status !== 401 || stored?.kind !== 'oauth' || !stored.refreshToken) throw err;
-      const refreshed = await refreshOAuthToken({
-        tokenEndpoint: stored.tokenEndpoint, refreshToken: stored.refreshToken,
-        clientId: stored.clientId, clientSecret: stored.clientSecret, resource: stored.resource
-      });
-      const next = { ...stored, accessToken: refreshed.accessToken, refreshToken: refreshed.refreshToken || stored.refreshToken, expiresAt: expiresAtFrom(refreshed.expiresIn) };
-      await saveMcpCredential(userId, provider, conn, serializeTokenBlob(next));
+      const next = await refreshMcpCredential(userId, provider, conn, stored);
       token = next.accessToken;
       data = await syncMcpSource({ url: meta.url, token, tool, days: options.days, source: provider, timezone });
     }
@@ -1003,7 +1011,7 @@ async function handleAuthed(req, res, url, p, method, user) {
         verifier: state.v, clientId: state.ci, clientSecret: state.cs, resource: state.rs
       });
       const tools = await mcpTools(state.u, token.accessToken).catch(() => []);
-      const tool = defaultMcpTool(tools);
+      const tool = defaultToolFor(tools);
       const provider = mcpProviderId(state.n);
       await saveConnection(user.id, provider, {
         category: 'recovery', authType: 'oauth', athleteRef: state.n,
@@ -1030,12 +1038,19 @@ async function handleAuthed(req, res, url, p, method, user) {
   }
   if (p === '/api/connections/mcp/tools' && method === 'POST') {
     const body = await readJson(req);
+    const provider = String(body.provider || '').trim();
     try {
+      if (provider) {
+        if (!isMcpProvider(provider)) return sendError(res, 400, 'provider', 'Indica la sorgente MCP.');
+        const out = await mcpConnectionTools(user.id, provider);
+        if (!out.tools.length) return sendError(res, 422, 'tools', 'Il server MCP non espone strumenti.');
+        return sendJson(res, 200, { ok: true, tools: out.tools, tool: out.meta.tool || null, defaultTool: defaultToolFor(out.tools), oauth: out.meta.oauth === true });
+      }
       const tools = await mcpTools(normalizeMcpUrl(body.url), String(body.token || '').trim());
       if (!tools.length) return sendError(res, 422, 'tools', 'Il server MCP non espone strumenti.');
-      return sendJson(res, 200, { ok: true, tools });
+      return sendJson(res, 200, { ok: true, tools, defaultTool: defaultToolFor(tools) });
     } catch (err) {
-      return sendError(res, err.status || 502, 'mcp', err.message || 'Server MCP non raggiungibile.');
+      return sendError(res, err.status || 502, err.code || 'mcp', err.message || 'Server MCP non raggiungibile.');
     }
   }
   if (p === '/api/connections/mcp' && method === 'POST') {
@@ -1058,7 +1073,7 @@ async function handleAuthed(req, res, url, p, method, user) {
     }
     if (!tools.length) return sendError(res, 422, 'tools', 'Il server MCP non espone strumenti.');
     const requested = String(body.tool || '').trim();
-    const tool = requested || tools[0].name;
+    const tool = requested || defaultToolFor(tools) || tools[0].name;
     if (!tools.some((item) => item.name === tool)) return sendError(res, 400, 'tool', `Strumento non disponibile su questo server: ${tool}.`);
     await saveConnection(user.id, provider, {
       category: 'recovery', authType: 'bearer', athleteRef: name,
@@ -1072,6 +1087,33 @@ async function handleAuthed(req, res, url, p, method, user) {
       source: { provider, label: name, url, tool, tools: tools.length, status: result.ok ? 'connected' : 'error', lastSyncAt: result.ok ? new Date().toISOString() : null, lastError: result.error || null },
       state: result.state || null, counts: result.counts || null, rows: result.rows ?? 0, skipped: result.skipped ?? 0, runId: result.runId || null
     });
+  }
+  if (p.startsWith('/api/connections/mcp/') && p.endsWith('/tool') && method === 'PATCH') {
+    const provider = decodeURIComponent(p.slice('/api/connections/mcp/'.length, -'/tool'.length));
+    if (!isMcpProvider(provider)) return sendError(res, 400, 'provider', 'Indica la sorgente MCP.');
+    const body = await readJson(req);
+    const tool = String(body.tool || '').trim().slice(0, 120);
+    if (!tool) return sendError(res, 400, 'tool', 'Scegli lo strumento da usare per il sync.');
+    try {
+      const out = await mcpConnectionTools(user.id, provider);
+      if (!out.tools.some((item) => item.name === tool)) return sendError(res, 400, 'tool', `Strumento non disponibile su questo server: ${tool}.`);
+      await saveConnection(user.id, provider, {
+        category: out.conn.category || 'recovery',
+        authType: out.conn.authType || (out.meta.oauth ? 'oauth' : 'bearer'),
+        athleteRef: out.conn.athleteRef || providerLabel(provider),
+        encryptedSecret: out.conn.encryptedSecret,
+        encryptedToken: out.conn.encryptedToken || null,
+        encryptedRefresh: out.conn.encryptedRefresh || null,
+        scopes: mcpScopesWithTool(out.conn.scopes, tool, out.tools.length),
+        status: out.conn.status || 'connected',
+        lastSyncAt: out.conn.lastSyncAt || null,
+        lastError: out.conn.lastError || null
+      });
+      await audit(user.id, 'connection.mcp.tool', provider, null, { tool });
+      return sendJson(res, 200, { ok: true, provider, tool, tools: out.tools.length, oauth: out.meta.oauth === true });
+    } catch (err) {
+      return sendError(res, err.status || 502, err.code || 'mcp', err.message || 'Server MCP non raggiungibile.');
+    }
   }
   if (p === '/api/connections/mcp/sync' && method === 'POST') {
     const body = await readJson(req, 8 * 1024).catch(() => ({}));

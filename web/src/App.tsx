@@ -926,7 +926,7 @@ function CoachView({ me, state, onRefresh, toast, threads, setThreads, threadId,
   );
 }
 
-function SyncRunsPanel({ toast }: { toast: (s: string) => void }) {
+function SyncRunsPanel({ toast, onRefresh }: { toast: (s: string) => void; onRefresh: () => Promise<void> }) {
   const [runs, setRuns] = useState<Any[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState('');
@@ -943,6 +943,7 @@ function SyncRunsPanel({ toast }: { toast: (s: string) => void }) {
     try {
       const d = await api('/api/connections/sync-runs/retry', { method: 'POST', body: JSON.stringify({ runId }) });
       toast(d.status === 'ok' ? 'Retry completato senza errori' : 'Retry eseguito con errori: vedi la riga');
+      if (d.status === 'ok') await onRefresh();
       await load();
     } catch (err: any) { toast(err.message || 'Retry non riuscito'); }
     finally { setBusy(''); }
@@ -976,7 +977,7 @@ function SyncRunsPanel({ toast }: { toast: (s: string) => void }) {
   );
 }
 
-function McpSourcesCard({ toast, onRefresh }: { toast: (s: string) => void; onRefresh: () => Promise<void> }) {
+function McpSourcesCard({ toast, onRefresh, onHistory }: { toast: (s: string) => void; onRefresh: () => Promise<void>; onHistory?: () => void }) {
   const [sources, setSources] = useState<Any[]>([]);
   const [loading, setLoading] = useState(true);
   const [name, setName] = useState('');
@@ -984,6 +985,9 @@ function McpSourcesCard({ toast, onRefresh }: { toast: (s: string) => void; onRe
   const [token, setToken] = useState('');
   const [tools, setTools] = useState<Any[]>([]);
   const [tool, setTool] = useState('');
+  const [toolFor, setToolFor] = useState('');
+  const [toolOptions, setToolOptions] = useState<Any[]>([]);
+  const [toolChoice, setToolChoice] = useState('');
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
@@ -1019,10 +1023,38 @@ function McpSourcesCard({ toast, onRefresh }: { toast: (s: string) => void; onRe
       const d = await api('/api/connections/mcp/tools', { method: 'POST', body: JSON.stringify({ url, token }) });
       const found = Array.isArray(d.tools) ? d.tools : [];
       setTools(found);
-      setTool(found[0]?.name || '');
+      setTool(found.some((t: Any) => t.name === d.defaultTool) ? d.defaultTool : (found[0]?.name || ''));
       if (!found.length) setError('Il server non espone strumenti.');
       else toast(`${found.length} strumenti trovati: scegli quello con i dati di sonno e recupero`);
     } catch (err: any) { setError(err.message || 'Server MCP non raggiungibile'); }
+    finally { setBusy(''); }
+  }
+
+  async function loadSourceTools(provider: string, currentTool: string) {
+    setBusy(`tools:${provider}`); setError('');
+    try {
+      const d = await api('/api/connections/mcp/tools', { method: 'POST', body: JSON.stringify({ provider }) });
+      const found = Array.isArray(d.tools) ? d.tools : [];
+      setToolFor(provider);
+      setToolOptions(found);
+      if (found.some((t: Any) => t.name === currentTool)) setToolChoice(currentTool);
+      else if (found.some((t: Any) => t.name === d.defaultTool)) setToolChoice(d.defaultTool);
+      else setToolChoice(found[0]?.name || '');
+      if (!found.length) setError('Il server non espone strumenti.');
+    } catch (err: any) { setError(err.message || 'Server MCP non raggiungibile'); }
+    finally { setBusy(''); }
+  }
+
+  async function saveTool(provider: string) {
+    if (!toolChoice) { setError('Scegli lo strumento da usare per il sync.'); return; }
+    setBusy(`tool:${provider}`); setError('');
+    try {
+      await api(`/api/connections/mcp/${encodeURIComponent(provider)}/tool`, { method: 'PATCH', body: JSON.stringify({ tool: toolChoice }) });
+      toast(`Strumento del sync: ${toolChoice}`);
+      setToolFor(''); setToolOptions([]);
+      setReload((n) => n + 1);
+      await onRefresh();
+    } catch (err: any) { setError(err.message || 'Scelta dello strumento non riuscita'); }
     finally { setBusy(''); }
   }
 
@@ -1049,6 +1081,7 @@ function McpSourcesCard({ toast, onRefresh }: { toast: (s: string) => void; onRe
       else toast(`Sorgente MCP collegata: ${d.rows || 0} giorni di benessere`);
       setName(''); setUrl(''); setToken(''); setTools([]); setTool('');
       setReload((n) => n + 1);
+      onHistory?.();
       await onRefresh();
     } catch (err: any) { setError(err.message || 'Collegamento non riuscito'); }
     finally { setBusy(''); }
@@ -1061,6 +1094,7 @@ function McpSourcesCard({ toast, onRefresh }: { toast: (s: string) => void; onRe
       if (d.status === 'error') setError(d.error || 'Sync non riuscito.');
       else toast(`Sync MCP completato: ${d.rows || 0} giorni, ${d.counts?.wellness?.added ?? 0} nuovi`);
       setReload((n) => n + 1);
+      onHistory?.();
       await onRefresh();
     } catch (err: any) { setError(err.message || 'Sync non riuscita'); }
     finally { setBusy(''); }
@@ -1084,18 +1118,34 @@ function McpSourcesCard({ toast, onRefresh }: { toast: (s: string) => void; onRe
       <p className="hint">Collega un server MCP remoto con sonno, HRV, FC a riposo o readiness: al sync vengono chiamati gli strumenti di benessere dedicati del server (sonno, HRV, FC, readiness) e i giorni vengono fusi per data. Le statistiche attività (distanza, calorie) non bastano. I valori già forniti da Intervals.icu non vengono sovrascritti, i campi mancanti sì.</p>
       <p className="hint">Serve un server raggiungibile in https. Se usa OAuth 2.1, scegli «Accedi con OAuth»: la pagina di accesso si apre sul server. Il token o la API key servono per i server protetti da chiave.</p>
       {loading ? <p className="empty-mini">Carico le sorgenti…</p> : sources.length ? sources.map((s: Any) => (
-        <div className="link-row" key={s.provider}>
-          <div>
-            <strong>{s.label}</strong>
-            <span>{s.url || '—'}{s.tool ? ` · strumento ${s.tool}` : ''}{s.tools ? ` · ${s.tools} strumenti` : ''}{s.oauth ? ' · OAuth' : ''}</span>
-            <span>{s.status === 'error' ? 'Errore nell’ultimo sync' : 'Collegato'} · {freshnessText(s)}</span>
-            {!!toolDiagnostics(s.syncMeta) && <span>Strumenti benessere: {toolDiagnostics(s.syncMeta)}</span>}
-            {s.lastError && <span style={{ color: '#b04a32' }}>{s.lastError}</span>}
+        <div key={s.provider}>
+          <div className="link-row">
+            <div>
+              <strong>{s.label}</strong>
+              <span>{s.url || '—'}{s.tool ? ` · strumento ${s.tool}` : ' · nessuno strumento scelto'}{s.tools ? ` · ${s.tools} strumenti` : ''}{s.oauth ? ' · OAuth' : ''}</span>
+              <span>{s.status === 'error' ? 'Errore nell’ultimo sync' : 'Collegato'} · {freshnessText(s)}</span>
+              {!!toolDiagnostics(s.syncMeta) && <span>Strumenti benessere: {toolDiagnostics(s.syncMeta)}</span>}
+              {s.lastError && <span style={{ color: '#b04a32' }}>{s.lastError}</span>}
+            </div>
+            <div className="row">
+              <button className="btn small" onClick={() => loadSourceTools(s.provider, s.tool)} disabled={!!busy}>{busy === `tools:${s.provider}` ? 'Scopro…' : 'Scegli strumento'}</button>
+              <button className="btn small" onClick={() => syncSource(s.provider)} disabled={!!busy}>{busy === s.provider ? 'Sincronizzo…' : 'Sync ora'}</button>
+              <button className="btn small" onClick={() => remove(s.provider)} disabled={!!busy}>Scollega</button>
+            </div>
           </div>
-          <div className="row">
-            <button className="btn small" onClick={() => syncSource(s.provider)} disabled={!!busy}>{busy === s.provider ? 'Sincronizzo…' : 'Sync ora'}</button>
-            <button className="btn small" onClick={() => remove(s.provider)} disabled={!!busy}>Scollega</button>
-          </div>
+          {toolFor === s.provider && (
+            <div className="form" style={{ marginTop: 4, marginBottom: 10 }}>
+              <label>Strumento per il sync
+                <select aria-label={`Strumento per il sync di ${s.label}`} value={toolChoice} onChange={(e) => setToolChoice(e.target.value)}>
+                  {toolOptions.map((t: Any) => <option key={t.name} value={t.name}>{t.name}{t.description ? ` — ${String(t.description).slice(0, 70)}` : ''}</option>)}
+                </select>
+              </label>
+              <div className="row" style={{ marginTop: 8 }}>
+                <button type="button" className="btn small primary" onClick={() => saveTool(s.provider)} disabled={!!busy || !toolChoice}>{busy === `tool:${s.provider}` ? 'Salvo…' : 'Usa questo strumento'}</button>
+                <button type="button" className="btn small" onClick={() => { setToolFor(''); setToolOptions([]); }} disabled={!!busy}>Annulla</button>
+              </div>
+            </div>
+          )}
         </div>
       )) : <p className="empty-mini">Nessun server MCP collegato. Aggiungine uno qui sotto: serve l’URL https del server e, se lo richiede, il suo token.</p>}
       <form onSubmit={add} className="form">
@@ -1116,7 +1166,7 @@ function McpSourcesCard({ toast, onRefresh }: { toast: (s: string) => void; onRe
           <button type="button" className="btn" onClick={discover} disabled={!!busy || !url.trim()}>{busy === 'discover' ? 'Scopro…' : 'Scopri strumenti'}</button>
           <button type="submit" className="btn" disabled={!!busy || !name.trim() || !url.trim()}>{busy === 'add' ? 'Collego…' : 'Collega con token'}</button>
         </div>
-        <p className="hint">OAuth per i server che aprono una pagina di accesso (Garmin, WHOOP e Auto sono connettori MissingMCP; l’Auto chiede marchio, API key e VIN durante l’accesso); il token serve per quelli protetti da API key.</p>
+        <p className="hint">OAuth per i server che aprono una pagina di accesso (Garmin, WHOOP e Auto sono connettori MissingMCP; l’Auto chiede marchio, API key e VIN durante l’accesso); il token serve per quelli protetti da API key. Dopo il collegamento, anche con OAuth, puoi cambiare lo strumento del sync con «Scegli strumento» senza ricollegare.</p>
         {!!tools.length && (
           <label>Strumento per il sync
             <select value={tool} onChange={(e) => setTool(e.target.value)}>
@@ -1124,7 +1174,7 @@ function McpSourcesCard({ toast, onRefresh }: { toast: (s: string) => void; onRe
             </select>
           </label>
         )}
-        {error && <p className="hint" style={{ color: '#b04a32' }}>{error}</p>}
+        {error && <p className="hint" role="alert" style={{ color: '#b04a32' }}>{error}</p>}
       </form>
     </article>
   );
@@ -1250,7 +1300,7 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
           </div> : <p className="empty-mini">Accedi per ottenere URL e token MCP.</p>}
         </article>
       </div>
-      <McpSourcesCard toast={toast} onRefresh={onRefresh} />
+      <McpSourcesCard toast={toast} onRefresh={onRefresh} onHistory={() => setSyncReload((n) => n + 1)} />
       <article className="card training-alerts">
         <div className="card-head"><span className="kicker">Avvisi email allenamento</span><span className={`pill${Object.values(alertPreferences).some(Boolean) ? ' good' : ''}`}>{Object.values(alertPreferences).some(Boolean) ? 'Opt-in attivo' : 'Disattivati'}</span></div>
         <p className="hint">Scegli cosa ricevere via email. Il consenso è revocabile in qualsiasi momento; nessun messaggio viene inviato senza opt-in. Nel preview l’invio è simulato; le email reali richiedono Resend e un URL pubblico di produzione.{me.demo ? ' La demo non invia email reali.' : ''}</p>
@@ -1267,7 +1317,7 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
         {conns.length ? conns.map((c: Any) => <div className="link-row" key={c.id || c.provider}><div><strong>{c.provider === 'intervals' ? 'Intervals.icu' : (c.athleteRef || c.provider)}</strong><span>{c.status === 'connected' ? 'Collegato' : c.status === 'error' ? 'Errore' : c.status} · {c.category === 'recovery' ? 'Recupero' : c.category === 'training' ? 'Allenamento' : c.category}{` · ${freshnessText({ ...c, syncMeta: state.syncMeta?.[c.provider] })}`}</span>{!!toolDiagnostics(state.syncMeta?.[c.provider]) && <span>Strumenti: {toolDiagnostics(state.syncMeta?.[c.provider])}</span>}{c.lastError && <span style={{ color: '#b04a32' }}>{c.lastError}</span>}</div></div>) : <p className="empty-mini">Nessuna connessione. Collega Intervals.icu o un server MCP per iniziare.</p>}
         {me.encryption?.ephemeral && <p className="hint" style={{ color: '#c0392b' }}>TOKEN_ENCRYPTION_KEY non impostata: in sviluppo i nuovi token usano una chiave temporanea e si perdono al riavvio. In produzione login e nuove cifrature restano disattivati finché non la imposti.</p>}
       </article>
-      <SyncRunsPanel key={syncReload} toast={toast} />
+      <SyncRunsPanel key={syncReload} toast={toast} onRefresh={onRefresh} />
       <article className="card">
         <div className="card-head"><span className="kicker">I tuoi dati</span><span className="pill">export</span></div>
         <p className="hint">Scarica in un file JSON tutto ciò che è salvato nel tuo account: profilo, piano, attività, analisi, diario, note ed etichette. I token delle integrazioni restano esclusi.</p>

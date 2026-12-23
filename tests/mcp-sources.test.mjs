@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   normalizeMcpUrl, mcpProviderId, isMcpProvider, providerLabel,
-  encodeMcpMeta, decodeMcpMeta, argsForTool,
-  wellnessRow, wellnessRowsFromToolResult, mcpTools, mcpCallTool, syncMcpSource, selectWellnessTools
+  encodeMcpMeta, decodeMcpMeta, mcpScopesWithTool, argsForTool,
+  wellnessRow, wellnessRowsFromToolResult, mcpTools, mcpCallTool, syncMcpSource, selectWellnessTools, defaultToolFor
 } from '../server/mcp-sources.mjs';
 import { mergeIntervals } from '../server/providers.mjs';
 
@@ -386,4 +386,56 @@ test('solo get_stats attività: errore italiano chiaro con strumenti provati', a
       return true;
     }
   );
+});
+
+test('strumento predefinito e scelta dello strumento conservano i metadati', () => {
+  const tools = [
+    { name: 'get_activities', inputSchema: { properties: { days: {} } } },
+    { name: 'get_sleep_summary', inputSchema: { properties: { days: {} } } },
+    { name: 'get_hrv', inputSchema: { properties: { days: {} } } }
+  ];
+  assert.equal(defaultToolFor(tools), 'get_sleep_summary');
+  assert.equal(defaultToolFor([{ name: 'get_stats', inputSchema: { properties: { date: {} }, required: ['date'] } }]), 'get_stats', 'senza strumenti dedicati resta il ripiego');
+  assert.equal(defaultToolFor([]), null);
+
+  const scopes = encodeMcpMeta({ url: 'https://missingmcp.com/garmin/mcp', tool: 'get_sleep_summary', tools: 157, oauth: true });
+  const next = mcpScopesWithTool(scopes, 'get_hrv', 159);
+  assert.deepEqual(decodeMcpMeta(next), { url: 'https://missingmcp.com/garmin/mcp', tool: 'get_hrv', tools: 159, oauth: true });
+  const same = mcpScopesWithTool(scopes, 'get_hrv');
+  assert.equal(decodeMcpMeta(same).tools, 157, 'senza conteggio resta quello salvato');
+  assert.equal(decodeMcpMeta(same).oauth, true, 'OAuth resta salvato');
+});
+
+test('errori del server MCP in italiano: rete, timeout e accesso richiesto', async () => {
+  const originalFetch = globalThis.fetch;
+  const fast = { retrySleep: async () => {} };
+  try {
+    globalThis.fetch = async () => { throw new TypeError('fetch failed'); };
+    await assert.rejects(() => mcpTools('https://example.com/mcp', 'tok', fast), (err) => {
+      assert.equal(err.status, 502);
+      assert.match(err.message, /non raggiungibile/);
+      assert.doesNotMatch(err.message, /fetch failed/, 'il testo tecnico resta solo nel dettaglio');
+      assert.match(err.detail, /fetch failed/);
+      return true;
+    });
+    globalThis.fetch = async () => { const e = new Error('aborted'); e.name = 'TimeoutError'; throw e; };
+    await assert.rejects(() => mcpTools('https://example.com/mcp', 'tok', fast), (err) => {
+      assert.equal(err.status, 504);
+      assert.match(err.message, /non ha risposto in tempo/);
+      return true;
+    });
+    globalThis.fetch = async () => new Response('', { status: 401 });
+    await assert.rejects(() => mcpTools('https://example.com/mcp', '', fast), (err) => {
+      assert.equal(err.status, 401);
+      assert.match(err.message, /richiede l’accesso/);
+      assert.match(err.message, /Accedi con OAuth/);
+      return true;
+    });
+    await assert.rejects(() => mcpTools('https://example.com/mcp', 'tok', fast), (err) => {
+      assert.equal(err.status, 401);
+      assert.match(err.message, /rifiutato il token/);
+      assert.match(err.message, /Accedi con OAuth/);
+      return true;
+    });
+  } finally { globalThis.fetch = originalFetch; }
 });
