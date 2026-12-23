@@ -2,7 +2,9 @@ name: cron
 
 on:
   schedule:
+    # 02:30 UTC = 03:30 Europe/Rome (inverno) / 04:30 (estate): sveglia per il sync notturno.
     - cron: '30 2 * * *'
+    # Domenica 17:30 UTC = 18:30 Europe/Rome (inverno) / 19:30 (estate): recap settimanale.
     - cron: '30 17 * * 0'
   workflow_dispatch:
 
@@ -21,14 +23,42 @@ jobs:
       - name: Ping cron Health Athlete AI Hub
         env:
           HAAH_CRON_SECRET: ${{ secrets.HAAH_CRON_SECRET }}
+          CRON_SCHEDULE: ${{ github.event.schedule }}
         run: |
           set -eu
-          if [ -z "$HAAH_CRON_SECRET" ]; then echo "Secret HAAH_CRON_SECRET mancante"; exit 1; fi
+          # Il recap settimanale dipende dalla schedulazione che ha svegliato il
+          # job, non dall'ora del runner (GitHub Actions può ritardare di ore).
           WEEKLY=""
-          if [ "$(date -u +%u)" = "7" ] && [ "$(date -u +%H)" -ge 17 ]; then WEEKLY="?weekly=1"; fi
-          curl --fail-with-body --silent --show-error \
+          if [ "$CRON_SCHEDULE" = "30 17 * * 0" ]; then WEEKLY="?weekly=1"; fi
+          # Trim: spazi/newline copiati per errore non devono rompere il cron.
+          SECRET="$(printf '%s' "$HAAH_CRON_SECRET" | tr -d '[:space:]')"
+          if [ -z "$SECRET" ]; then
+            echo "::warning::Secret HAAH_CRON_SECRET mancante o fatto di soli spazi: sveglio il servizio, il cron in-process recupera i job alla riattivazione."
+            curl --silent --show-error --output /dev/null --write-out 'wake HTTP %{http_code}\n' \
+              --max-time 240 --retry 3 --retry-delay 20 --retry-all-errors \
+              -X POST "https://health-athlete-ai-hub.onrender.com/api/cron" \
+              -H "Content-Type: application/json" -d '{}'
+            exit 0
+          fi
+          BODY="$(mktemp)"
+          set +e
+          CODE="$(curl --fail-with-body --silent --show-error --output "$BODY" --write-out '%{http_code}' \
             --max-time 240 --retry 3 --retry-delay 20 --retry-all-errors \
             -X POST "https://health-athlete-ai-hub.onrender.com/api/cron${WEEKLY}" \
             -H "Content-Type: application/json" \
-            -H "x-cron-key: ${HAAH_CRON_SECRET}" \
-            -d '{}'
+            -H "x-cron-key: ${SECRET}" \
+            -d '{}')"
+          CURL_EXIT=$?
+          set -e
+          cat "$BODY"; echo
+          if [ "$CURL_EXIT" -eq 0 ]; then exit 0; fi
+          if [ "$CODE" = "403" ]; then
+            echo "::warning::Chiave cron rifiutata (HTTP 403): il servizio è sveglio e il cron in-process recupera i job; aggiorna HAAH_CRON_SECRET con il valore di CRON_SECRET di Render."
+            exit 0
+          fi
+          if [ -z "$CODE" ] || [ "$CODE" = "000" ]; then
+            echo "::error::Cron irraggiungibile (rete/timeout dopo i retry)."
+            exit 1
+          fi
+          echo "::error::Il cron ha risposto HTTP ${CODE}."
+          exit 1
