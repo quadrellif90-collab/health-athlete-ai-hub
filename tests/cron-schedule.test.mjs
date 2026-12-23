@@ -12,7 +12,8 @@ test('cron notturno: dovuto dalle 03:00 locali e recuperabile in giornata', () =
   // Estate a Roma: UTC+2. 01:00 UTC = 03:00 locali.
   assert.equal(nightlyDueKey(new Date('2026-07-01T01:00:00.000Z'), 'Europe/Rome'), '2026-07-01');
   // Fuso atleta diverso dal server: rispetta il fuso passato.
-  assert.equal(nightlyDueKey(new Date('2026-12-24T02:00:00.000Z'), 'America/New_York'), '');
+  assert.equal(nightlyDueKey(new Date('2026-12-24T07:00:00.000Z'), 'America/New_York'), '');
+  assert.equal(nightlyDueKey(new Date('2026-12-24T08:00:00.000Z'), 'America/New_York'), '2026-12-24');
 });
 
 test('cron settimanale: domenica dalle 18:00 locali, recupero lunedì mattina', () => {

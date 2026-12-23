@@ -89,23 +89,27 @@ jobs:
             exit 0
           fi
           BODY="$(mktemp)"
-          CODE="$(curl --silent --show-error --output "$BODY" --write-out '%{http_code}' \
+          set +e
+          CODE="$(curl --fail-with-body --silent --show-error --output "$BODY" --write-out '%{http_code}' \
             --max-time 240 --retry 3 --retry-delay 20 --retry-all-errors \
             -X POST "https://health-athlete-ai-hub.onrender.com/api/cron${WEEKLY}" \
             -H "Content-Type: application/json" \
             -H "x-cron-key: ${SECRET}" \
             -d '{}')"
+          CURL_EXIT=$?
+          set -e
           cat "$BODY"; echo
-          case "$CODE" in
-            200) ;;
-            403)
-              echo "::warning::Chiave cron rifiutata (HTTP 403): il servizio è sveglio e il cron in-process recupera i job; aggiorna HAAH_CRON_SECRET con il valore di CRON_SECRET di Render."
-              ;;
-            *)
-              echo "::error::Il cron ha risposto HTTP ${CODE}."
-              exit 1
-              ;;
-          esac
+          if [ "$CURL_EXIT" -eq 0 ]; then exit 0; fi
+          if [ "$CODE" = "403" ]; then
+            echo "::warning::Chiave cron rifiutata (HTTP 403): il servizio è sveglio e il cron in-process recupera i job; aggiorna HAAH_CRON_SECRET con il valore di CRON_SECRET di Render."
+            exit 0
+          fi
+          if [ -z "$CODE" ] || [ "$CODE" = "000" ]; then
+            echo "::error::Cron irraggiungibile (rete/timeout dopo i retry)."
+            exit 1
+          fi
+          echo "::error::Il cron ha risposto HTTP ${CODE}."
+          exit 1
 ```
 
 ## Note
