@@ -1233,6 +1233,8 @@ export default function App() {
   const [autoSyncing, setAutoSyncing] = useState(false);
   const autoSyncDone = useRef(false);
   const shellTopRef = useRef<HTMLDivElement | null>(null);
+  const tabsRef = useRef<HTMLElement | null>(null);
+  const [tabsMore, setTabsMore] = useState(false);
 
   useEffect(() => {
     const node = shellTopRef.current;
@@ -1246,6 +1248,26 @@ export default function App() {
     const observer = new ResizeObserver(update);
     observer.observe(node);
     return () => { observer.disconnect(); document.documentElement.style.removeProperty('--shell-top-h'); };
+  }, [me, loading, tab]);
+
+  useEffect(() => {
+    const node = tabsRef.current;
+    if (!node) return;
+    const update = () => setTabsMore(node.scrollWidth - node.scrollLeft - node.clientWidth > 2);
+    update();
+    node.addEventListener('scroll', update, { passive: true });
+    window.addEventListener('resize', update);
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(update);
+      observer.observe(node);
+      for (const button of node.querySelectorAll('button')) observer.observe(button);
+    }
+    return () => {
+      node.removeEventListener('scroll', update);
+      window.removeEventListener('resize', update);
+      observer?.disconnect();
+    };
   }, [me, loading, tab]);
 
   function notify(msg: string) { setToast(msg); window.setTimeout(() => setToast(''), 3200); }
@@ -1343,9 +1365,11 @@ export default function App() {
           <div className="top-right"><span className="pill">{modeLabel(mode)}</span><span className="pill">{me.demo ? 'Demo' : 'Account'}</span>{autoSyncing && <span className="pill" role="status">Aggiorno i dati…</span>}<button className="btn small" onClick={logout}>Esci</button></div>
         </header>
       </div>
-      <nav className="tabs" aria-label="Sezioni" role="tablist" onKeyDown={tabKeyNav}>
+      <div className={`tabs-wrap${tabsMore ? ' has-more' : ''}`}>
+        <nav className="tabs" ref={tabsRef} aria-label="Sezioni" role="tablist" onKeyDown={tabKeyNav}>
           {tabs.map(([id, label]) => <button key={id} id={`tab-${id}`} role="tab" aria-selected={tab === id} aria-controls={`panel-${id}`} tabIndex={tab === id ? 0 : -1} className={tab === id ? 'active' : ''} onClick={() => selectTab(id)}>{label}</button>)}
-      </nav>
+        </nav>
+      </div>
       <InstallBanner />
       <main className="main">
         <Suspense fallback={<p className="hint" role="status">Carico la sezione…</p>}>

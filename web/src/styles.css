@@ -591,7 +591,15 @@ body {
 .topbar::before { height: 3px; background: linear-gradient(90deg, var(--moss), var(--volt)); }
 .mark { background: linear-gradient(135deg, #0a1f2e, #0a4a3a); color: var(--volt); border-radius: 14px; box-shadow: var(--shadow-pop); }
 .brand strong { font-size: 19px; }
-.tabs { max-width: 1180px; margin: 0 auto; width: 100%; padding: 4px 18px 12px; gap: 8px; position: sticky; top: var(--shell-top-h, 66px); z-index: 19; background: var(--glass); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); }
+.tabs-wrap { max-width: 1180px; margin: 0 auto; width: 100%; position: sticky; top: var(--shell-top-h, 66px); z-index: 19; background: var(--glass); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); }
+.tabs { padding: 4px 18px 12px; gap: 8px; }
+/* Fade sul bordo destro quando la barra ha altri tab oltre il bordo visibile. */
+.tabs-wrap::after {
+  content: ''; position: absolute; top: 0; right: 0; bottom: 0; width: 44px;
+  pointer-events: none; opacity: 0; transition: opacity 0.15s ease;
+  background: linear-gradient(90deg, transparent, var(--glass) 70%);
+}
+.tabs-wrap.has-more::after { opacity: 1; }
 .tabs button, .subtabs button, .chip {
   border-radius: 999px; padding: 9px 16px; font-size: 13px; font-weight: 650;
   background: var(--paper); transition: background 0.18s ease, color 0.18s ease, transform 0.18s ease, border-color 0.18s ease;
@@ -710,13 +718,15 @@ table.data tbody tr:hover { background: rgba(var(--moss-rgb), 0.06); }
   .app { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
   .main { padding: 10px 14px 36px; }
   .topbar { padding: 12px 14px 10px; }
-  .tabs {
+  .tabs-wrap {
     /* fuori da .shell-top: il backdrop-filter dell'header intrappolerebbe il fixed */
     position: fixed; left: 10px; right: 10px; width: auto; max-width: none; top: auto; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 30;
-    padding: 8px; gap: 4px; border-radius: 24px; border: 1px solid var(--line);
+    padding: 8px; border-radius: 24px; border: 1px solid var(--line);
     background: var(--glass); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
     box-shadow: var(--shadow-pop);
   }
+  .tabs-wrap::after { border-radius: 0 24px 24px 0; }
+  .tabs { padding: 0; gap: 4px; }
   .tabs button { flex: 1 0 auto; padding: 9px 12px; border-color: transparent; background: transparent; }
   .tabs button.active { background: var(--moss); color: var(--on-accent); border-color: var(--moss); }
   .toast { bottom: calc(96px + env(safe-area-inset-bottom)); }
@@ -731,6 +741,7 @@ table.data tbody tr:hover { background: rgba(var(--moss-rgb), 0.06); }
 }
 @media (prefers-reduced-motion: reduce) {
   [role="tabpanel"], .toast, .week-archive-skeleton span { animation: none !important; }
+  .tabs-wrap::after { transition: none; }
 }
 
 /* Roadmap 74–76: carico per sport e obiettivo sessioni */
