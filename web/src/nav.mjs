@@ -15,6 +15,7 @@ export const PROFILE_SECTIONS = [
   { id: 'coach', label: 'Coach', hint: 'Solo, coach AI, coach umano o squadra, inviti e chat.' },
   { id: 'connect', label: 'Integrazioni', hint: 'Intervals.icu, server MCP, avvisi, token MCP e dati.' },
   { id: 'team', label: 'Squadra', hint: 'Inviti, roster e ruoli della squadra.' },
+  { id: 'appearance', label: 'Aspetto', hint: 'Tema chiaro, scuro o automatico e densità dell’interfaccia.' },
 ];
 
 /** Indice del prossimo tab con la tastiera (frecce, Home, End), o -1 se il tasto non sposta il focus. */

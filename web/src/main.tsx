@@ -1,7 +1,11 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
+import { initAppearance } from './appearance-dom';
 import './styles.css';
+
+// Tema e densità salvati sul dispositivo si applicano prima del primo render.
+initAppearance();
 
 // Errori non gestiti: riga in console e, se il server lo accetta, un invio a /api/client-error.
 function report(message: string, where: string, stack?: string) {

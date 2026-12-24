@@ -6,6 +6,8 @@ import { parseBackupJson, validateBackupState, validateBackupNotes, backupSummar
 import { scrollShellToTop, viewportAppHeight } from './shell-scroll.mjs';
 import { tabKeyTarget } from './nav.mjs';
 import { BottomNav, ProfileBack, ProfileHub } from './nav-bar';
+import { DENSITY_CHOICES, THEME_CHOICES, normalizeAppearance, writeAppearance } from './appearance.mjs';
+import { applyAppearanceToDocument, storedAppearance } from './appearance-dom';
 import { api, loadConfig, demoLogin, exchangeNhostCallback, getToken, setToken, getStateVersion, setStateVersion, googleLoginUrl, type Config } from './api';
 // Viste pesanti caricate a richiesta: login e shell restano leggeri,
 // i chunk arrivano quando apri la sezione (cache immutabile sugli asset).
@@ -1847,6 +1849,45 @@ function TeamView({ me, onRefresh, toast }: { me: Any; onRefresh: () => Promise<
   );
 }
 
+function AppearanceView({ appearance, onChange }: { appearance: Any; onChange: (next: Any) => void }) {
+  const theme = appearance?.theme || 'auto';
+  const density = appearance?.density || 'comfortable';
+  const themeLabel = THEME_CHOICES.find((c: Any) => c.value === theme)?.label || 'Automatico';
+  const densityLabel = DENSITY_CHOICES.find((c: Any) => c.value === density)?.label || 'Comoda';
+  return (
+    <section>
+      <div className="view-head"><p className="kicker">ASPETTO</p><h1>Aspetto.</h1><p>Tema e densità dell’interfaccia, salvati solo su questo dispositivo.</p></div>
+      <article className="card appearance-card">
+        <fieldset className="appearance-group">
+          <legend>Tema</legend>
+          <div className="appearance-grid theme">
+            {THEME_CHOICES.map((choice: Any) => (
+              <label key={choice.value} className={`appearance-choice${theme === choice.value ? ' active' : ''}`}>
+                <input type="radio" name="appearance-theme" value={choice.value} checked={theme === choice.value} onChange={() => onChange({ theme: choice.value, density })} />
+                <span>{choice.label}</span>
+              </label>
+            ))}
+          </div>
+          <p className="hint">In Automatico segue l’impostazione chiaro/scuro del dispositivo.</p>
+        </fieldset>
+        <fieldset className="appearance-group">
+          <legend>Densità</legend>
+          <div className="appearance-grid density">
+            {DENSITY_CHOICES.map((choice: Any) => (
+              <label key={choice.value} className={`appearance-choice${density === choice.value ? ' active' : ''}`}>
+                <input type="radio" name="appearance-density" value={choice.value} checked={density === choice.value} onChange={() => onChange({ theme, density: choice.value })} />
+                <span>{choice.label}</span>
+              </label>
+            ))}
+          </div>
+          <p className="hint">Compatta riduce spaziature e altezze senza cambiare contenuti o funzioni.</p>
+        </fieldset>
+        <p className="hint" role="status">Tema attuale: {themeLabel} · Densità {densityLabel}.</p>
+      </article>
+    </section>
+  );
+}
+
 export default function App() {
   const [config, setConfig] = useState<Config | null>(null);
   const [me, setMe] = useState<Any>(null);
@@ -1863,6 +1904,7 @@ export default function App() {
   const [messages, setMessages] = useState<Any[]>([]);
   const [coachAthlete, setCoachAthlete] = useState<Any>(null);
   const [autoSyncing, setAutoSyncing] = useState(false);
+  const [appearance, setAppearance] = useState<Any>(() => storedAppearance());
   const [loggingOut, setLoggingOut] = useState(false);
   const autoSyncDone = useRef(false);
   const shellTopRef = useRef<HTMLDivElement | null>(null);
@@ -1880,6 +1922,18 @@ export default function App() {
     observer.observe(node);
     return () => { observer.disconnect(); document.documentElement.style.removeProperty('--shell-top-h'); };
   }, [me, loading, tab]);
+
+  useEffect(() => {
+    applyAppearanceToDocument(appearance);
+    if (typeof window.matchMedia !== 'function') return;
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = () => applyAppearanceToDocument(appearance);
+    if (typeof media.addEventListener === 'function') {
+      media.addEventListener('change', onChange);
+      return () => media.removeEventListener('change', onChange);
+    }
+    return undefined;
+  }, [appearance]);
 
   useEffect(() => {
     // iPhone: il guscio segue lo schermo visibile (anche con la tastiera
@@ -1934,6 +1988,12 @@ export default function App() {
   function backToProfileHub() {
     setProfileSection('hub');
     scrollShellToTop(document, window);
+  }
+  function changeAppearance(next: Any) {
+    const clean = normalizeAppearance(next);
+    setAppearance(clean);
+    try { writeAppearance(window.localStorage, clean); } catch { /* storage non disponibile */ }
+    applyAppearanceToDocument(clean);
   }
   async function loadMe() {
     const m = await api('/api/me');
@@ -2041,6 +2101,7 @@ export default function App() {
           {profileSection === 'coach' && <div><ProfileBack onBack={backToProfileHub} /><CoachView me={me} state={state} onRefresh={refresh} toast={notify} threads={threads} setThreads={setThreads} threadId={threadId} setThreadId={setThreadId} messages={messages} setMessages={setMessages} coachAthlete={coachAthlete} setCoachAthlete={setCoachAthlete} /></div>}
           {profileSection === 'connect' && <div><ProfileBack onBack={backToProfileHub} /><ConnectView me={me} state={state} setState={setState} onRefresh={refresh} toast={notify} onAccountDeleted={resetSession} /></div>}
           {profileSection === 'team' && <div><ProfileBack onBack={backToProfileHub} /><TeamView me={me} onRefresh={refresh} toast={notify} /></div>}
+          {profileSection === 'appearance' && <div><ProfileBack onBack={backToProfileHub} /><AppearanceView appearance={appearance} onChange={changeAppearance} /></div>}
         </div>}
         </Suspense>
       </main>

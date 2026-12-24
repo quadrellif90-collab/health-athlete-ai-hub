@@ -2,12 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { NAV_ITEMS, PROFILE_SECTIONS, tabKeyTarget } from '../web/src/nav.mjs';
 
-test('barra in basso: cinque voci sempre visibili e Profilo contiene le altre tre', () => {
+test('barra in basso: cinque voci sempre visibili e Profilo contiene le sezioni', () => {
   assert.deepEqual(NAV_ITEMS.map((i) => i.id), ['today', 'training', 'nutrition', 'body', 'profile']);
   assert.deepEqual(NAV_ITEMS.map((i) => i.label), ['Oggi', 'Allenamento', 'Nutrizione', 'Corpo', 'Profilo']);
   assert.equal(new Set(NAV_ITEMS.map((i) => i.id)).size, NAV_ITEMS.length);
-  assert.deepEqual(PROFILE_SECTIONS.map((i) => i.id), ['coach', 'connect', 'team']);
-  assert.deepEqual(PROFILE_SECTIONS.map((i) => i.label), ['Coach', 'Integrazioni', 'Squadra']);
+  assert.deepEqual(PROFILE_SECTIONS.map((i) => i.id), ['coach', 'connect', 'team', 'appearance']);
+  assert.deepEqual(PROFILE_SECTIONS.map((i) => i.label), ['Coach', 'Integrazioni', 'Squadra', 'Aspetto']);
 });
 
 test('tastiera della barra: frecce, Home ed End', () => {
