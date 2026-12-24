@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { monthRange, monthWeekSegments, monthWeightSummary, buildMonthSummary } from '../server/month-summary.mjs';
+import { monthRange, previousMonth, monthWeekSegments, monthWeightSummary, buildMonthSummary } from '../server/month-summary.mjs';
 
 const state = {
   profile: { timezone: 'UTC' },
@@ -44,6 +44,12 @@ test('intervallo mese valido, anno bisestile e periodi di sette giorni', () => {
   assert.equal(monthRange('2026-13'), null);
   assert.equal(monthRange('2026-1'), null);
   assert.equal(monthRange(null), null);
+  assert.equal(previousMonth('2026-12'), '2026-11');
+  assert.equal(previousMonth('2026-01'), '2025-12');
+  assert.equal(previousMonth('2026-03'), '2026-02');
+  assert.equal(previousMonth('2000-01'), null);
+  assert.equal(previousMonth('2026-13'), null);
+  assert.equal(previousMonth(null), null);
   assert.deepEqual(monthWeekSegments('2026-12-01', '2026-12-31'), [
     { from: '2026-12-01', to: '2026-12-07' },
     { from: '2026-12-08', to: '2026-12-14' },

@@ -34,6 +34,16 @@ export function monthRange(month) {
   return { month, from: `${month}-01`, to: `${month}-${pad(days)}`, days };
 }
 
+/** Chiave AAAA-MM del mese precedente; null se il mese non è valido o esce dall'intervallo. */
+export function previousMonth(month) {
+  const range = monthRange(month);
+  if (!range) return null;
+  const [year, m] = range.month.split('-').map(Number);
+  const prev = new Date(Date.UTC(year, m - 2, 1));
+  const key = `${prev.getUTCFullYear()}-${pad(prev.getUTCMonth() + 1)}`;
+  return monthRange(key) ? key : null;
+}
+
 /** Periodi di sette giorni dall'inizio del mese, con l'ultimo tagliato a fine mese. */
 export function monthWeekSegments(from, to) {
   const segments = [];

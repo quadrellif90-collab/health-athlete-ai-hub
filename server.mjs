@@ -31,7 +31,7 @@ import { normalizeWeekPeriodStart, normalizeWeekNote } from './server/week-notes
 import { normalizeWeekTag } from './server/week-tags.mjs';
 import { buildWeekArchive, hasOlderWeekArchiveData, MAX_ARCHIVE_PAGE } from './server/week-archive.mjs';
 import { weekSportLoad, sessionGoalProgress, recoverySummary } from './server/week-insights.mjs';
-import { monthRange, buildMonthSummary } from './server/month-summary.mjs';
+import { monthRange, previousMonth, buildMonthSummary } from './server/month-summary.mjs';
 import { validateRecipe, validateSavedMeal, computeRecipe, recipeToDiaryEntry, savedMealFromDiary, savedMealToDiaryEntries, savedMealTotals, LIMITS } from './server/recipes.mjs';
 import { validateCheckin, upsertCheckin, recoveryTrends, latestCheckin, subjectiveTrend, SUBJECTIVE, METRICS, WINDOWS, SOURCE_LABELS } from './server/recovery.mjs';
 import { buildWorkout, workoutLibrary, toIntervalsEvent, plannedWorkoutForActivity, weekPlanVsActual, checkWeek, proposeWeek, gearStatus, COACH_RULES } from './server/planning.mjs';
@@ -1598,7 +1598,18 @@ async function handleAuthed(req, res, url, p, method, user) {
       listAnalysisNotes(user.id)
     ]);
     const summary = buildMonthSummary({ state: st, month, today, weekNotes, analysisNotes });
-    return sendJson(res, 200, { ok: true, month: summary });
+    const previousKey = previousMonth(month);
+    const previousFull = previousKey ? buildMonthSummary({ state: st, month: previousKey, today }) : null;
+    const previous = previousFull ? {
+      month: previousFull.month,
+      from: previousFull.from,
+      to: previousFull.to,
+      summary: previousFull.summary,
+      recovery: previousFull.recovery,
+      weight: previousFull.weight,
+      nutrition: previousFull.nutrition
+    } : null;
+    return sendJson(res, 200, { ok: true, month: summary, previous });
   }
   if (p === '/api/plan/week' && method === 'GET') {
     const days = Math.max(1, Math.min(28, Number(url.searchParams.get('days')) || 7));

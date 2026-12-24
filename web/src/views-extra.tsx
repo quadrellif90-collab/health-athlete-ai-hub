@@ -14,6 +14,7 @@ import { alignedWeekStart, weekAlignment } from './week-alignment.mjs';
 import { filterWeekSessions, weekSportOptions } from './week-session-filters.mjs';
 import { monthReportCsv } from './month-report.mjs';
 import { monthTitle, shiftMonth } from './month-navigation.mjs';
+import { monthComparison } from './month-comparison.mjs';
 import { pad, todayStr, fmt, dateIt, fullDateIt, archivePeriodLabel, clock, categoryLabel, sportTypeLabel, workoutTargetText, comparisonMeasure, comparisonPace, comparisonOptional, csvCell, comparisonCsv } from './views-format.mjs';
 
 type Any = Record<string, any>;
@@ -1571,6 +1572,24 @@ export function MonthReviewPage({ onBack, toast }: { onBack: () => void; toast: 
   const weeks: Any[] = Array.isArray(data?.weeks) ? data.weeks : [];
   const hardest: Any[] = Array.isArray(data?.hardest) ? data.hardest : [];
   const notes: Any[] = Array.isArray(data?.notes) ? data.notes : [];
+  const previousMonthData = data?.previous || null;
+  const monthCompare = monthComparison(data, previousMonthData);
+  const compareValueText = (row: Any, value: number | null) => {
+    if (value == null) return 'non disponibile';
+    const suffix = row.unit === '%' ? '%' : row.unit ? ` ${row.unit}` : '';
+    return `${fmt(value, row.digits)}${suffix}`;
+  };
+  const compareDeltaText = (row: Any) => {
+    if (row.delta == null) return 'non disponibile';
+    const sign = row.delta > 0 ? '+' : '';
+    const absolute = row.key === 'compliance'
+      ? `${sign}${fmt(row.delta, 0)} p.p.`
+      : `${sign}${fmt(row.delta, row.digits)}${row.unit === '%' ? '%' : row.unit ? ` ${row.unit}` : ''}`;
+    const percent = row.percentChange == null
+      ? 'percentuale non disponibile'
+      : `${row.percentChange > 0 ? '+' : ''}${fmt(row.percentChange, 1)}%`;
+    return `${absolute} · ${percent}`;
+  };
   const compliancePct = summary.compliance == null ? null : Number(summary.compliance) * 100;
   const valueText = (value: any, digits = 0) => value == null || !Number.isFinite(Number(value)) ? 'non disponibile' : fmt(value, digits);
   const maxWeeklyLoad = Math.max(...weeks.flatMap((week: Any) => [Number(week.plannedLoad) || 0, Number(week.actualLoad) || 0]), 0);
@@ -1674,6 +1693,28 @@ export function MonthReviewPage({ onBack, toast }: { onBack: () => void; toast: 
             </div>
           </dl>
           <p className="hint">Sonno e HRV: medie sui soli giorni registrati, con fonte. Peso: misure manuali e Intervals.icu del mese. Nessuna stima dei giorni mancanti.</p>
+        </article>
+
+        <article className="card month-compare">
+          <div className="card-head"><span className="kicker">Confronto con il mese precedente</span><span className="mini">Solo lettura</span></div>
+          {previousMonthData?.month
+            ? <p className="mini month-compare-head">{monthTitle(previousMonthData.month)} → {monthTitle(data.month)}</p>
+            : <p className="mini month-compare-head">Mese precedente non disponibile</p>}
+          <dl className="month-compare-list">
+            {monthCompare.rows.map((row: Any) => (
+              <div key={row.key}>
+                <dt>{row.label}</dt>
+                <dd>
+                  <span className="month-compare-values">
+                    <span><span className="month-compare-tag">Questo mese</span> <strong className={row.currentValue == null ? 'missing' : ''}>{compareValueText(row, row.currentValue)}</strong></span>
+                    <span><span className="month-compare-tag">Precedente</span> <strong className={row.previousValue == null ? 'missing' : ''}>{compareValueText(row, row.previousValue)}</strong></span>
+                  </span>
+                  <span className={`month-compare-delta${row.delta == null ? ' missing' : ''}`}>Differenza {compareDeltaText(row)}</span>
+                </dd>
+              </div>
+            ))}
+          </dl>
+          <p className="hint">Differenze assolute e percentuali solo quando entrambi i mesi hanno il valore; medie sui soli giorni registrati, nessuna stima.</p>
         </article>
 
         <article className="card">

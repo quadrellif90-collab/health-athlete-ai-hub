@@ -656,6 +656,19 @@ tr.beaten td { background: rgba(var(--moss-rgb), 0.06); }
 .month-detail-list dd { margin: 2px 0 0; font-size: 13px; color: var(--ink); overflow-wrap: anywhere; }
 .month-detail-sub { display: block; margin-top: 2px; font-size: 11px; color: var(--muted); }
 .month-notes .meal span { white-space: pre-wrap; }
+.month-compare-head { margin: 0 0 6px; }
+.month-compare-list { display: flex; flex-direction: column; gap: 10px; margin: 0; }
+.month-compare-list > div { min-width: 0; padding-top: 8px; border-top: 1px solid var(--line); }
+.month-compare-list > div:first-child { border-top: 0; padding-top: 0; }
+.month-compare-list dt { font-size: 11px; font-weight: 600; color: var(--muted); }
+.month-compare-list dd { display: flex; flex-direction: column; gap: 2px; margin: 2px 0 0; font-size: 13px; color: var(--ink); overflow-wrap: anywhere; }
+.month-compare-values { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+.month-compare-values > span { min-width: 0; }
+.month-compare-values strong { font-variant-numeric: tabular-nums; }
+.month-compare-tag { font-size: 11px; color: var(--muted); }
+.month-compare-values strong.missing { font-weight: 500; color: var(--muted); }
+.month-compare-delta { font-size: 11px; font-weight: 600; color: var(--moss); }
+.month-compare-delta.missing { font-weight: 500; color: var(--muted); }
 .month-export-row { justify-content: space-between; margin-top: 12px; }
 .week-tag { display: flex; flex-wrap: wrap; gap: 5px; justify-content: center; align-items: center; margin-top: 4px; }
 .week-tag-chip { border: 1px solid var(--line); border-radius: 999px; min-height: 44px; padding: 3px 10px; font-size: 10px; font-weight: 600; background: var(--paper); color: var(--muted); }
