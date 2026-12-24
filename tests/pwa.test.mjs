@@ -6,7 +6,7 @@ import { drawIcon, ICON_FILES } from '../web/scripts/generate-icons.mjs';
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
 
-test('manifest PWA italiano, standalone, colori Pista, icone 192/512/maskable', () => {
+test('manifest PWA italiano, standalone, colori Pedale Bellariese, icone 192/512/maskable', () => {
   const m = JSON.parse(read('../web/public/manifest.webmanifest'));
   assert.equal(m.name, 'Health Athlete AI Hub');
   assert.equal(m.short_name, 'Health Athlete');
@@ -14,8 +14,8 @@ test('manifest PWA italiano, standalone, colori Pista, icone 192/512/maskable', 
   assert.equal(m.display, 'standalone');
   assert.equal(m.start_url, '/');
   assert.equal(m.scope, '/');
-  assert.equal(m.theme_color, '#062019');
-  assert.equal(m.background_color, '#edf3ee');
+  assert.equal(m.theme_color, '#001319');
+  assert.equal(m.background_color, '#eef3f5');
   const byPurpose = (purpose, sizes) => m.icons.some((i) => i.purpose === purpose && i.sizes === sizes && i.type === 'image/png');
   assert.ok(byPurpose('any', '192x192'));
   assert.ok(byPurpose('any', '512x512'));

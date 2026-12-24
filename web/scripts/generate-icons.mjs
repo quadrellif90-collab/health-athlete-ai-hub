@@ -1,7 +1,7 @@
-// Genera le icone PNG PWA (192/512/maskable/apple-touch) dai colori Pulse,
-// senza dipendenze e senza binari nel repo: gira a ogni build (prebuild).
-// Encoder PNG minimo (zlib di Node) + disegno per-pixel: gradiente teal
-// profondo, linea "pulse" volt, punto finale. Deterministico.
+// Genera le icone PNG PWA (192/512/maskable/apple-touch) con la palette
+// Pedale Bellariese, senza dipendenze e senza binari nel repo: gira a ogni
+// build (prebuild). Encoder PNG minimo (zlib di Node) + disegno per-pixel:
+// gradiente blu notte, linea "pulse" verde PB, punto finale. Deterministico.
 import { deflateSync } from 'node:zlib';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -42,10 +42,10 @@ export function encodePng(width, height, rgba) {
 
 const lerp = (a, b, t) => a + (b - a) * t;
 const mix = (c1, c2, t) => c1.map((v, i) => Math.round(lerp(v, c2[i], t)));
-// Colori Pulse: hero navy→teal, accento volt.
-const BG_A = [10, 31, 46];   // #0a1f2e
-const BG_B = [10, 74, 58];   // #0a4a3a
-const VOLT = [200, 241, 105]; // #c8f169
+// Colori Pedale Bellariese: blu notte→petrolio, accento verde PB.
+const BG_A = [0, 19, 25];     // #001319
+const BG_B = [7, 50, 62];     // #07323e
+const VOLT = [0, 250, 188];   // #00FABC
 
 function distToSegment(px, py, x1, y1, x2, y2) {
   const dx = x2 - x1; const dy = y2 - y1;

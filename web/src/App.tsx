@@ -380,30 +380,42 @@ function InstallBanner() {
 function Login({ config, onDemo, onGoogle, error, busy }: { config: Config; onDemo: (r: 'athlete' | 'coach' | 'owner') => void; onGoogle: () => void; error: string; busy: boolean }) {
   return (
     <div className="login-screen">
-      <div className="login-card">
-        <div className="mark">HAH</div>
-        <p className="kicker">HEALTH ATHLETE AI HUB</p>
-        <h1>Il centro di controllo del tuo sport.</h1>
-        <p className="lead">Atleta, coach, squadra. Collega i tuoi servizi e scegli come farti seguire.</p>
-        {config.authUrl && config.backendReady && config.authReady ? (
-          <button className="btn primary full" onClick={onGoogle} disabled={busy}>{busy ? 'Apro Google…' : 'Entra con Google'}</button>
-        ) : config.authUrl && config.backendReady && !config.authReady ? (
-          <p className="hint" role="status">Accesso sospeso: verifica la chiave di cifratura e il segreto admin Nhost.</p>
-        ) : config.demo ? (
-          <div className="demo-roles">
-            <button className="role-card" onClick={() => onDemo('athlete')} disabled={busy}><strong>Atleta</strong><span>La tua plancia, il diario, il coach AI o umano.</span></button>
-            <button className="role-card" onClick={() => onDemo('coach')} disabled={busy}><strong>Coach</strong><span>Roster, consensi, viste atleta e piani.</span></button>
-            <button className="role-card" onClick={() => onDemo('owner')} disabled={busy}><strong>Squadra</strong><span>Squadre, inviti, libreria e calendario condiviso.</span></button>
-          </div>
-        ) : (
-          <p className="hint" role="status">Accesso non disponibile: configura Nhost Auth e GraphQL (demo solo in sviluppo).</p>
-        )}
-        {config.demo && busy ? <p className="hint" role="status">Accesso in corso…</p> : null}
-        {config.demo && <p className="hint">Modalità demo locale attiva: tutti i dati sono fittizi e non persistono.</p>}
-        {error && <p className="error">{error}</p>}
-        <InstallBanner />
-        <div className="login-foot"><span>Gratis</span><span>Nessun abbonamento</span><span>Dati tuoi</span><span>AI BYOK</span></div>
-      </div>
+      <aside className="login-hero">
+        <div className="login-hero-brand"><span className="mark">HAH</span><div><strong>Health Athlete</strong><span>AI HUB</span></div></div>
+        <div className="login-hero-copy">
+          <p className="kicker">Il tuo centro di controllo</p>
+          <h2>Allenati. Recupera. <span>Migliora.</span></h2>
+          <p>Atleta, coach e squadra: allenamento, recupero, nutrizione e dati in un unico posto.</p>
+          <div className="login-hero-points"><span>Dati protetti</span><span>Intervals.icu e MCP</span><span>Coach AI e squadre</span></div>
+        </div>
+        <span className="login-hero-foot">Health Athlete AI Hub</span>
+      </aside>
+      <main className="login-main">
+        <div className="login-card">
+          <div className="mark">HAH</div>
+          <p className="kicker">HEALTH ATHLETE AI HUB</p>
+          <h1>Il centro di controllo del tuo sport.</h1>
+          <p className="lead">Atleta, coach, squadra. Collega i tuoi servizi e scegli come farti seguire.</p>
+          {config.authUrl && config.backendReady && config.authReady ? (
+            <button className="btn primary full" onClick={onGoogle} disabled={busy}>{busy ? 'Apro Google…' : 'Entra con Google'}</button>
+          ) : config.authUrl && config.backendReady && !config.authReady ? (
+            <p className="hint" role="status">Accesso sospeso: verifica la chiave di cifratura e il segreto admin Nhost.</p>
+          ) : config.demo ? (
+            <div className="demo-roles">
+              <button className="role-card" onClick={() => onDemo('athlete')} disabled={busy}><strong>Atleta</strong><span>La tua plancia, il diario, il coach AI o umano.</span></button>
+              <button className="role-card" onClick={() => onDemo('coach')} disabled={busy}><strong>Coach</strong><span>Roster, consensi, viste atleta e piani.</span></button>
+              <button className="role-card" onClick={() => onDemo('owner')} disabled={busy}><strong>Squadra</strong><span>Squadre, inviti, libreria e calendario condiviso.</span></button>
+            </div>
+          ) : (
+            <p className="hint" role="status">Accesso non disponibile: configura Nhost Auth e GraphQL (demo solo in sviluppo).</p>
+          )}
+          {config.demo && busy ? <p className="hint" role="status">Accesso in corso…</p> : null}
+          {config.demo && <p className="hint">Modalità demo locale attiva: tutti i dati sono fittizi e non persistono.</p>}
+          {error && <p className="error">{error}</p>}
+          <InstallBanner />
+          <div className="login-foot"><span>Gratis</span><span>Nessun abbonamento</span><span>Dati tuoi</span><span>AI BYOK</span></div>
+        </div>
+      </main>
     </div>
   );
 }
