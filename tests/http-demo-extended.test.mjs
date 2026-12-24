@@ -63,7 +63,7 @@ function mutatingHeaders(extra = {}) {
 
 test('smoke esteso: route di lettura critiche autenticate rispondono ok', async () => {
   const paths = [
-    '/api/me', '/api/state', '/api/plan/week', '/api/plan/weeks', '/api/recovery',
+    '/api/me', '/api/state', '/api/plan/week', '/api/plan/weeks', '/api/plan/month', '/api/recovery',
     '/api/strength', '/api/recipes', '/api/saved-meals', '/api/connections',
     '/api/coach/roster', '/api/coach/links', '/api/teams', '/api/analysis',
     '/api/foods/library', '/api/workouts', '/api/gear', '/api/races', '/api/focus',
@@ -80,7 +80,7 @@ test('smoke esteso: route di lettura critiche autenticate rispondono ok', async 
 });
 
 test('smoke esteso: le stesse route senza sessione sono 401, ignote 404 italiano', async () => {
-  for (const p of ['/api/plan/week', '/api/recovery', '/api/connections', '/api/export', '/api/push/status']) {
+  for (const p of ['/api/plan/week', '/api/plan/month', '/api/recovery', '/api/connections', '/api/export', '/api/push/status']) {
     const res = await fetch(`${base}${p}`);
     assert.equal(res.status, 401, p);
   }

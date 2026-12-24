@@ -12,6 +12,7 @@ import { api, loadConfig, demoLogin, exchangeNhostCallback, getToken, setToken, 
 const lazyView = (load: () => Promise<any>, name: string): ComponentType<any> => lazy(() => load().then((m) => ({ default: m[name] })));
 const WeekPlanPanel = lazyView(() => import('./views-extra'), 'WeekPlanPanel');
 const WeekReviewPage = lazyView(() => import('./views-extra'), 'WeekReviewPage');
+const MonthReviewPage = lazyView(() => import('./views-extra'), 'MonthReviewPage');
 const WeekArchivePanel = lazyView(() => import('./views-extra'), 'WeekArchivePanel');
 const WorkoutBuilder = lazyView(() => import('./views-extra'), 'WorkoutBuilder');
 const AnalysisPanel = lazyView(() => import('./views-extra'), 'AnalysisPanel');
@@ -492,6 +493,7 @@ function TrainingView({ state, save, toast, refresh }: { state: Any; save: (s: A
   const [reviewFrom, setReviewFrom] = useState('');
   const [reviewCurrentFrom, setReviewCurrentFrom] = useState('');
   const [reviewCompareFrom, setReviewCompareFrom] = useState('');
+  const [reviewMonthOpen, setReviewMonthOpen] = useState(false);
   const [focusActivity, setFocusActivity] = useState<string | null>(null);
   function openAnalysis(activityId: string) {
     setFocusActivity(activityId);
@@ -505,7 +507,7 @@ function TrainingView({ state, save, toast, refresh }: { state: Any; save: (s: A
     <section>
       <div className="view-head"><p className="kicker">CARICO, CALENDARIO, ANALISI</p><h1>Allenamento.</h1><p>Tutte le discipline, non solo bici.</p></div>
       <div className="subtabs" role="tablist" aria-label="Sezioni allenamento" onKeyDown={tabKeyNav}>
-        {[['settimana', 'Settimana'], ['revisione', 'Revisione'], ['archivio', 'Archivio'], ['builder', 'Builder'], ['analisi', 'Analisi'], ['forza', 'Forza'], ['board', 'Gare e gear']].map(([id, label]) => <button key={id} role="tab" aria-selected={sub === id} tabIndex={sub === id ? 0 : -1} className={sub === id ? 'active' : ''} onClick={() => { setSub(id); scrollShellToTop(document, window); }}>{label}</button>)}
+        {[['settimana', 'Settimana'], ['revisione', 'Revisione'], ['archivio', 'Archivio'], ['builder', 'Builder'], ['analisi', 'Analisi'], ['forza', 'Forza'], ['board', 'Gare e gear']].map(([id, label]) => <button key={id} role="tab" aria-selected={sub === id} tabIndex={sub === id ? 0 : -1} className={sub === id ? 'active' : ''} onClick={() => { setSub(id); if (id === 'revisione') setReviewMonthOpen(false); scrollShellToTop(document, window); }}>{label}</button>)}
       </div>
       {sub === 'settimana' && <div>
         <div className="grid two">
@@ -525,11 +527,13 @@ function TrainingView({ state, save, toast, refresh }: { state: Any; save: (s: A
           {acts.length ? acts.map((a) => <div className="activity" key={a.id || `${a.date}-${a.name}`}><span className="sport">{sportOf(a).slice(0, 2).toUpperCase()}</span><div><strong>{a.name}</strong><p>{dateIt(a.date)} · {fmt(a.movingMin)} min · {fmt(a.distanceKm, 1)} km · {fmt(a.avgHr)} bpm · carico {fmt(a.load)}</p></div></div>) : <p className="empty-mini">Nessuna attività recente.</p>}
         </article>
       </div>}
-      {sub === 'revisione' && <WeekReviewPage state={state} save={save} toast={toast} defaultFrom={reviewFrom || undefined} compareFrom={reviewCompareFrom || undefined} currentPeriodStart={reviewCurrentFrom || todayStr()} onFromChange={setReviewFrom} onOpenAnalysis={openAnalysis} />}
+      {sub === 'revisione' && (reviewMonthOpen
+        ? <MonthReviewPage onBack={() => { setReviewMonthOpen(false); scrollShellToTop(document, window); }} toast={toast} />
+        : <WeekReviewPage state={state} save={save} toast={toast} defaultFrom={reviewFrom || undefined} compareFrom={reviewCompareFrom || undefined} currentPeriodStart={reviewCurrentFrom || todayStr()} onFromChange={setReviewFrom} onOpenAnalysis={openAnalysis} onOpenMonth={() => { setReviewMonthOpen(true); scrollShellToTop(document, window); }} />)}
       {sub === 'archivio' && <WeekArchivePanel
         toast={toast}
-        onOpenPeriod={(from, currentFrom) => { setReviewFrom(from); setReviewCompareFrom(''); setReviewCurrentFrom(currentFrom); setSub('revisione'); scrollShellToTop(document, window); }}
-        onComparePeriods={(from, compareFrom, currentFrom) => { setReviewFrom(from); setReviewCompareFrom(compareFrom); setReviewCurrentFrom(currentFrom); setSub('revisione'); scrollShellToTop(document, window); }}
+        onOpenPeriod={(from, currentFrom) => { setReviewFrom(from); setReviewCompareFrom(''); setReviewCurrentFrom(currentFrom); setReviewMonthOpen(false); setSub('revisione'); scrollShellToTop(document, window); }}
+        onComparePeriods={(from, compareFrom, currentFrom) => { setReviewFrom(from); setReviewCompareFrom(compareFrom); setReviewCurrentFrom(currentFrom); setReviewMonthOpen(false); setSub('revisione'); scrollShellToTop(document, window); }}
       />}
       {sub === 'builder' && <WorkoutBuilder state={state} toast={toast} refresh={refresh} />}
       {sub === 'analisi' && <AnalysisPanel state={state} toast={toast} refresh={refresh} focus={focusActivity} onFocusHandled={() => setFocusActivity(null)} />}

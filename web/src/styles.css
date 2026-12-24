@@ -640,6 +640,23 @@ tr.beaten td { background: rgba(var(--moss-rgb), 0.06); }
 .week-page-numbers { display: flex; gap: 18px; }
 .week-page-numbers strong { display: block; font-size: 22px; line-height: 1.1; }
 .week-page-numbers span { display: block; margin-top: 2px; font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.week-page-toolbar { display: flex; justify-content: flex-end; gap: 8px; }
+.month-page .week-page-toolbar { justify-content: flex-start; }
+.month-kpi-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.month-kpi { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 14px; border-radius: 16px; border: 1px solid var(--glass-border); background: linear-gradient(160deg, var(--glass), var(--glass-soft)); box-shadow: var(--shadow-card), var(--glass-highlight); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); }
+.month-kpi-label { font-size: 10px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.month-kpi-value { font-family: var(--font-display); font-size: clamp(22px, 6vw, 28px); line-height: 1.05; font-variant-numeric: tabular-nums; color: var(--ink); overflow-wrap: anywhere; }
+.month-kpi-value.missing { font-size: 13px; color: var(--muted); }
+.month-kpi-sub { font-size: 11px; line-height: 1.35; color: var(--muted); overflow-wrap: anywhere; }
+.month-week-bars { height: 96px; }
+.month-detail-list { display: flex; flex-direction: column; gap: 10px; margin: 0; }
+.month-detail-list > div { min-width: 0; padding-top: 8px; border-top: 1px solid var(--line); }
+.month-detail-list > div:first-child { border-top: 0; padding-top: 0; }
+.month-detail-list dt { font-size: 11px; font-weight: 600; color: var(--muted); }
+.month-detail-list dd { margin: 2px 0 0; font-size: 13px; color: var(--ink); overflow-wrap: anywhere; }
+.month-detail-sub { display: block; margin-top: 2px; font-size: 11px; color: var(--muted); }
+.month-notes .meal span { white-space: pre-wrap; }
+.month-export-row { justify-content: space-between; margin-top: 12px; }
 .week-tag { display: flex; flex-wrap: wrap; gap: 5px; justify-content: center; align-items: center; margin-top: 4px; }
 .week-tag-chip { border: 1px solid var(--line); border-radius: 999px; min-height: 44px; padding: 3px 10px; font-size: 10px; font-weight: 600; background: var(--paper); color: var(--muted); }
 .week-tag-chip.active { background: var(--moss); border-color: var(--moss); color: var(--on-accent); }
@@ -913,16 +930,16 @@ table.data tbody tr:hover { background: rgba(var(--moss-rgb), 0.08); }
 
 /* Vetro: fallback senza backdrop-filter e trasparenza ridotta (leggibilità AA) */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .card, .login-card, .subtabs button, .chip, .btn, .msg, .x, .session-open { background: var(--glass-strong); }
+  .card, .month-kpi, .login-card, .subtabs button, .chip, .btn, .msg, .x, .session-open { background: var(--glass-strong); }
   .card.ink, .install-banner { background: var(--hero-bg); }
   .toast { background: var(--toast-bg); }
 }
 @media (prefers-reduced-transparency: reduce) {
-  .shell-top, .bottom-nav, .card, .login-card, .card.ink, .install-banner, .week-page-head,
+  .shell-top, .bottom-nav, .card, .month-kpi, .login-card, .card.ink, .install-banner, .week-page-head,
   .toast, .subtabs button, .chip, .btn, .msg, .x, .session-open {
     -webkit-backdrop-filter: none; backdrop-filter: none;
   }
-  .shell-top, .bottom-nav, .week-page-head, .card, .login-card, .subtabs button, .chip, .btn, .msg, .x, .session-open {
+  .shell-top, .bottom-nav, .week-page-head, .card, .month-kpi, .login-card, .subtabs button, .chip, .btn, .msg, .x, .session-open {
     background: var(--paper);
   }
   .card.ink, .install-banner { background: var(--hero-bg); }

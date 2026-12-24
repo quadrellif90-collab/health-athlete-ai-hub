@@ -67,7 +67,7 @@ Tutte sotto `/api`; sessione richiesta tranne `/api/health`, `/api/config` e `/a
 - `GET /api/connections/mcp`, `POST /api/connections/mcp/tools` (scopre gli strumenti senza salvare: `{url, token}` per una sorgente nuova o `{provider}` per una collegata, con il token salvato sul server), `PATCH /api/connections/mcp/:provider/tool` (sceglie lo strumento del sync senza ricollegare), `POST /api/connections/mcp` (collega URL e token, poi sincronizza), `POST /api/connections/mcp/sync`, `POST /api/connections/mcp/oauth/start` (restituisce l’URL di consenso), `GET /api/connections/mcp/oauth/callback`
 - `GET|POST /api/workouts` (`preview: true` per stimare il carico senza salvare in libreria), `DELETE /api/workouts/:id`
 - `POST /api/plan/push` (anteprima senza `approved`, scrittura con `approved: true`), `POST /api/plan/event`, `DELETE /api/plan/event/:id`
-- `GET /api/plan/week`, `POST /api/plan/propose`
+- `GET /api/plan/week`, `GET /api/plan/month`, `POST /api/plan/propose`
 - `POST /api/analyze`, `GET /api/analysis`
 - `GET|POST /api/gear`, `DELETE /api/gear/:id`
 - `GET|POST /api/strength`, `DELETE /api/strength/:id`

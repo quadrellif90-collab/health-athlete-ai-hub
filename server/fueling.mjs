@@ -216,32 +216,49 @@ export function raceStrategy({ raceDate, distanceKm, durationMin, weightKg, star
   return { raceDate: raceDate || null, distanceKm: km || null, durationMin: min, intensity, loadDays: days, pre, during, post, source: 'linee guida sport nutrition (stima)' };
 }
 
-/** Aderenza settimanale: giorni registrati, media kcal, proteine a target, acqua. */
-export function adherence(state, days = 7) {
+function addIsoDays(date, count) {
+  const parsed = new Date(`${date}T12:00:00.000Z`);
+  parsed.setUTCDate(parsed.getUTCDate() + count);
+  return parsed.toISOString().slice(0, 10);
+}
+
+/** Aderenza alimentare su un intervallo di date (estremi inclusi). */
+export function adherenceRange(state, from, to, today = undefined) {
+  const empty = { days: [], loggedDays: 0, of: 0, avgKcal: null, proteinTarget: null, proteinDaysHit: null, avgWaterMl: null, source: 'diario utente' };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(from || '')) || !/^\d{4}-\d{2}-\d{2}$/.test(String(to || '')) || from > to) return empty;
   const nut = state?.nutrition || {};
   const rows = [];
-  const timezone = resolveTimezone(state?.profile);
-  for (let i = days - 1; i >= 0; i--) {
-    const key = isoDayInTimezone(-i, timezone);
-    const day = nut[key];
+  let cursor = from;
+  let guard = 0;
+  while (cursor <= to && guard < 400) {
+    const day = nut[cursor];
     const meals = Array.isArray(day?.meals) ? day.meals : [];
-    const kcal = meals.reduce((s, m) => s + (Number(m.kcal) || 0), 0);
-    const protein = meals.reduce((s, m) => s + (Number(m.protein) || 0), 0);
-    rows.push({ date: key, logged: meals.length > 0, meals: meals.length, kcal: r0(kcal), protein: r0(protein), waterMl: r0(day?.waterMl) });
+    const kcal = meals.reduce((sum, meal) => sum + (Number(meal?.kcal) || 0), 0);
+    const protein = meals.reduce((sum, meal) => sum + (Number(meal?.protein) || 0), 0);
+    rows.push({ date: cursor, logged: meals.length > 0, meals: meals.length, kcal: r0(kcal), protein: r0(protein), waterMl: r0(day?.waterMl) });
+    cursor = addIsoDays(cursor, 1);
+    guard += 1;
   }
-  const logged = rows.filter((r) => r.logged);
-  const weightKg = resolveWeight(state).kg;
+  const logged = rows.filter((row) => row.logged);
+  const weightKg = resolveWeight(state, today).kg;
   const target = num(state?.diet?.proteinPerKg) && weightKg ? Math.round(num(state.diet.proteinPerKg) * weightKg) : null;
   return {
     days: rows,
     loggedDays: logged.length,
-    of: days,
-    avgKcal: logged.length ? Math.round(logged.reduce((s, r) => s + r.kcal, 0) / logged.length) : null,
+    of: rows.length,
+    avgKcal: logged.length ? Math.round(logged.reduce((sum, row) => sum + row.kcal, 0) / logged.length) : null,
     proteinTarget: target,
-    proteinDaysHit: target ? logged.filter((r) => r.protein >= target * 0.9).length : null,
-    avgWaterMl: logged.length ? Math.round(rows.reduce((s, r) => s + r.waterMl, 0) / logged.length) : null,
+    proteinDaysHit: target ? logged.filter((row) => row.protein >= target * 0.9).length : null,
+    avgWaterMl: logged.length ? Math.round(rows.reduce((sum, row) => sum + row.waterMl, 0) / logged.length) : null,
     source: 'diario utente'
   };
+}
+
+/** Aderenza settimanale: giorni registrati, media kcal, proteine a target, acqua. */
+export function adherence(state, days = 7) {
+  const timezone = resolveTimezone(state?.profile);
+  const count = Math.max(1, Math.round(Number(days) || 7));
+  return adherenceRange(state, isoDayInTimezone(-(count - 1), timezone), isoDayInTimezone(0, timezone));
 }
 
 export const FOCUS_PLANS = [

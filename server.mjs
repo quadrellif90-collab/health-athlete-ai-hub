@@ -31,6 +31,7 @@ import { normalizeWeekPeriodStart, normalizeWeekNote } from './server/week-notes
 import { normalizeWeekTag } from './server/week-tags.mjs';
 import { buildWeekArchive, hasOlderWeekArchiveData, MAX_ARCHIVE_PAGE } from './server/week-archive.mjs';
 import { weekSportLoad, sessionGoalProgress, recoverySummary } from './server/week-insights.mjs';
+import { monthRange, buildMonthSummary } from './server/month-summary.mjs';
 import { validateRecipe, validateSavedMeal, computeRecipe, recipeToDiaryEntry, savedMealFromDiary, savedMealToDiaryEntries, savedMealTotals, LIMITS } from './server/recipes.mjs';
 import { validateCheckin, upsertCheckin, recoveryTrends, latestCheckin, subjectiveTrend, SUBJECTIVE, METRICS, WINDOWS, SOURCE_LABELS } from './server/recovery.mjs';
 import { buildWorkout, workoutLibrary, toIntervalsEvent, plannedWorkoutForActivity, weekPlanVsActual, checkWeek, proposeWeek, gearStatus, COACH_RULES } from './server/planning.mjs';
@@ -1585,6 +1586,19 @@ async function handleAuthed(req, res, url, p, method, user) {
       tags: weekTags
     });
     return sendJson(res, 200, { ok: true, currentFrom, page, hasMore, weeklySessionGoal: st.preferences?.weeklySessionGoal ?? null, weeks });
+  }
+  if (p === '/api/plan/month' && method === 'GET') {
+    const st = await getState(user.id);
+    const today = isoDay(0, resolveTimezone(st?.profile));
+    const rawMonth = String(url.searchParams.get('month') || '');
+    const month = rawMonth || today.slice(0, 7);
+    if (!monthRange(month)) return sendError(res, 400, 'month', 'Mese non valido: usa AAAA-MM.');
+    const [weekNotes, analysisNotes] = await Promise.all([
+      listWeekNotes(user.id),
+      listAnalysisNotes(user.id)
+    ]);
+    const summary = buildMonthSummary({ state: st, month, today, weekNotes, analysisNotes });
+    return sendJson(res, 200, { ok: true, month: summary });
   }
   if (p === '/api/plan/week' && method === 'GET') {
     const days = Math.max(1, Math.min(28, Number(url.searchParams.get('days')) || 7));

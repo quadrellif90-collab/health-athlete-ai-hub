@@ -12,6 +12,8 @@ import { WEEK_TAGS, weekTag, weekTagLabel } from './week-tags.mjs';
 import { filterWeekArchive, retainVisibleArchiveSelections } from './week-archive-search.mjs';
 import { alignedWeekStart, weekAlignment } from './week-alignment.mjs';
 import { filterWeekSessions, weekSportOptions } from './week-session-filters.mjs';
+import { monthReportCsv } from './month-report.mjs';
+import { monthTitle, shiftMonth } from './month-navigation.mjs';
 import { pad, todayStr, fmt, dateIt, fullDateIt, archivePeriodLabel, clock, categoryLabel, sportTypeLabel, workoutTargetText, comparisonMeasure, comparisonPace, comparisonOptional, csvCell, comparisonCsv } from './views-format.mjs';
 
 type Any = Record<string, any>;
@@ -1204,7 +1206,7 @@ function WeekSessionGoal({ state, save, toast, completedSessions }: { state: Any
 }
 
 /** Revisione di sette giorni su una pagina propria: intestazione fissa, sintesi, grafici, sedute e nota. */
-export function WeekReviewPage({ state, save, toast, defaultFrom, compareFrom, currentPeriodStart, onFromChange, onOpenAnalysis }: { state: Any; save: (s: Any) => Promise<void>; toast: (s: string) => void; defaultFrom?: string; compareFrom?: string; currentPeriodStart?: string; onFromChange?: (from: string) => void; onOpenAnalysis?: (activityId: string) => void }) {
+export function WeekReviewPage({ state, save, toast, defaultFrom, compareFrom, currentPeriodStart, onFromChange, onOpenAnalysis, onOpenMonth }: { state: Any; save: (s: Any) => Promise<void>; toast: (s: string) => void; defaultFrom?: string; compareFrom?: string; currentPeriodStart?: string; onFromChange?: (from: string) => void; onOpenAnalysis?: (activityId: string) => void; onOpenMonth?: () => void }) {
   const [week, setWeek] = useState<Any>(null);
   const [compareWeek, setCompareWeek] = useState<Any>(null);
   const [compareLoading, setCompareLoading] = useState(false);
@@ -1314,6 +1316,7 @@ export function WeekReviewPage({ state, save, toast, defaultFrom, compareFrom, c
 
   return (
     <div className="week-page">
+      {onOpenMonth ? <div className="week-page-toolbar"><button className="btn small" type="button" onClick={onOpenMonth} aria-label="Apri il riepilogo mensile">Mese</button></div> : null}
       <header className="week-page-head" role="group" aria-label="Navigazione delle settimane">
         <button className="btn small" type="button" onClick={() => go(-1)} disabled={!week || loading} aria-label="Settimana precedente">←</button>
         <div className="week-page-dates" aria-live="polite">
@@ -1499,6 +1502,230 @@ export function WeekReviewPage({ state, save, toast, defaultFrom, compareFrom, c
           {noteSummary.jumpTo ? <button className="btn small" type="button" onClick={() => { setSportFilter(''); void load(noteSummary.jumpTo); }} disabled={loading}>Vai al {fullDateIt(noteSummary.jumpTo)}</button> : null}
         </p> : null}
       </article>
+    </div>
+  );
+}
+
+/* ---------------- Allenamento: riepilogo mensile ---------------- */
+
+function weekRangeShortLabel(from: string, to: string) {
+  const first = Number(String(from || '').slice(8, 10));
+  const last = Number(String(to || '').slice(8, 10));
+  if (!Number.isFinite(first) || !Number.isFinite(last)) return '';
+  return first === last ? `${first}` : `${first}–${last}`;
+}
+
+/** Riepilogo del mese: stessi dati e logica della revisione settimanale, sola lettura. */
+export function MonthReviewPage({ onBack, toast }: { onBack: () => void; toast: (message: string) => void }) {
+  const currentMonth = todayStr().slice(0, 7);
+  const [month, setMonth] = useState(currentMonth);
+  const [data, setData] = useState<Any>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [failedMonth, setFailedMonth] = useState('');
+  const [exporting, setExporting] = useState(false);
+
+  async function load(targetMonth: string) {
+    setLoading(true);
+    setError('');
+    setData(null);
+    try {
+      const d = await api(`/api/plan/month?month=${encodeURIComponent(targetMonth)}`);
+      if (!d?.month) throw new Error('Riepilogo mensile non disponibile.');
+      setData(d.month);
+    } catch (e: any) {
+      const message = e?.message || 'Riepilogo mensile non disponibile.';
+      setError(message);
+      setFailedMonth(targetMonth);
+      toast(message);
+    } finally { setLoading(false); }
+  }
+
+  useEffect(() => { void load(currentMonth); }, []);
+
+  function go(delta: number) {
+    if (loading) return;
+    const next = shiftMonth(month, delta);
+    if (!next || next > currentMonth) return;
+    setMonth(next);
+    void load(next);
+  }
+
+  function exportCsv() {
+    if (!data || exporting) return;
+    setExporting(true);
+    try {
+      downloadCsv(`riepilogo-mese-${data.month}.csv`, monthReportCsv(data));
+      toast('Riepilogo mensile esportato in CSV.');
+    } catch (e: any) {
+      toast(e?.message || 'Export del mese non riuscito: riprova.');
+    } finally { setExporting(false); }
+  }
+
+  const summary = data?.summary || {};
+  const recovery = data?.recovery || {};
+  const sleep = recovery.sleepHours || {};
+  const hrv = recovery.hrv || {};
+  const weight = data?.weight || {};
+  const nutrition = data?.nutrition || {};
+  const weeks: Any[] = Array.isArray(data?.weeks) ? data.weeks : [];
+  const hardest: Any[] = Array.isArray(data?.hardest) ? data.hardest : [];
+  const notes: Any[] = Array.isArray(data?.notes) ? data.notes : [];
+  const compliancePct = summary.compliance == null ? null : Number(summary.compliance) * 100;
+  const valueText = (value: any, digits = 0) => value == null || !Number.isFinite(Number(value)) ? 'non disponibile' : fmt(value, digits);
+  const maxWeeklyLoad = Math.max(...weeks.flatMap((week: Any) => [Number(week.plannedLoad) || 0, Number(week.actualLoad) || 0]), 0);
+  const barHeight = (value: any) => {
+    const amount = Number(value);
+    if (value == null || !Number.isFinite(amount) || amount <= 0 || maxWeeklyLoad <= 0) return '0%';
+    return `${Math.max(6, Math.min(100, (amount / maxWeeklyLoad) * 100))}%`;
+  };
+  const hasWeeklyLoad = weeks.some((week: Any) => (Number(week.plannedLoad) || 0) > 0 || (Number(week.actualLoad) || 0) > 0);
+  const sleepDaysText = sleep.average == null
+    ? 'nessun dato'
+    : `${fmt(sleep.days)} ${Number(sleep.days) === 1 ? 'giorno' : 'giorni'} registrati`;
+  const kpis = data ? [
+    {
+      key: 'load',
+      label: 'Carico',
+      value: valueText(summary.actualLoad),
+      detail: `Pianificato ${valueText(summary.plannedLoad)}`,
+      aria: `Carico: svolto ${valueText(summary.actualLoad)}, pianificato ${valueText(summary.plannedLoad)}`
+    },
+    {
+      key: 'sessions',
+      label: 'Sessioni',
+      value: valueText(summary.completedSessions),
+      detail: `Pianificate ${valueText(summary.plannedSessions)}`,
+      aria: `Sessioni completate: ${valueText(summary.completedSessions)} su ${valueText(summary.plannedSessions)} pianificate`
+    },
+    {
+      key: 'adherence',
+      label: 'Aderenza',
+      value: compliancePct == null ? 'non disponibile' : `${fmt(compliancePct)}%`,
+      detail: compliancePct == null ? 'carico pianificato assente' : 'carico svolto su pianificato',
+      aria: `Aderenza al carico: ${compliancePct == null ? 'non disponibile' : `${fmt(compliancePct)} per cento`}`
+    },
+    {
+      key: 'sleep',
+      label: 'Sonno',
+      value: sleep.average == null ? 'non disponibile' : `${fmt(sleep.average, 1)} h`,
+      detail: sleepDaysText,
+      aria: `Sonno medio: ${sleep.average == null ? 'non disponibile' : `${fmt(sleep.average, 1)} ore, ${sleepDaysText}`}`
+    }
+  ] : [];
+
+  return (
+    <div className="week-page month-page">
+      <div className="week-page-toolbar">
+        <button className="btn small" type="button" onClick={onBack}>← Revisione</button>
+      </div>
+      <header className="week-page-head" role="group" aria-label="Navigazione dei mesi">
+        <button className="btn small" type="button" onClick={() => go(-1)} disabled={loading} aria-label="Mese precedente">←</button>
+        <div className="week-page-dates" aria-live="polite">
+          <strong>{monthTitle(month)}</strong>
+          <span>Riepilogo mensile · sola lettura</span>
+        </div>
+        <button className="btn small" type="button" onClick={() => go(1)} disabled={loading || month >= currentMonth} aria-label="Mese successivo">→</button>
+      </header>
+      {error ? <div className="week-archive-error" role="alert"><span>{error}</span><button className="btn small" type="button" onClick={() => void load(failedMonth || month)}>Riprova</button></div> : null}
+      {loading ? <article className="card"><p className="empty-mini" role="status">Carico il riepilogo del mese…</p></article> : data ? <>
+        <div className="month-kpi-grid" aria-label="Numeri principali del mese">
+          {kpis.map((item) => (
+            <article className="month-kpi" role="group" key={item.key} aria-label={item.aria}>
+              <span className="month-kpi-label" aria-hidden="true">{item.label}</span>
+              <strong className={`month-kpi-value${item.value === 'non disponibile' ? ' missing' : ''}`} aria-hidden="true">{item.value}</strong>
+              <span className="month-kpi-sub" aria-hidden="true">{item.detail}</span>
+            </article>
+          ))}
+        </div>
+
+        <article className="card">
+          <div className="card-head"><span className="kicker">Recupero, peso e nutrizione</span><span className="mini">Dati registrati</span></div>
+          <dl className="month-detail-list">
+            <div><dt>Sonno medio</dt><dd>{recoveryMeasureText(sleep, 'h')}</dd></div>
+            <div><dt>HRV media</dt><dd>{recoveryMeasureText(hrv, 'ms')}</dd></div>
+            <div>
+              <dt>Peso</dt>
+              <dd>
+                {weight.latest
+                  ? <>
+                    {fmt(weight.latest.kg, 1)} kg · {fullDateIt(weight.latest.date)} · {weight.latest.source === 'misura' ? 'misura' : 'Intervals.icu'}
+                    {Number(weight.days) > 1 ? <span className="month-detail-sub">Media {fmt(weight.averageKg, 1)} kg su {fmt(weight.days)} rilevazioni</span> : null}
+                  </>
+                  : 'non disponibile'}
+              </dd>
+            </div>
+            <div>
+              <dt>Rispetto del piano nutrizionale</dt>
+              <dd>
+                {Number(nutrition.of) > 0
+                  ? <>
+                    Giorni di diario {fmt(nutrition.loggedDays)}/{fmt(nutrition.of)}
+                    <span className="month-detail-sub">
+                      {Number(nutrition.loggedDays) > 0 && nutrition.proteinTarget != null && nutrition.proteinDaysHit != null
+                        ? `Proteine a target ${fmt(nutrition.proteinDaysHit)}/${fmt(nutrition.loggedDays)} (target ${fmt(nutrition.proteinTarget)} g)`
+                        : 'Proteine a target non disponibile'}
+                      {nutrition.avgKcal != null ? ` · Media ${fmt(nutrition.avgKcal)} kcal` : ' · Media kcal non disponibile'}
+                      {nutrition.avgWaterMl != null ? ` · Acqua media ${fmt(nutrition.avgWaterMl)} ml` : ''}
+                    </span>
+                  </>
+                  : 'non disponibile'}
+              </dd>
+            </div>
+          </dl>
+          <p className="hint">Sonno e HRV: medie sui soli giorni registrati, con fonte. Peso: misure manuali e Intervals.icu del mese. Nessuna stima dei giorni mancanti.</p>
+        </article>
+
+        <article className="card">
+          <div className="card-head"><span className="kicker">Carico per settimana</span><span className="mini">Pianificato vs svolto</span></div>
+          {!hasWeeklyLoad ? <p className="empty-mini">Nessun carico pianificato o svolto nel mese.</p> : <>
+            <ol className="week-load-trend-bars month-week-bars">
+              {weeks.map((week: Any) => (
+                <li key={week.from} aria-label={`Settimana ${fullDateIt(week.from)} – ${fullDateIt(week.to)}: pianificato ${fmt(week.plannedLoad)}, svolto ${fmt(week.actualLoad)}`}>
+                  <span className="week-load-trend-values" aria-hidden="true">{fmt(week.plannedLoad)}·{fmt(week.actualLoad)}</span>
+                  <span className="week-load-trend-pair" aria-hidden="true">
+                    <span className="week-load-bar planned" style={{ height: barHeight(week.plannedLoad) }} />
+                    <span className="week-load-bar actual" style={{ height: barHeight(week.actualLoad) }} />
+                  </span>
+                  <span className="week-load-trend-label" aria-hidden="true">{weekRangeShortLabel(week.from, week.to)}</span>
+                </li>
+              ))}
+            </ol>
+            <p className="week-load-trend-legend"><span className="legend-item planned">pianificato</span><span className="legend-item actual">svolto</span></p>
+          </>}
+          <p className="hint">Periodi di sette giorni dall’inizio del mese, ultimo tagliato a fine mese. Solo carichi registrati.</p>
+        </article>
+
+        <article className="card">
+          <div className="card-head"><span className="kicker">Sedute più dure</span><span className="mini">{hardest.length ? `${hardest.length} per carico` : '—'}</span></div>
+          {hardest.length ? hardest.map((session: Any, index: number) => (
+            <div className="meal" key={`${session.date}-${index}`}>
+              <div>
+                <strong>{dateIt(session.date)} · {session.name}</strong>
+                <span>{session.sport} · carico {fmt(session.load)}{session.movingMin != null ? ` · ${fmt(session.movingMin)}′` : ''}</span>
+              </div>
+            </div>
+          )) : <p className="empty-mini">Nessuna seduta con carico registrato nel mese.</p>}
+          {hardest.length ? <p className="hint">Le {hardest.length === 1 ? 'unica seduta' : `${hardest.length} sedute`} con carico più alto tra quelle registrate nel mese.</p> : null}
+        </article>
+
+        <article className="card month-notes">
+          <div className="card-head"><span className="kicker">Note del mese</span><span className="mini">{notes.length}</span></div>
+          {notes.length ? notes.map((note: Any, index: number) => (
+            <div className="meal" key={`${note.kind}-${note.date}-${index}`}>
+              <div>
+                <strong>{note.kind === 'week' ? `Settimana del ${fullDateIt(note.date)}` : `${note.name || 'Attività'} · ${dateIt(note.date)}`}</strong>
+                <span>{note.text}</span>
+              </div>
+            </div>
+          )) : <p className="empty-mini">Nessuna nota salvata nel mese.</p>}
+          <p className="hint">Note settimanali e note delle analisi già salvate; qui sono in sola lettura.</p>
+          <div className="row month-export-row">
+            <button className="btn primary" type="button" onClick={exportCsv} disabled={exporting || loading}>{exporting ? 'Preparo il CSV…' : 'Esporta CSV'}</button>
+            <span className="mini">Riepilogo, settimane, sedute e note</span>
+          </div>
+        </article>
+      </> : <article className="card"><p className="empty-mini">Riepilogo mensile non disponibile.</p></article>}
     </div>
   );
 }
