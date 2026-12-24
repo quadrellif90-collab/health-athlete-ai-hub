@@ -693,6 +693,12 @@ tr.beaten td { background: rgba(var(--moss-rgb), 0.06); }
 .month-sport-compare-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-width: 0; font-size: 11px; }
 .month-sport-compare-kind { font-weight: 600; color: var(--ink); }
 .month-sport-compare-row .month-compare-values { min-width: 0; }
+.month-weight-summary { margin: 0 0 8px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.month-weight-summary strong { color: var(--ink); font-variant-numeric: tabular-nums; }
+.month-weight-bars { display: grid; align-items: end; column-gap: 2px; height: 72px; margin: 0; padding: 0; list-style: none; }
+.month-weight-bars li { display: flex; align-items: flex-end; height: 100%; min-width: 0; }
+.month-weight-bar { display: block; width: 100%; min-height: 3px; border-radius: 4px 4px 2px 2px; background: var(--moss); }
+.month-weight-axis { display: flex; justify-content: space-between; margin-top: 4px; font-size: 10px; color: var(--muted); }
 .week-tag { display: flex; flex-wrap: wrap; gap: 5px; justify-content: center; align-items: center; margin-top: 4px; }
 .week-tag-chip { border: 1px solid var(--line); border-radius: 999px; min-height: 44px; padding: 3px 10px; font-size: 10px; font-weight: 600; background: var(--paper); color: var(--muted); }
 .week-tag-chip.active { background: var(--moss); border-color: var(--moss); color: var(--on-accent); }

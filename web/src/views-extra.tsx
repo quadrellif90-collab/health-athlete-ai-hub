@@ -15,6 +15,7 @@ import { filterWeekSessions, weekSportOptions } from './week-session-filters.mjs
 import { monthReportCsv } from './month-report.mjs';
 import { monthTitle, shiftMonth } from './month-navigation.mjs';
 import { monthComparison, monthSportComparison } from './month-comparison.mjs';
+import { monthWeightTrend, monthWeightDayLabel } from './month-weight-trend.mjs';
 import { pad, todayStr, fmt, dateIt, fullDateIt, archivePeriodLabel, clock, categoryLabel, sportTypeLabel, workoutTargetText, comparisonMeasure, comparisonPace, comparisonOptional, csvCell, comparisonCsv } from './views-format.mjs';
 
 type Any = Record<string, any>;
@@ -1640,6 +1641,7 @@ export function MonthReviewPage({ onBack, state, save, toast }: { onBack: () => 
   const sleep = recovery.sleepHours || {};
   const hrv = recovery.hrv || {};
   const weight = data?.weight || {};
+  const weightTrend = monthWeightTrend(weight, data?.month || month);
   const nutrition = data?.nutrition || {};
   const weeks: Any[] = Array.isArray(data?.weeks) ? data.weeks : [];
   const sportLoad: Any[] = Array.isArray(data?.sportLoad) ? data.sportLoad : [];
@@ -1781,6 +1783,38 @@ export function MonthReviewPage({ onBack, state, save, toast }: { onBack: () => 
             </div>
           </dl>
           <p className="hint">Sonno e HRV: medie sui soli giorni registrati, con fonte. Peso: misure manuali e Intervals.icu del mese. Nessuna stima dei giorni mancanti.</p>
+        </article>
+
+        <article className="card month-weight-trend-card">
+          <div className="card-head"><span className="kicker">Andamento del peso nel mese</span><span className="mini">{weightTrend?.available ? `${fmt(weightTrend.days)} ${weightTrend.days === 1 ? 'giorno' : 'giorni'} con dato` : 'Nessun dato'}</span></div>
+          {!weightTrend?.available
+            ? <p className="empty-mini">Andamento del peso non disponibile: nessuna misura manuale o dato wellness nel mese.</p>
+            : <>
+              <p className="month-weight-summary">Media <strong>{fmt(weightTrend.averageKg, 1)} kg</strong> · {fmt(weightTrend.days)} {weightTrend.days === 1 ? 'giorno' : 'giorni'} con dato · min–max {fmt(weightTrend.minKg, 1)}–{fmt(weightTrend.maxKg, 1)} kg</p>
+              <ol
+                className="month-weight-bars"
+                role="list"
+                aria-label={`Andamento del peso nel mese: ${fmt(weightTrend.days)} giorni con dato, media ${fmt(weightTrend.averageKg, 1)} kg`}
+                style={{ gridTemplateColumns: `repeat(${weightTrend.daysInMonth}, minmax(0, 1fr))` }}
+              >
+                {weightTrend.points.map((point: Any) => (
+                  <li
+                    key={point.date}
+                    role="listitem"
+                    style={{ gridColumn: point.day }}
+                    aria-label={`${fullDateIt(point.date)}: ${fmt(point.kg, 1)} kg, ${point.source === 'misura' ? 'misura manuale' : 'Intervals.icu'}`}
+                    title={`${point.date}: ${fmt(point.kg, 1)} kg`}
+                  >
+                    <span className="month-weight-bar" aria-hidden="true" style={{ height: `${point.heightPercent}%` }} />
+                  </li>
+                ))}
+              </ol>
+              <div className="month-weight-axis" aria-hidden="true">
+                <span>{monthWeightDayLabel(`${data.month}-01`)}</span>
+                <span>{monthWeightDayLabel(`${data.month}-${pad(weightTrend.daysInMonth)}`)}</span>
+              </div>
+              <p className="hint">Solo misure manuali e wellness del mese (a parità di data vince la misura); ogni barra è un giorno con dato, i giorni senza rilevazione non sono stimati.</p>
+            </>}
         </article>
 
         <article className="card month-compare">

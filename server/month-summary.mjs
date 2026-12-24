@@ -69,12 +69,14 @@ export function monthWeightSummary(state, from, to) {
     if (date && date >= from && date <= to && kg !== null && kg > 0) byDate.set(date, { date, kg, source: 'misura' });
   }
   const rows = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
-  if (!rows.length) return { latest: null, averageKg: null, days: 0 };
+  const points = rows.map((row) => ({ date: row.date, kg: Math.round(row.kg * 10) / 10, source: row.source }));
+  if (!rows.length) return { latest: null, averageKg: null, days: 0, points: [] };
   const latest = rows[rows.length - 1];
   return {
     latest: { date: latest.date, kg: Math.round(latest.kg * 10) / 10, source: latest.source },
     averageKg: Math.round((rows.reduce((sum, row) => sum + row.kg, 0) / rows.length) * 10) / 10,
-    days: rows.length
+    days: rows.length,
+    points
   };
 }
 

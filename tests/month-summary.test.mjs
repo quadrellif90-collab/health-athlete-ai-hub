@@ -103,6 +103,12 @@ test('recupero, peso, nutrizione, sedute più dure e note del mese', () => {
   assert.deepEqual(out.weight.latest, { date: '2026-12-15', kg: 74.2, source: 'misura' });
   assert.equal(out.weight.averageKg, 74.6);
   assert.equal(out.weight.days, 4);
+  assert.deepEqual(out.weight.points, [
+    { date: '2026-12-01', kg: 74.9, source: 'misura' },
+    { date: '2026-12-02', kg: 74.8, source: 'wellness' },
+    { date: '2026-12-03', kg: 74.6, source: 'wellness' },
+    { date: '2026-12-15', kg: 74.2, source: 'misura' }
+  ]);
   assert.equal(out.nutrition.of, 20, 'mese corrente: solo giorni fino a oggi');
   assert.equal(out.nutrition.loggedDays, 2);
   assert.equal(out.nutrition.avgKcal, 2000);
@@ -135,7 +141,7 @@ test('mese vuoto: valori assenti restano null o non disponibili, niente stime', 
   assert.deepEqual(out.summary, { plannedLoad: 0, actualLoad: 0, compliance: null, plannedSessions: 0, completedSessions: 0 });
   assert.equal(out.recovery.sleepHours.average, null);
   assert.equal(out.recovery.hrv.average, null);
-  assert.deepEqual(out.weight, { latest: null, averageKg: null, days: 0 });
+  assert.deepEqual(out.weight, { latest: null, averageKg: null, days: 0, points: [] });
   assert.equal(out.nutrition.loggedDays, 0);
   assert.equal(out.nutrition.avgKcal, null);
   assert.equal(out.nutrition.proteinDaysHit, null);
@@ -143,7 +149,7 @@ test('mese vuoto: valori assenti restano null o non disponibili, niente stime', 
   assert.deepEqual(out.notes, []);
   assert.equal(buildMonthSummary({ state: {}, month: 'bad', today: '2026-12-24' }), null);
   assert.equal(buildMonthSummary({ state: {}, month: '2026-11', today: '2026-12-24' }).monthNote, null);
-  assert.deepEqual(monthWeightSummary({}, '2026-12-01', '2026-12-31'), { latest: null, averageKg: null, days: 0 });
+  assert.deepEqual(monthWeightSummary({}, '2026-12-01', '2026-12-31'), { latest: null, averageKg: null, days: 0, points: [] });
 });
 
 test('carico del mese per sport: stessa logica settimanale, Altro e carichi mancanti', () => {

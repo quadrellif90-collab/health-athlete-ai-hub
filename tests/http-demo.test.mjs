@@ -649,6 +649,8 @@ test('HTTP demo: GET /api/plan/month espone il carico per sport anche del mese p
   const body = await res.json();
   assert.ok(Array.isArray(body.month.sportLoad));
   assert.ok(body.previous && Array.isArray(body.previous.sportLoad));
+  assert.ok(Array.isArray(body.month.weight?.points));
+  assert.ok(body.previous && Array.isArray(body.previous.weight?.points));
 });
 
 test('HTTP demo: SIGTERM chiude il processo con exit 0 (deploy senza tagli)', async () => {
