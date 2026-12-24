@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { filteredState, weekRecapText, trainingAlertEmail } from '../server/recap.mjs';
+import { filteredState, weekRecapText, trainingAlertEmail, trainingAlertTestEmail } from '../server/recap.mjs';
 
 test('filteredState espone solo gli scope consentiti', () => {
   const state = {
@@ -30,4 +30,14 @@ test('email avvisi seduta dura e readiness', () => {
   assert.match(hard.text, /Soglia · carico 88/);
   const low = trainingAlertEmail({}, { type: 'low-readiness', date: '2026-01-11', readiness: { score: 40, source: 'intervals', date: '2026-01-11' } });
   assert.match(low.text, /40\/100 \(Intervals/);
+});
+
+test('email di prova degli avvisi: breve, italiana e senza modifiche ai consensi', () => {
+  const mail = trainingAlertTestEmail({ displayName: '  Filippo  ' });
+  assert.equal(mail.subject, 'Health Athlete AI Hub — email di prova degli avvisi');
+  assert.match(mail.text, /^Ciao Filippo,/);
+  assert.match(mail.text, /email di prova degli avvisi/);
+  assert.match(mail.text, /non modifica i consensi né lo stato degli ultimi recap/);
+  assert.match(trainingAlertTestEmail({}).text, /^Ciao Atleta,/);
+  assert.ok(trainingAlertTestEmail({ displayName: 'x'.repeat(200) }).text.split('\n')[0].length < 100);
 });

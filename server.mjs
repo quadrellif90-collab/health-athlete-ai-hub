@@ -54,7 +54,7 @@ import { createRequestId, logEvent, healthPayload } from './server/observability
 import { shouldGzip, etagFor, ifNoneMatchMatches } from './server/static-assets.mjs';
 import { resolveTimezone, isoDayInTimezone, dayInTimezone, DEFAULT_TIMEZONE } from './server/timezone.mjs';
 import { dueCronJobs, weeklyCycleKey, monthlyCycleKey } from './server/cron-schedule.mjs';
-import { filteredState, weekRecapText, trainingAlertEmail } from './server/recap.mjs';
+import { filteredState, weekRecapText, trainingAlertEmail, trainingAlertTestEmail } from './server/recap.mjs';
 import { monthlyRecapContent } from './server/monthly-recap.mjs';
 import { ACCOUNT_DELETION_CONFIRMATION, isValidAccountDeletionConfirmation } from './server/account-deletion.mjs';
 import { APP_VERSION } from './server/version.mjs';
@@ -91,6 +91,7 @@ const RATE_LIMITERS = {
   chat: createRateLimiter({ limit: 20, windowMs: 10 * 60 * 1000 }),
   accountDeletion: createRateLimiter({ limit: 5, windowMs: 10 * 60 * 1000 }),
   push: createRateLimiter({ limit: 20, windowMs: 10 * 60 * 1000 }),
+  alertTest: createRateLimiter({ limit: 5, windowMs: 10 * 60 * 1000 }),
   mcp: createRateLimiter({ limit: 240, windowMs: 60 * 1000 })
 };
 const sentryDedupe = createDedupe({ windowMs: 60 * 1000 });
@@ -1055,6 +1056,29 @@ async function handleAuthed(req, res, url, p, method, user) {
     };
     const stateVersion = await saveState(user.id, state);
     return sendJson(res, 200, { ok: true, state, stateVersion });
+  }
+  if (p === '/api/training-alerts/test-email' && method === 'POST') {
+    if (!enforceRateLimit(req, res, RATE_LIMITERS.alertTest, user.id)) return;
+    const account = await getMe(user.id).catch(() => null);
+    const to = String(account?.user?.email || account?.profile?.email || user?.email || '').trim();
+    if (!to || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
+      return sendError(res, 400, 'email_missing', 'Nessun indirizzo email associato all’account.');
+    }
+    const mail = trainingAlertTestEmail({ displayName: account?.profile?.displayName || account?.user?.displayName || user?.displayName });
+    const result = await sendRecapEmail(to, mail.subject, mail.text);
+    if (result.simulated) {
+      logEvent('info', 'avvisi-email-prova', { mode: 'simulato' });
+      return sendJson(res, 200, { ok: true, simulated: true, message: 'Email di prova simulata: nel preview l’invio non parte davvero.' });
+    }
+    if (!result.ok) {
+      logEvent('warn', 'avvisi-email-prova-fallita', { error: sanitizeLogText(result.error || '', 160) });
+      const missingResend = result.error === 'RESEND_API_KEY non impostata';
+      return sendError(res, missingResend ? 503 : 502, 'test_email', missingResend
+        ? 'Email di prova non inviata: Resend non è configurato sul server (manca RESEND_API_KEY).'
+        : 'Email di prova non inviata: l’invio non è riuscito. Riprova più tardi.');
+    }
+    logEvent('info', 'avvisi-email-prova', { mode: 'inviato' });
+    return sendJson(res, 200, { ok: true, simulated: false, message: 'Email di prova inviata all’indirizzo dell’account.' });
   }
   if (p === '/api/push/status' && method === 'GET') {
     const st = await getState(user.id);

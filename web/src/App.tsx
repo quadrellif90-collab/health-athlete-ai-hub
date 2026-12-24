@@ -1441,6 +1441,9 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
   const [apiKey, setApiKey] = useState('');
   const [busy, setBusy] = useState('');
   const [alertBusy, setAlertBusy] = useState(false);
+  const [testEmailBusy, setTestEmailBusy] = useState(false);
+  const [testEmailOutcome, setTestEmailOutcome] = useState('');
+  const [testEmailError, setTestEmailError] = useState('');
   const [pushStatus, setPushStatus] = useState<Any>(null);
   const [pushLoaded, setPushLoaded] = useState(false);
   const [pushLoadError, setPushLoadError] = useState(false);
@@ -1522,6 +1525,20 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
       return true;
     } catch (err: any) { if (!silent) toast(err.message || 'Salvataggio preferenze non riuscito'); return false; }
     finally { setAlertBusy(false); }
+  }
+  async function sendTestEmail() {
+    if (testEmailBusy || alertBusy) return;
+    setTestEmailBusy(true); setTestEmailOutcome(''); setTestEmailError('');
+    try {
+      const result = await api('/api/training-alerts/test-email', { method: 'POST' });
+      const message = result?.message || (result?.simulated
+        ? 'Email di prova simulata: nel preview l’invio non parte davvero.'
+        : 'Email di prova inviata all’indirizzo dell’account.');
+      setTestEmailOutcome(message); toast(message);
+    } catch (err: any) {
+      const message = err?.message || 'Invio dell’email di prova non riuscito: riprova.';
+      setTestEmailError(message); toast(message);
+    } finally { setTestEmailBusy(false); }
   }
   async function togglePush(enabled: boolean) {
     if (pushBusy || alertBusy || !pushAvailable || typeof pushStatus?.publicKey !== 'string') return;
@@ -1736,6 +1753,15 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
         </div>
         <div className="alert-status" role="status"><strong>Ultimo recap settimanale</strong><span>{recapAttempt ? `${recapStatus[recapAttempt.status] || 'Stato non disponibile'}${recapWhen ? ` · ${recapWhen}` : ''}` : 'Nessun recap inviato finora.'}</span></div>
         <div className="alert-status" role="status"><strong>Ultimo recap mensile</strong><span>{monthlyRecapAttempt ? `${recapStatus[monthlyRecapAttempt.status] || 'Stato non disponibile'}${monthlyRecapWhen ? ` · ${monthlyRecapWhen}` : ''}` : 'Nessun recap mensile inviato finora.'}</span></div>
+        <div className="push-block alert-test">
+          <div className="row">
+            <button className="btn small" type="button" onClick={() => { void sendTestEmail(); }} disabled={testEmailBusy || alertBusy} aria-busy={testEmailBusy}>{testEmailBusy ? 'Invio…' : 'Invia email di prova'}</button>
+            <span className="mini">All’indirizzo dell’account; non cambia consensi né stato dei recap.</span>
+          </div>
+          {testEmailBusy ? <p className="mini" role="status">Invio dell’email di prova…</p> : null}
+          {testEmailOutcome ? <p className="hint" role="status">{testEmailOutcome}</p> : null}
+          {testEmailError ? <p className="hint push-error" role="alert">{testEmailError}</p> : null}
+        </div>
       </article>
       <article className="card">
         <div className="card-head"><span className="kicker">Stato connessioni</span><span className="mini">{conns.length}</span></div>

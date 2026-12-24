@@ -653,6 +653,72 @@ test('HTTP demo: GET /api/plan/month espone il carico per sport anche del mese p
   assert.ok(body.previous && Array.isArray(body.previous.weight?.points));
 });
 
+test('HTTP demo: email di prova degli avvisi — simulata, non tocca consensi e recap, rate limit', async () => {
+  const auth = { Authorization: 'Bearer demo:athlete' };
+  const unauth = await fetch(`${base}/api/training-alerts/test-email`, { method: 'POST', headers: mutatingHeaders(), body: '{}' });
+  assert.equal(unauth.status, 401);
+
+  const before = await (await fetch(`${base}/api/state`, { headers: auth })).json();
+  const call = () => fetch(`${base}/api/training-alerts/test-email`, { method: 'POST', headers: mutatingHeaders(auth), body: '{}' });
+  const first = await call();
+  assert.equal(first.status, 200);
+  const firstBody = await first.json();
+  assert.equal(firstBody.ok, true);
+  assert.equal(firstBody.simulated, true);
+  assert.match(firstBody.message, /simulata|preview/i);
+
+  const after = await (await fetch(`${base}/api/state`, { headers: auth })).json();
+  assert.deepEqual(after.state.preferences.trainingAlerts, before.state.preferences.trainingAlerts, 'opt-in invariati');
+  assert.deepEqual(after.state.trainingAlerts, before.state.trainingAlerts, 'stato ultimi recap e consegne invariato');
+
+  for (let i = 0; i < 4; i += 1) {
+    const allowed = await call();
+    assert.equal(allowed.status, 200);
+    await allowed.arrayBuffer();
+  }
+  const limited = await call();
+  assert.equal(limited.status, 429);
+  assert.ok(Number(limited.headers.get('retry-after')) >= 1);
+  const limitedBody = await limited.json();
+  assert.equal(limitedBody.error.code, 'rate_limit');
+  assert.match(limitedBody.error.message, /Troppe richieste/);
+});
+
+test('HTTP demo: email di prova — Resend non configurato risponde 503 italiano', async () => {
+  const port = await freePort();
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (key.startsWith('NHOST_') || key.startsWith('TOKEN_ENCRYPTION') || key.startsWith('VAPID_') || key === 'APP_URL' || key === 'SENTRY_DSN' || key === 'RESEND_API_KEY') delete env[key];
+  }
+  Object.assign(env, { NODE_ENV: 'development', DEMO_MODE: 'true', PORT: String(port), APP_URL: 'https://health-athlete.example' });
+  const proc = spawn(process.execPath, ['server.mjs'], { cwd: root, env, stdio: 'ignore' });
+  try {
+    const deadline = Date.now() + 15000;
+    for (;;) {
+      try {
+        const health = await fetch(`http://127.0.0.1:${port}/api/health`);
+        if (health.ok) break;
+      } catch { /* attesa */ }
+      if (Date.now() > deadline) throw new Error('server demo con APP_URL non raggiungibile');
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    const res = await fetch(`http://127.0.0.1:${port}/api/training-alerts/test-email`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'https://health-athlete.example', Authorization: 'Bearer demo:athlete' },
+      body: '{}'
+    });
+    assert.equal(res.status, 503);
+    const body = await res.json();
+    assert.equal(body.error.code, 'test_email');
+    assert.match(body.error.message, /Resend non è configurato/);
+    assert.match(body.error.message, /RESEND_API_KEY/);
+  } finally {
+    const exited = new Promise((resolve) => proc.once('exit', resolve));
+    proc.kill('SIGTERM');
+    await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 3000)).then(() => proc.kill('SIGKILL'))]);
+  }
+});
+
 test('HTTP demo: SIGTERM chiude il processo con exit 0 (deploy senza tagli)', async () => {
   const port = await freePort();
   const env = { ...process.env, NODE_ENV: 'development', DEMO_MODE: 'true', PORT: String(port) };

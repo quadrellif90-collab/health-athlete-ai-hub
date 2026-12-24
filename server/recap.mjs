@@ -63,3 +63,20 @@ export function trainingAlertEmail(profile, candidate) {
     text: [`Ciao ${name},`, '', `L’ultimo readiness disponibile è ${candidate.readiness.score}/100 (${source}, dato del ${candidate.readiness.date}), sotto la soglia di 55.`, 'Valuta come ti senti prima di allenarti. Questo avviso è informativo e non costituisce un parere medico.'].join('\n')
   };
 }
+
+/** Email breve di prova degli avvisi: nessun dato sensibile, nessuna modifica ai consensi. */
+export function trainingAlertTestEmail(profile) {
+  const rawName = profile?.displayName ?? profile?.name;
+  const name = String(rawName || 'Atleta').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Atleta';
+  return {
+    subject: 'Health Athlete AI Hub — email di prova degli avvisi',
+    text: [
+      `Ciao ${name},`,
+      '',
+      'questa è un’email di prova degli avvisi di Health Athlete AI Hub.',
+      'Se la ricevi, l’invio email è configurato correttamente: recap settimanale, recap mensile e avvisi di allenamento arrivano solo per gli opt-in attivi in Integrazioni.',
+      '',
+      'Questa prova non modifica i consensi né lo stato degli ultimi recap.'
+    ].join('\n')
+  };
+}
