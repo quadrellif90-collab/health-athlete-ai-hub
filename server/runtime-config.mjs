@@ -64,7 +64,7 @@ export function resolveRuntimeConfig(env = process.env, options = {}) {
       errors.push('NHOST_GRAPHQL_ADMIN_SECRET mancante in produzione.');
     }
     if (!options.encryptionConfigured) {
-      errors.push('TOKEN_ENCRYPTION_KEY_OVERRIDE o TOKEN_ENCRYPTION_KEY valida (32 byte) obbligatoria in produzione.');
+      errors.push('TOKEN_ENCRYPTION_KEY valida (32 byte) obbligatoria in produzione.');
     }
     if (!appUrl) {
       warnings.push('APP_URL non impostata in produzione: callback OAuth MCP e invii email reali restano disattivati/simulati finché non la imposti con l’origine HTTPS pubblica.');

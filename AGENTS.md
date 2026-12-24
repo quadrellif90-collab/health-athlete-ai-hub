@@ -41,7 +41,7 @@ docker build -t health-athlete-ai-hub .
 docker run --rm -p 8080:8080 health-athlete-ai-hub
 ```
 
-La produzione richiede `TOKEN_ENCRYPTION_KEY_OVERRIDE` o `TOKEN_ENCRYPTION_KEY` (32 byte hex/base64 oppure segreto casuale ≥32 caratteri derivato con SHA-256), `NHOST_GRAPHQL_ADMIN_SECRET` e `APP_URL` HTTPS stabile. Vedi `.env.example`.
+La produzione richiede `TOKEN_ENCRYPTION_KEY` (32 byte hex/base64 oppure segreto casuale ≥32 caratteri derivato con SHA-256), `NHOST_GRAPHQL_ADMIN_SECRET` e `APP_URL` HTTPS stabile. Vedi `.env.example`.
 
 ## Cosa resta da fare
 

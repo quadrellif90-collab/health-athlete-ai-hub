@@ -22,8 +22,6 @@ services:
         sync: false
       - key: TOKEN_ENCRYPTION_KEY
         sync: false
-      - key: TOKEN_ENCRYPTION_KEY_OVERRIDE
-        sync: false
       - key: MCP_TOKEN_SECRET
         sync: false
       - key: APP_URL

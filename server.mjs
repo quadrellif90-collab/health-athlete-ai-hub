@@ -135,7 +135,7 @@ async function authenticate(req, res) {
   }
   if (!AUTH_URL) { const err = new Error('Nhost non configurato'); err.status = 401; throw err; }
   if (!isGraphQLMode()) { const err = new Error('Nhost GraphQL non configurato: autenticazione disattivata.'); err.status = 503; throw err; }
-  if (process.env.NODE_ENV === 'production' && !encryptionStatus().configured) { const err = new Error('TOKEN_ENCRYPTION_KEY_OVERRIDE o TOKEN_ENCRYPTION_KEY valida obbligatoria in produzione.'); err.status = 503; throw err; }
+  if (process.env.NODE_ENV === 'production' && !encryptionStatus().configured) { const err = new Error('TOKEN_ENCRYPTION_KEY valida obbligatoria in produzione.'); err.status = 503; throw err; }
   const encoded = cookieValue(req, SESSION_COOKIE);
   if (!encoded) return null;
   let session;
@@ -734,7 +734,7 @@ async function executeTrainingAlerts() {
   }
   return out;
 }
-const MCP_SECRET = process.env.MCP_TOKEN_SECRET || process.env.TOKEN_ENCRYPTION_KEY_OVERRIDE || process.env.TOKEN_ENCRYPTION_KEY || crypto.randomBytes(32).toString('hex');
+const MCP_SECRET = process.env.MCP_TOKEN_SECRET || process.env.TOKEN_ENCRYPTION_KEY || crypto.randomBytes(32).toString('hex');
 function mcpToken(userId, version) {
   return mcpTokenFor(userId, version, MCP_SECRET);
 }
@@ -888,7 +888,7 @@ async function handleRequest(req, res) {
     if (!enforceRateLimit(req, res, RATE_LIMITERS.authCallback)) return;
     if (!AUTH_URL) return sendError(res, 503, 'auth_config', 'Nhost Auth non configurato.');
     if (!isGraphQLMode()) return sendError(res, 503, 'graphql', 'Nhost GraphQL non configurato: autenticazione disattivata.');
-    if (process.env.NODE_ENV === 'production' && !encryptionStatus().configured) return sendError(res, 503, 'encryption', 'TOKEN_ENCRYPTION_KEY_OVERRIDE o TOKEN_ENCRYPTION_KEY valida obbligatoria in produzione.');
+    if (process.env.NODE_ENV === 'production' && !encryptionStatus().configured) return sendError(res, 503, 'encryption', 'TOKEN_ENCRYPTION_KEY valida obbligatoria in produzione.');
     const body = await readJson(req, 16 * 1024);
     const code = typeof body.code === 'string' ? body.code : '';
     const codeVerifier = typeof body.codeVerifier === 'string' ? body.codeVerifier : '';
