@@ -146,6 +146,31 @@ test('mese vuoto: valori assenti restano null o non disponibili, niente stime', 
   assert.deepEqual(monthWeightSummary({}, '2026-12-01', '2026-12-31'), { latest: null, averageKg: null, days: 0 });
 });
 
+test('carico del mese per sport: stessa logica settimanale, Altro e carichi mancanti', () => {
+  const sportState = {
+    intervals: {
+      events: [
+        { id: 'e1', date: '2026-12-02', name: 'Soglia', sportGroup: 'Bici', load: 100, movingMin: 60 },
+        { id: 'e2', date: '2026-12-04', name: 'Corsa', sportGroup: 'Corsa', load: 50, movingMin: 30 }
+      ],
+      activities: [
+        { id: 'a1', date: '2026-12-02', name: 'Soglia', sportGroup: 'Bici', load: 90, movingMin: 60 },
+        { id: 'a2', date: '2026-12-06', name: 'Extra', load: 30, movingMin: 30 },
+        { id: 'a3', date: '2026-12-07', name: 'Senza carico', load: null, movingMin: 20 },
+        { id: 'a4', date: '2026-11-30', name: 'Fuori mese', sportGroup: 'Bici', load: 200, movingMin: 60 }
+      ]
+    }
+  };
+  const out = buildMonthSummary({ state: sportState, month: '2026-12', today: '2026-12-20' });
+  assert.deepEqual(out.sportLoad, [
+    { sport: 'Bici', plannedSessions: 1, completedSessions: 1, plannedLoad: 100, actualLoad: 90, plannedMissing: 0, actualMissing: 0 },
+    { sport: 'Corsa', plannedSessions: 1, completedSessions: 0, plannedLoad: 50, actualLoad: 0, plannedMissing: 0, actualMissing: 0 },
+    { sport: 'Altro', plannedSessions: 0, completedSessions: 2, plannedLoad: 0, actualLoad: null, plannedMissing: 0, actualMissing: 1 }
+  ]);
+  const empty = buildMonthSummary({ state: { intervals: { events: [], activities: [] } }, month: '2026-12', today: '2026-12-20' });
+  assert.deepEqual(empty.sportLoad, []);
+});
+
 test('nota del mese: legata alla chiave AAAA-MM, testo normalizzato e data salvata', () => {
   const withNotes = {
     ...state,

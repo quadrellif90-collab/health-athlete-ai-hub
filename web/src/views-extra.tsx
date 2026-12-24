@@ -1642,6 +1642,18 @@ export function MonthReviewPage({ onBack, state, save, toast }: { onBack: () => 
   const weight = data?.weight || {};
   const nutrition = data?.nutrition || {};
   const weeks: Any[] = Array.isArray(data?.weeks) ? data.weeks : [];
+  const sportLoad: Any[] = Array.isArray(data?.sportLoad) ? data.sportLoad : [];
+  const sportLoadText = (value: any) => value == null ? 'non disponibile' : fmt(value);
+  const maxSportLoad = Math.max(...sportLoad.flatMap((group: Any) => [
+    group?.plannedLoad == null ? 0 : Number(group.plannedLoad) || 0,
+    group?.actualLoad == null ? 0 : Number(group.actualLoad) || 0
+  ]), 0);
+  const sportBarWidth = (value: any) => {
+    if (value == null) return '0%';
+    const amount = Number(value);
+    if (!Number.isFinite(amount) || amount <= 0 || maxSportLoad <= 0) return '0%';
+    return `${Math.max(6, Math.min(100, (amount / maxSportLoad) * 100))}%`;
+  };
   const hardest: Any[] = Array.isArray(data?.hardest) ? data.hardest : [];
   const notes: Any[] = Array.isArray(data?.notes) ? data.notes : [];
   const previousMonthData = data?.previous || null;
@@ -1807,6 +1819,33 @@ export function MonthReviewPage({ onBack, state, save, toast }: { onBack: () => 
             <p className="week-load-trend-legend"><span className="legend-item planned">pianificato</span><span className="legend-item actual">svolto</span></p>
           </>}
           <p className="hint">Periodi di sette giorni dall’inizio del mese, ultimo tagliato a fine mese. Solo carichi registrati.</p>
+        </article>
+
+        <article className="card month-sport-card">
+          <div className="card-head"><span className="kicker">Carico del mese per sport</span><span className="mini">Pianificato vs svolto</span></div>
+          {!sportLoad.length ? <p className="empty-mini">Nessuna sessione pianificata o svolta nel mese: carico per sport non disponibile.</p> : <>
+            <ul className="month-sport-list" aria-label="Carico del mese per sport">
+              {sportLoad.map((group: Any) => {
+                const plannedText = sportLoadText(group.plannedLoad);
+                const actualText = sportLoadText(group.actualLoad);
+                return <li key={group.sport} aria-label={`${group.sport}: carico pianificato ${plannedText}, carico svolto ${actualText}`}>
+                  <span className="month-sport-head" aria-hidden="true">
+                    <strong className="month-sport-name">{group.sport}</strong>
+                    <span className="month-sport-values">
+                      <span>Pian. <strong className={group.plannedLoad == null ? 'missing' : ''}>{plannedText}</strong></span>
+                      <span>Svolto <strong className={group.actualLoad == null ? 'missing' : ''}>{actualText}</strong></span>
+                    </span>
+                  </span>
+                  <span className="month-sport-tracks" aria-hidden="true">
+                    <span className="month-sport-track"><span className="month-sport-fill planned" style={{ width: sportBarWidth(group.plannedLoad) }} /></span>
+                    <span className="month-sport-track"><span className="month-sport-fill actual" style={{ width: sportBarWidth(group.actualLoad) }} /></span>
+                  </span>
+                </li>;
+              })}
+            </ul>
+            <p className="week-load-trend-legend"><span className="legend-item planned">pianificato</span><span className="legend-item actual">svolto</span></p>
+          </>}
+          <p className="hint">Solo carichi registrati; sport mancante in «Altro». Carico mancante = non disponibile.</p>
         </article>
 
         <article className="card">

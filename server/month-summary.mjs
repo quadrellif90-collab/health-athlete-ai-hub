@@ -3,7 +3,7 @@
 // calendario. Solo dati registrati; valori mancanti restano null, mai stimati.
 
 import { weekPlanVsActual } from './planning.mjs';
-import { recoverySummary, completedSessions, sportLabel } from './week-insights.mjs';
+import { recoverySummary, completedSessions, sportLabel, weekSportLoad } from './week-insights.mjs';
 import { adherenceRange } from './fueling.mjs';
 
 const pad = (value) => String(value).padStart(2, '0');
@@ -118,8 +118,8 @@ function hardestSessions(activities) {
 
 /**
  * Riepilogo del mese: carico pianificato/svolto e sessioni con la stessa
- * logica del confronto settimanale, recupero, peso, aderenza alimentare,
- * sedute più dure e note salvate nel mese.
+ * logica del confronto settimanale, carico per sport, recupero, peso,
+ * aderenza alimentare, sedute più dure e note salvate nel mese.
  */
 export function buildMonthSummary({ state, month, today, weekNotes = {}, analysisNotes = {} } = {}) {
   const range = monthRange(month);
@@ -174,6 +174,7 @@ export function buildMonthSummary({ state, month, today, weekNotes = {}, analysi
       completedSessions: completedSessions(comparison)
     },
     weeks,
+    sportLoad: weekSportLoad(comparison) || [],
     recovery,
     weight,
     nutrition,
