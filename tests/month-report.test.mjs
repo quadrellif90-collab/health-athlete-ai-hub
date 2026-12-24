@@ -23,7 +23,8 @@ const report = {
   notes: [
     { kind: 'analysis', date: '2026-12-02', name: 'Soglia', text: '=Nota analisi' },
     { kind: 'week', date: '2026-12-07', text: 'Settimana solida' }
-  ]
+  ],
+  monthNote: { text: '=Mese "forte"', savedAt: '2026-12-24T10:00:00.000Z' }
 };
 
 test('CSV del mese: riepilogo, settimane, sedute e note con protezione formule', () => {
@@ -37,8 +38,16 @@ test('CSV del mese: riepilogo, settimane, sedute e note con protezione formule',
   assert.ok(lines.includes('record_type,date,name,sport,load,duration_min'));
   assert.ok(lines.includes('"seduta","2026-12-22","\'=Ultra, ""lungo""","Bici",160,180'));
   assert.ok(lines.includes('record_type,date,kind,label,note'));
+  assert.ok(lines.includes('"nota","2026-12-24","mese","","\'=Mese ""forte"""'));
   assert.ok(lines.includes('"nota","2026-12-02","analisi","Soglia","\'=Nota analisi"'));
   assert.ok(lines.includes('"nota","2026-12-07","settimana","","Settimana solida"'));
+});
+
+test('CSV del mese con la sola nota del mese include la sezione note', () => {
+  const lines = monthReportCsv({ month: '2026-12', monthNote: { text: 'Mese ok', savedAt: '2026-12-24T10:00:00.000Z' } }).split('\n');
+  assert.ok(lines.includes('record_type,date,kind,label,note'));
+  assert.ok(lines.includes('"nota","2026-12-24","mese","","Mese ok"'));
+  assert.ok(!lines.join('\n').includes('record_type,week_start'));
 });
 
 test('CSV del mese senza dati resta un riepilogo con celle vuote', () => {

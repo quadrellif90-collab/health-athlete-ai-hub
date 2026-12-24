@@ -60,6 +60,13 @@ test('validazione client allineata allo schema del server', () => {
     { preferences: { weeklySessionGoal: 1.5 } },
     { preferences: { weeklySessionGoal: 7 } },
     { nutrition: { '2026-01-01': { meals: Array.from({ length: 51 }, () => ({})) } } },
+    { monthNotes: { '2026-12': { text: 'Mese ok', savedAt: '2026-12-24T10:00:00.000Z' } } },
+    { monthNotes: [] },
+    { monthNotes: { '2026-13': { text: 'Mese', savedAt: '2026-12-24T10:00:00.000Z' } } },
+    { monthNotes: { '2026-12': 'nota' } },
+    { monthNotes: { '2026-12': { text: '   ', savedAt: '2026-12-24T10:00:00.000Z' } } },
+    { monthNotes: { '2026-12': { text: 'x'.repeat(2001), savedAt: '2026-12-24T10:00:00.000Z' } } },
+    { monthNotes: { '2026-12': { text: 'Mese', savedAt: 'non-data' } } },
     { profile: { name: 'Ok' }, extra: 'legacy' }
   ];
   for (const input of cases) {

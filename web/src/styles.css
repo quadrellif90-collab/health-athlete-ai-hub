@@ -672,6 +672,9 @@ tr.beaten td { background: rgba(var(--moss-rgb), 0.06); }
 .month-compare-delta { font-size: 11px; font-weight: 600; color: var(--moss); }
 .month-compare-delta.missing { font-weight: 500; color: var(--muted); }
 .month-export-row { justify-content: space-between; margin-top: 12px; }
+.month-note { margin-top: 12px; }
+.month-note-saved { margin-top: 4px; }
+.month-note-error { color: var(--danger); }
 .week-tag { display: flex; flex-wrap: wrap; gap: 5px; justify-content: center; align-items: center; margin-top: 4px; }
 .week-tag-chip { border: 1px solid var(--line); border-radius: 999px; min-height: 44px; padding: 3px 10px; font-size: 10px; font-weight: 600; background: var(--paper); color: var(--muted); }
 .week-tag-chip.active { background: var(--moss); border-color: var(--moss); color: var(--on-accent); }

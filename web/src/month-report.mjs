@@ -91,9 +91,18 @@ export function monthReportCsv(data) {
     }
   }
 
+  const monthNote = data?.monthNote && typeof data.monthNote.text === 'string' && data.monthNote.text.trim()
+    ? data.monthNote
+    : null;
   const notes = Array.isArray(data?.notes) ? data.notes : [];
-  if (notes.length) {
+  if (monthNote || notes.length) {
     lines.push('', NOTE_COLUMNS.join(','));
+    if (monthNote) {
+      const savedDate = typeof monthNote.savedAt === 'string' && /^\d{4}-\d{2}-\d{2}/.test(monthNote.savedAt)
+        ? monthNote.savedAt.slice(0, 10)
+        : '';
+      lines.push(csvRow(['nota', savedDate, 'mese', '', monthNote.text.trim()]));
+    }
     for (const note of notes) {
       const kind = note?.kind === 'week' ? 'settimana' : 'analisi';
       const label = note?.kind === 'week' ? '' : (note?.name ?? '');

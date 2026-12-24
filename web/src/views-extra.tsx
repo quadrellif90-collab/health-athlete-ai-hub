@@ -1516,8 +1516,80 @@ function weekRangeShortLabel(from: string, to: string) {
   return first === last ? `${first}` : `${first}–${last}`;
 }
 
-/** Riepilogo del mese: stessi dati e logica della revisione settimanale, sola lettura. */
-export function MonthReviewPage({ onBack, toast }: { onBack: () => void; toast: (message: string) => void }) {
+function monthNoteSavedLabel(savedAt: string) {
+  try {
+    const date = new Date(savedAt);
+    if (Number.isNaN(date.getTime())) return '';
+    return new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(date);
+  } catch { return ''; }
+}
+
+/** Nota del mese legata all’account e alla chiave AAAA-MM, salvata nello stato utente. */
+function MonthNoteEditor({ month, note, state, save, onSaved, toast }: { month: string; note: Any; state: Any; save: (s: Any) => Promise<void>; onSaved: (note: Any) => void; toast: (message: string) => void }) {
+  const savedText = typeof note?.text === 'string' ? note.text : '';
+  const savedAt = typeof note?.savedAt === 'string' ? note.savedAt : '';
+  const savedLabel = savedAt ? monthNoteSavedLabel(savedAt) : '';
+  const [draft, setDraft] = useState(savedText);
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  useEffect(() => { setDraft(savedText); setError(''); }, [month, savedText]);
+
+  function currentMonthNotes() {
+    return state?.monthNotes && typeof state.monthNotes === 'object' && !Array.isArray(state.monthNotes) ? state.monthNotes : {};
+  }
+
+  async function saveNote() {
+    const text = draft.trim();
+    if (!text) { setError('La nota del mese non può essere vuota.'); return; }
+    if (text.length > 2000) { setError('La nota del mese supera i 2000 caratteri.'); return; }
+    setBusy('save');
+    setError('');
+    const savedAtNext = new Date().toISOString();
+    try {
+      await save({ ...(state || {}), monthNotes: { ...currentMonthNotes(), [month]: { text, savedAt: savedAtNext } } });
+      const saved = { text, savedAt: savedAtNext };
+      setDraft(text);
+      onSaved(saved);
+      toast('Nota del mese salvata');
+    } catch (e: any) {
+      const message = e?.message || 'Nota del mese non salvata: riprova.';
+      setError(message);
+      toast(message);
+    } finally { setBusy(''); }
+  }
+
+  async function removeNote() {
+    setBusy('remove');
+    setError('');
+    try {
+      const monthNotes = { ...currentMonthNotes() };
+      delete monthNotes[month];
+      await save({ ...(state || {}), monthNotes });
+      setDraft('');
+      onSaved(null);
+      toast('Nota del mese rimossa');
+    } catch (e: any) {
+      const message = e?.message || 'Nota del mese non rimossa: riprova.';
+      setError(message);
+      toast(message);
+    } finally { setBusy(''); }
+  }
+
+  const inputId = `month-note-${month.replace(/[^0-9]/g, '')}`;
+  return <section className="week-note month-note" aria-label="Nota del mese" aria-busy={!!busy}>
+    <label htmlFor={inputId}>Nota del mese<textarea id={inputId} value={draft} maxLength={2000} rows={3} placeholder="Com’è andato questo mese…" onChange={(event) => { setDraft(event.target.value); if (error) setError(''); }} disabled={!!busy} /></label>
+    {savedText ? <p className="mini month-note-saved">{savedLabel ? `Nota salvata il ${savedLabel}.` : 'Data di salvataggio non disponibile.'}</p> : null}
+    {error ? <p className="hint month-note-error" role="alert">{error}</p> : null}
+    <div className="row">
+      <span className="mini">{draft.length}/2000</span>
+      <button className="btn small" type="button" onClick={saveNote} disabled={!!busy || !draft.trim() || draft.trim() === savedText}>{busy === 'save' ? 'Salvo…' : 'Salva nota'}</button>
+      {savedText ? <button className="btn small" type="button" onClick={removeNote} disabled={!!busy}>{busy === 'remove' ? 'Rimuovo…' : 'Rimuovi nota'}</button> : null}
+    </div>
+  </section>;
+}
+
+/** Riepilogo del mese: stessi dati e logica della revisione settimanale. */
+export function MonthReviewPage({ onBack, state, save, toast }: { onBack: () => void; state: Any; save: (s: Any) => Promise<void>; toast: (message: string) => void }) {
   const currentMonth = todayStr().slice(0, 7);
   const [month, setMonth] = useState(currentMonth);
   const [data, setData] = useState<Any>(null);
@@ -1751,7 +1823,7 @@ export function MonthReviewPage({ onBack, toast }: { onBack: () => void; toast: 
         </article>
 
         <article className="card month-notes">
-          <div className="card-head"><span className="kicker">Note del mese</span><span className="mini">{notes.length}</span></div>
+          <div className="card-head"><span className="kicker">Note del mese</span><span className="mini">{notes.length + (data?.monthNote?.text ? 1 : 0)}</span></div>
           {notes.length ? notes.map((note: Any, index: number) => (
             <div className="meal" key={`${note.kind}-${note.date}-${index}`}>
               <div>
@@ -1759,8 +1831,17 @@ export function MonthReviewPage({ onBack, toast }: { onBack: () => void; toast: 
                 <span>{note.text}</span>
               </div>
             </div>
-          )) : <p className="empty-mini">Nessuna nota salvata nel mese.</p>}
-          <p className="hint">Note settimanali e note delle analisi già salvate; qui sono in sola lettura.</p>
+          )) : <p className="empty-mini">Nessuna nota settimanale o di analisi nel mese.</p>}
+          <p className="hint">Note settimanali e note delle analisi già salvate, in sola lettura. La nota del mese è salvata sul tuo account.</p>
+          <MonthNoteEditor
+            key={data.month}
+            month={data.month}
+            note={data.monthNote || null}
+            state={state}
+            save={save}
+            toast={toast}
+            onSaved={(monthNote: Any) => setData((current: Any) => (current ? { ...current, monthNote } : current))}
+          />
           <div className="row month-export-row">
             <button className="btn primary" type="button" onClick={exportCsv} disabled={exporting || loading}>{exporting ? 'Preparo il CSV…' : 'Esporta CSV'}</button>
             <span className="mini">Riepilogo, settimane, sedute e note</span>

@@ -23,6 +23,8 @@ const MAX_NUTRITION_DAYS = 1500;
 const MAX_MEALS_PER_DAY = 50;
 const MAX_MEASUREMENTS = 2000;
 const MAX_RULES_CHARS = 20000;
+const MAX_MONTH_NOTES = 600;
+const MAX_MONTH_NOTE_CHARS = 2000;
 const WEEKLY_SESSION_GOAL_MAX = 21;
 const STATE_KEYS = ['profile', 'diet', 'rules', 'nutrition', 'body', 'foods', 'recipes', 'savedMeals', 'checkins', 'preferences', 'workouts', 'analyses', 'gear', 'strength', 'races', 'focuses', 'availability', 'coach', 'records', 'intervals'];
 const WRAPPER_KEYS = ['exportedAt', 'user', 'connections', 'aiProviders', 'links', 'teams'];
@@ -132,6 +134,24 @@ export function validateBackupState(input, current) {
     }
     if (out.coach.customRules !== undefined && !Array.isArray(out.coach.customRules)) {
       return fail('Stato non valido: coach.customRules deve essere un elenco.');
+    }
+  }
+
+  if (out.monthNotes !== undefined) {
+    if (!isPlainObject(out.monthNotes)) return fail('Stato non valido: monthNotes deve essere un oggetto.');
+    const notes = Object.entries(out.monthNotes);
+    if (notes.length > MAX_MONTH_NOTES) {
+      return fail(`Stato non valido: monthNotes supera il limite di ${MAX_MONTH_NOTES} mesi.`);
+    }
+    for (const [month, entry] of notes) {
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return fail('Stato non valido: monthNotes deve usare mesi AAAA-MM.');
+      if (!isPlainObject(entry)) return fail('Stato non valido: ogni nota mensile deve essere un oggetto.');
+      if (typeof entry.text !== 'string' || entry.text.trim().length < 1 || entry.text.trim().length > MAX_MONTH_NOTE_CHARS) {
+        return fail(`Stato non valido: la nota del mese deve contenere da 1 a ${MAX_MONTH_NOTE_CHARS} caratteri.`);
+      }
+      if (typeof entry.savedAt !== 'string' || Number.isNaN(Date.parse(entry.savedAt))) {
+        return fail('Stato non valido: savedAt della nota mensile non valido.');
+      }
     }
   }
 

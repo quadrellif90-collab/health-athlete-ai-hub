@@ -528,7 +528,7 @@ function TrainingView({ state, save, toast, refresh }: { state: Any; save: (s: A
         </article>
       </div>}
       {sub === 'revisione' && (reviewMonthOpen
-        ? <MonthReviewPage onBack={() => { setReviewMonthOpen(false); scrollShellToTop(document, window); }} toast={toast} />
+        ? <MonthReviewPage state={state} save={save} onBack={() => { setReviewMonthOpen(false); scrollShellToTop(document, window); }} toast={toast} />
         : <WeekReviewPage state={state} save={save} toast={toast} defaultFrom={reviewFrom || undefined} compareFrom={reviewCompareFrom || undefined} currentPeriodStart={reviewCurrentFrom || todayStr()} onFromChange={setReviewFrom} onOpenAnalysis={openAnalysis} onOpenMonth={() => { setReviewMonthOpen(true); scrollShellToTop(document, window); }} />)}
       {sub === 'archivio' && <WeekArchivePanel
         toast={toast}

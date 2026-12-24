@@ -142,5 +142,25 @@ test('mese vuoto: valori assenti restano null o non disponibili, niente stime', 
   assert.deepEqual(out.hardest, []);
   assert.deepEqual(out.notes, []);
   assert.equal(buildMonthSummary({ state: {}, month: 'bad', today: '2026-12-24' }), null);
+  assert.equal(buildMonthSummary({ state: {}, month: '2026-11', today: '2026-12-24' }).monthNote, null);
   assert.deepEqual(monthWeightSummary({}, '2026-12-01', '2026-12-31'), { latest: null, averageKg: null, days: 0 });
+});
+
+test('nota del mese: legata alla chiave AAAA-MM, testo normalizzato e data salvata', () => {
+  const withNotes = {
+    ...state,
+    monthNotes: {
+      '2026-12': { text: '  Mese solido  ', savedAt: '2026-12-24T09:30:00.000Z' },
+      '2026-11': { text: 'Novembre ok', savedAt: '2026-12-01T08:00:00.000Z' },
+      '2026-10': { text: '   ', savedAt: '2026-11-01T08:00:00.000Z' },
+      '2026-09': { text: 'Senza data', savedAt: 'non-data' }
+    }
+  };
+  const dec = buildMonthSummary({ state: withNotes, month: '2026-12', today: '2026-12-20' });
+  assert.deepEqual(dec.monthNote, { text: 'Mese solido', savedAt: '2026-12-24T09:30:00.000Z' });
+  const nov = buildMonthSummary({ state: withNotes, month: '2026-11', today: '2026-12-20' });
+  assert.deepEqual(nov.monthNote, { text: 'Novembre ok', savedAt: '2026-12-01T08:00:00.000Z' });
+  assert.equal(buildMonthSummary({ state: withNotes, month: '2026-10', today: '2026-12-20' }).monthNote, null);
+  assert.deepEqual(buildMonthSummary({ state: withNotes, month: '2026-09', today: '2026-12-20' }).monthNote, { text: 'Senza data', savedAt: null });
+  assert.equal(buildMonthSummary({ state, month: '2026-12', today: '2026-12-20' }).monthNote, null);
 });

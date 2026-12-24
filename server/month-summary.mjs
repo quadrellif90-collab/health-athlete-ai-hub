@@ -78,6 +78,14 @@ export function monthWeightSummary(state, from, to) {
   };
 }
 
+function monthNoteEntry(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const text = typeof value.text === 'string' ? value.text.trim() : '';
+  if (!text || text.length > 2000) return null;
+  const savedAt = typeof value.savedAt === 'string' && !Number.isNaN(Date.parse(value.savedAt)) ? value.savedAt : null;
+  return { text, savedAt };
+}
+
 function monthNotes(activities, weekNotes, analysisNotes, from, to) {
   const notes = [];
   for (const [period, text] of Object.entries(weekNotes && typeof weekNotes === 'object' ? weekNotes : {})) {
@@ -152,6 +160,7 @@ export function buildMonthSummary({ state, month, today, weekNotes = {}, analysi
     loggedDays: 0, of: 0, avgKcal: null, proteinTarget: null, proteinDaysHit: null, avgWaterMl: null, source: 'diario utente'
   };
   const monthActivities = activities.filter((activity) => validDate(activity?.date) && activity.date >= range.from && activity.date <= range.to);
+  const savedMonthNotes = st.monthNotes && typeof st.monthNotes === 'object' && !Array.isArray(st.monthNotes) ? st.monthNotes : {};
   return {
     month: range.month,
     from: range.from,
@@ -169,6 +178,7 @@ export function buildMonthSummary({ state, month, today, weekNotes = {}, analysi
     weight,
     nutrition,
     hardest: hardestSessions(monthActivities),
-    notes: monthNotes(monthActivities, weekNotes, analysisNotes, range.from, range.to)
+    notes: monthNotes(monthActivities, weekNotes, analysisNotes, range.from, range.to),
+    monthNote: monthNoteEntry(savedMonthNotes[range.month])
   };
 }
