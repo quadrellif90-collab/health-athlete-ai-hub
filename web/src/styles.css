@@ -688,6 +688,11 @@ tr.beaten td { background: rgba(var(--moss-rgb), 0.06); }
 .month-sport-fill { display: block; height: 100%; border-radius: inherit; }
 .month-sport-fill.planned { background: rgba(var(--ink-rgb), 0.24); }
 .month-sport-fill.actual { background: var(--moss); }
+.month-sport-compare-list li { gap: 4px; }
+.month-sport-compare-metrics { display: flex; flex-direction: column; gap: 5px; min-width: 0; padding-top: 6px; border-top: 1px solid var(--line); }
+.month-sport-compare-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-width: 0; font-size: 11px; }
+.month-sport-compare-kind { font-weight: 600; color: var(--ink); }
+.month-sport-compare-row .month-compare-values { min-width: 0; }
 .week-tag { display: flex; flex-wrap: wrap; gap: 5px; justify-content: center; align-items: center; margin-top: 4px; }
 .week-tag-chip { border: 1px solid var(--line); border-radius: 999px; min-height: 44px; padding: 3px 10px; font-size: 10px; font-weight: 600; background: var(--paper); color: var(--muted); }
 .week-tag-chip.active { background: var(--moss); border-color: var(--moss); color: var(--on-accent); }

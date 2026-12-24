@@ -642,6 +642,15 @@ test('HTTP demo: push — stato senza chiavi VAPID, iscrizione per dispositivo e
   assert.equal((await unsub.json()).subscriptions, 0);
 });
 
+test('HTTP demo: GET /api/plan/month espone il carico per sport anche del mese precedente', async () => {
+  const auth = { Authorization: 'Bearer demo:athlete' };
+  const res = await fetch(`${base}/api/plan/month`, { headers: auth });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.ok(Array.isArray(body.month.sportLoad));
+  assert.ok(body.previous && Array.isArray(body.previous.sportLoad));
+});
+
 test('HTTP demo: SIGTERM chiude il processo con exit 0 (deploy senza tagli)', async () => {
   const port = await freePort();
   const env = { ...process.env, NODE_ENV: 'development', DEMO_MODE: 'true', PORT: String(port) };

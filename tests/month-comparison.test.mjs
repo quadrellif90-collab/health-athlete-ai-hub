@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { monthComparison } from '../web/src/month-comparison.mjs';
+import { monthComparison, monthSportComparison } from '../web/src/month-comparison.mjs';
 
 const current = {
   month: '2026-12',
@@ -71,4 +71,72 @@ test('confronto mese: mese precedente assente o precedente a zero', () => {
   const load = out.rows.find((row) => row.key === 'actualLoad');
   assert.equal(load.delta, 1529);
   assert.equal(load.percentChange, null);
+});
+
+test('confronto per sport: carichi affiancati, Altro e differenza solo se presenti in entrambi i mesi', () => {
+  const cur = {
+    month: '2026-12',
+    sportLoad: [
+      { sport: 'Bici', plannedLoad: 200, actualLoad: 180 },
+      { sport: 'Corsa', plannedLoad: null, actualLoad: 40 },
+      { sport: '  ', plannedLoad: 10, actualLoad: null }
+    ]
+  };
+  const prev = {
+    month: '2026-11',
+    sportLoad: [
+      { sport: 'Bici', plannedLoad: 150, actualLoad: 160 },
+      { sport: 'Corsa', plannedLoad: 30, actualLoad: 20 },
+      { sport: 'Nuoto', plannedLoad: 25, actualLoad: 25 },
+      { plannedLoad: 20, actualLoad: 5 }
+    ]
+  };
+  const out = monthSportComparison(cur, prev);
+  assert.equal(out.available, true);
+  const bySport = Object.fromEntries(out.rows.map((row) => [row.sport, row]));
+  assert.deepEqual(Object.keys(bySport).sort(), ['Altro', 'Bici', 'Corsa', 'Nuoto']);
+  assert.deepEqual(bySport.Bici, {
+    sport: 'Bici',
+    current: { plannedLoad: 200, actualLoad: 180 },
+    previous: { plannedLoad: 150, actualLoad: 160 },
+    plannedDelta: 50,
+    actualDelta: 20
+  });
+  assert.deepEqual(bySport.Corsa, {
+    sport: 'Corsa',
+    current: { plannedLoad: null, actualLoad: 40 },
+    previous: { plannedLoad: 30, actualLoad: 20 },
+    plannedDelta: null,
+    actualDelta: 20
+  });
+  assert.deepEqual(bySport.Nuoto, {
+    sport: 'Nuoto',
+    current: { plannedLoad: null, actualLoad: null },
+    previous: { plannedLoad: 25, actualLoad: 25 },
+    plannedDelta: null,
+    actualDelta: null
+  });
+  assert.deepEqual(bySport.Altro, {
+    sport: 'Altro',
+    current: { plannedLoad: 10, actualLoad: null },
+    previous: { plannedLoad: 20, actualLoad: 5 },
+    plannedDelta: -10,
+    actualDelta: null
+  });
+});
+
+test('confronto per sport: mese precedente assente o senza sport resta non disponibile', () => {
+  const current = { month: '2026-12', sportLoad: [{ sport: 'Bici', plannedLoad: 0, actualLoad: 0 }] };
+  const none = monthSportComparison(current, null);
+  assert.equal(none.available, false);
+  assert.deepEqual(none.rows, [{
+    sport: 'Bici',
+    current: { plannedLoad: 0, actualLoad: 0 },
+    previous: { plannedLoad: null, actualLoad: null },
+    plannedDelta: null,
+    actualDelta: null
+  }]);
+  const empty = monthSportComparison({ month: '2026-12', sportLoad: [] }, { month: '2026-11', sportLoad: [] });
+  assert.equal(empty.available, true);
+  assert.deepEqual(empty.rows, []);
 });

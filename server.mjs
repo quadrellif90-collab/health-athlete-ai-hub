@@ -1707,6 +1707,7 @@ async function handleAuthed(req, res, url, p, method, user) {
       from: previousFull.from,
       to: previousFull.to,
       summary: previousFull.summary,
+      sportLoad: previousFull.sportLoad,
       recovery: previousFull.recovery,
       weight: previousFull.weight,
       nutrition: previousFull.nutrition

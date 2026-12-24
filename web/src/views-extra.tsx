@@ -14,7 +14,7 @@ import { alignedWeekStart, weekAlignment } from './week-alignment.mjs';
 import { filterWeekSessions, weekSportOptions } from './week-session-filters.mjs';
 import { monthReportCsv } from './month-report.mjs';
 import { monthTitle, shiftMonth } from './month-navigation.mjs';
-import { monthComparison } from './month-comparison.mjs';
+import { monthComparison, monthSportComparison } from './month-comparison.mjs';
 import { pad, todayStr, fmt, dateIt, fullDateIt, archivePeriodLabel, clock, categoryLabel, sportTypeLabel, workoutTargetText, comparisonMeasure, comparisonPace, comparisonOptional, csvCell, comparisonCsv } from './views-format.mjs';
 
 type Any = Record<string, any>;
@@ -1658,6 +1658,10 @@ export function MonthReviewPage({ onBack, state, save, toast }: { onBack: () => 
   const notes: Any[] = Array.isArray(data?.notes) ? data.notes : [];
   const previousMonthData = data?.previous || null;
   const monthCompare = monthComparison(data, previousMonthData);
+  const sportCompare = monthSportComparison(data, previousMonthData);
+  const sportDeltaText = (value: any) => value == null || !Number.isFinite(Number(value))
+    ? 'non disponibile'
+    : `${Number(value) > 0 ? '+' : ''}${fmt(value)}`;
   const compareValueText = (row: Any, value: number | null) => {
     if (value == null) return 'non disponibile';
     const suffix = row.unit === '%' ? '%' : row.unit ? ` ${row.unit}` : '';
@@ -1846,6 +1850,47 @@ export function MonthReviewPage({ onBack, state, save, toast }: { onBack: () => 
             <p className="week-load-trend-legend"><span className="legend-item planned">pianificato</span><span className="legend-item actual">svolto</span></p>
           </>}
           <p className="hint">Solo carichi registrati; sport mancante in «Altro». Carico mancante = non disponibile.</p>
+        </article>
+
+        <article className="card month-sport-card month-sport-compare">
+          <div className="card-head"><span className="kicker">Confronto per sport con il mese precedente</span><span className="mini">Solo lettura</span></div>
+          {previousMonthData?.month
+            ? <p className="mini month-compare-head">{monthTitle(previousMonthData.month)} → {monthTitle(data.month)}</p>
+            : <p className="mini month-compare-head">Mese precedente non disponibile</p>}
+          {!sportCompare.rows.length
+            ? <p className="empty-mini">Nessuna sessione pianificata o svolta nei due mesi: confronto per sport non disponibile.</p>
+            : <ul className="month-sport-list month-sport-compare-list" aria-label="Confronto del carico per sport con il mese precedente">
+              {sportCompare.rows.map((row: Any) => {
+                const curPlanned = sportLoadText(row.current.plannedLoad);
+                const curActual = sportLoadText(row.current.actualLoad);
+                const prevPlanned = sportLoadText(row.previous.plannedLoad);
+                const prevActual = sportLoadText(row.previous.actualLoad);
+                const plannedDelta = sportDeltaText(row.plannedDelta);
+                const actualDelta = sportDeltaText(row.actualDelta);
+                return <li key={row.sport} aria-label={`${row.sport}: questo mese carico pianificato ${curPlanned}, svolto ${curActual}; mese precedente pianificato ${prevPlanned}, svolto ${prevActual}; differenza pianificato ${plannedDelta}, differenza svolto ${actualDelta}`}>
+                  <span className="month-sport-head" aria-hidden="true"><strong className="month-sport-name">{row.sport}</strong></span>
+                  <span className="month-sport-compare-metrics" aria-hidden="true">
+                    <span className="month-sport-compare-row">
+                      <span className="month-sport-compare-kind">Svolto</span>
+                      <span className="month-compare-values">
+                        <span><span className="month-compare-tag">Questo mese</span> <strong className={row.current.actualLoad == null ? 'missing' : ''}>{curActual}</strong></span>
+                        <span><span className="month-compare-tag">Precedente</span> <strong className={row.previous.actualLoad == null ? 'missing' : ''}>{prevActual}</strong></span>
+                      </span>
+                      <span className={`month-compare-delta${row.actualDelta == null ? ' missing' : ''}`}>Differenza {actualDelta}</span>
+                    </span>
+                    <span className="month-sport-compare-row">
+                      <span className="month-sport-compare-kind">Pianificato</span>
+                      <span className="month-compare-values">
+                        <span><span className="month-compare-tag">Questo mese</span> <strong className={row.current.plannedLoad == null ? 'missing' : ''}>{curPlanned}</strong></span>
+                        <span><span className="month-compare-tag">Precedente</span> <strong className={row.previous.plannedLoad == null ? 'missing' : ''}>{prevPlanned}</strong></span>
+                      </span>
+                      <span className={`month-compare-delta${row.plannedDelta == null ? ' missing' : ''}`}>Differenza {plannedDelta}</span>
+                    </span>
+                  </span>
+                </li>;
+              })}
+            </ul>}
+          <p className="hint">Solo carichi registrati; sport mancante in «Altro». Differenza calcolata solo quando il carico esiste in entrambi i mesi; altrimenti non disponibile.</p>
         </article>
 
         <article className="card">
