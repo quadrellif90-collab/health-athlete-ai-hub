@@ -32,6 +32,11 @@ Da qui le notifiche di errore a ogni esecuzione (lo schedule GitHub delle
   la ritarda di ore o finisce lunedì (non dipende più dall'ora del runner).
 - **Server**: `POST /api/cron` salta i job già eseguiti oggi dall'istanza e il
   cron in-process salta quelli fatti dal cron esterno (niente doppio sync).
+- **Recap mensile**: il cron in-process lo invia il primo del mese dalle 03:00
+  locali (il ping notturno sveglia Render), con recupero il giorno 2 fino alle
+  12:00 e chiave del mese precedente per non duplicarlo. `POST
+  /api/cron?monthly=1` permette di forzarlo anche da un workflow esterno, con
+  lo stesso segreto.
 - **Free**: solo GitHub Actions (già configurato) + Render Free; nessun servizio
   a pagamento.
 
