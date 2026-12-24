@@ -1533,7 +1533,7 @@ export function MonthReviewPage({ onBack, toast }: { onBack: () => void; toast: 
     try {
       const d = await api(`/api/plan/month?month=${encodeURIComponent(targetMonth)}`);
       if (!d?.month) throw new Error('Riepilogo mensile non disponibile.');
-      setData(d.month);
+      setData({ ...d.month, previous: d.previous ?? null });
     } catch (e: any) {
       const message = e?.message || 'Riepilogo mensile non disponibile.';
       setError(message);
