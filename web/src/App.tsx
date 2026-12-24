@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type ComponentType, type F
 import { installBannerMode, isIosSafari, isStandalone } from './pwa-install.mjs';
 import { pushEnvironment, pushLastText, subscribeOptions, subscriptionPayload } from './push.mjs';
 import { barcodeEnvironment, barcodeSupportMessage, cameraErrorMessage, createBarcodeDetector, pickBarcodeCode, rearCameraConstraints, stopCameraStream } from './barcode.mjs';
+import { parseBackupJson, validateBackupState, backupSummary } from './backup.mjs';
 import { scrollShellToTop, viewportAppHeight } from './shell-scroll.mjs';
 import { tabKeyTarget } from './nav.mjs';
 import { BottomNav, ProfileBack, ProfileHub } from './nav-bar';
@@ -1431,6 +1432,10 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
   const [pushSubscribed, setPushSubscribed] = useState(false);
   const [pushError, setPushError] = useState('');
   const [exporting, setExporting] = useState(false);
+  const [importPhase, setImportPhase] = useState('');
+  const [importError, setImportError] = useState('');
+  const [backupCandidate, setBackupCandidate] = useState<{ fileName: string; state: Any; summary: Any } | null>(null);
+  const backupInputRef = useRef<HTMLInputElement | null>(null);
   const [deleteConfirmation, setDeleteConfirmation] = useState('');
   const [deletingAccount, setDeletingAccount] = useState(false);
   const [deleteError, setDeleteError] = useState('');
@@ -1599,6 +1604,40 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
     } catch (err: any) { toast(err.message || 'Export non riuscito'); }
     finally { setExporting(false); }
   }
+  async function importBackup(input: HTMLInputElement) {
+    if (importPhase) return;
+    const file = input.files && input.files[0];
+    input.value = '';
+    if (!file) return;
+    setBackupCandidate(null); setImportError(''); setImportPhase('reading');
+    try {
+      const text = await file.text();
+      const parsed = parseBackupJson(text);
+      if (!parsed.ok) { setImportError(parsed.error); toast(parsed.error); return; }
+      const checked = validateBackupState(parsed.state, state);
+      if (!checked.ok) { setImportError(checked.error); toast(checked.error); return; }
+      setBackupCandidate({ fileName: file.name || 'backup.json', state: checked.state, summary: backupSummary(parsed.state, parsed.backup) });
+    } catch (err: any) {
+      const message = err?.message || 'File non leggibile: riprova.';
+      setImportError(message); toast(message);
+    } finally { setImportPhase(''); }
+  }
+  async function confirmImport() {
+    if (!backupCandidate || importPhase) return;
+    setImportPhase('saving'); setImportError('');
+    try {
+      const d = await api('/api/state', { method: 'PUT', body: JSON.stringify({ state: backupCandidate.state, stateVersion: getStateVersion() }) });
+      setBackupCandidate(null);
+      if (d?.state) setState(d.state);
+      await onRefresh();
+      toast('Backup ripristinato');
+    } catch (err: any) {
+      const message = err.status === 409
+        ? (err.message || 'I dati sono cambiati in un’altra sessione: ricarica la pagina e riprova.')
+        : (err.message || 'Importazione non riuscita: nessun dato è stato cambiato.');
+      setImportError(message); toast(message);
+    } finally { setImportPhase(''); }
+  }
   async function deleteAccount() {
     if (deleteConfirmation !== 'ELIMINA IL MIO ACCOUNT') return;
     if (!window.confirm('Cancellare definitivamente account e dati? L’operazione è irreversibile e non esiste un cestino da cui recuperarli.')) return;
@@ -1669,7 +1708,29 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
       <article className="card">
         <div className="card-head"><span className="kicker">I tuoi dati</span><span className="pill">export</span></div>
         <p className="hint">Scarica profilo, piano, attività, diario, note ed etichette in JSON. Token esclusi.</p>
-        <div className="row"><button className="btn" type="button" onClick={exportData} disabled={exporting}>{exporting ? 'Preparo il file…' : 'Esporta i dati'}</button><span className="mini">JSON · {todayStr()}</span></div>
+        <div className="row">
+          <button className="btn" type="button" onClick={exportData} disabled={exporting}>{exporting ? 'Preparo il file…' : 'Esporta i dati'}</button>
+          <button className="btn" type="button" onClick={() => backupInputRef.current?.click()} disabled={!!importPhase || exporting}>{importPhase === 'reading' ? 'Leggo il file…' : 'Importa backup'}</button>
+          <span className="mini">JSON · {todayStr()}</span>
+        </div>
+        <input ref={backupInputRef} type="file" accept="application/json,.json" style={{ display: 'none' }} tabIndex={-1} aria-hidden="true" onChange={(e) => { const input = e.currentTarget; void importBackup(input); }} />
+        {importError && <p className="hint" role="alert" style={{ color: 'var(--danger)' }}>{importError}</p>}
+        {backupCandidate && (
+          <div className="backup-preview">
+            <p className="mini"><strong>{backupCandidate.fileName}</strong></p>
+            <ul className="backup-summary" aria-label="Riepilogo backup da importare">
+              <li><span>Profilo</span><strong>{backupCandidate.summary.profile}</strong></li>
+              <li><span>Attività</span><strong>{backupCandidate.summary.activities}</strong></li>
+              <li><span>Piano</span><strong>{backupCandidate.summary.plan} sedute · {backupCandidate.summary.events} eventi</strong></li>
+              <li><span>Note</span><strong>{backupCandidate.summary.notes}</strong></li>
+            </ul>
+            <p className="hint">Confermando sostituisci profilo, piano, diario, misure e analisi con il backup. Attività, calendario e dati sincronizzati restano quelli attuali.</p>
+            <div className="row">
+              <button className="btn primary" type="button" onClick={() => { void confirmImport(); }} disabled={!!importPhase}>{importPhase === 'saving' ? 'Ripristino…' : 'Conferma ripristino'}</button>
+              <button className="btn" type="button" onClick={() => setBackupCandidate(null)} disabled={!!importPhase}>Annulla</button>
+            </div>
+          </div>
+        )}
         <div className="danger-zone">
           <div className="card-head"><span className="kicker">Cancella account</span><span className="pill">irreversibile</span></div>
           <p className="hint">Cancella profilo, dati, connessioni, token, link coach e squadre. Irreversibile: esporta prima. L’identità Google/Nhost resta.</p>
