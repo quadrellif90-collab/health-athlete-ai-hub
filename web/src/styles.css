@@ -956,7 +956,7 @@ table.data tbody tr:hover { background: rgba(var(--moss-rgb), 0.08); }
 .topbar::before { height: 3px; background: linear-gradient(90deg, var(--moss) 0 62%, var(--volt) 62% 100%); }
 .brand strong { font-style: italic; letter-spacing: -0.03em; }
 .brand span { color: var(--moss); letter-spacing: 0.22em; }
-.mark { background: linear-gradient(135deg, var(--hero-bg) 0 68%, var(--moss) 68% 100%); color: var(--hero-accent); border-radius: 12px; font-style: italic; box-shadow: 0 6px 18px rgba(var(--moss-rgb), 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.2); }
+.mark { background: linear-gradient(135deg, var(--hero-bg) 0 68%, #0d5a4a 68% 100%); color: var(--hero-accent); border-radius: 12px; font-style: italic; box-shadow: 0 6px 18px rgba(var(--moss-rgb), 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.2); }
 .brand .mark { border-radius: 10px; color: var(--hero-accent); }
 .bottom-nav button { position: relative; border-radius: 14px; }
 .bottom-nav button.active { color: var(--moss); background: rgba(var(--moss-rgb), 0.14); box-shadow: inset 0 0 0 1px rgba(var(--moss-rgb), 0.28); }
