@@ -45,7 +45,7 @@ La produzione richiede `TOKEN_ENCRYPTION_KEY_OVERRIDE` o `TOKEN_ENCRYPTION_KEY` 
 
 ## Cosa resta da fare
 
-Roadmap: **76 di 76 fatte**. Versione **1.2.0** deployata su Render e verificata dall'esterno (`/api/health`, `/api/config`); CI GitHub verde sul commit allineato. Restano solo step che richiedono un account reale o una decisione (prove OAuth/cancellazione/isolamento, migrazione CAS su Nhost, merge di `main`, VAPID push): elenco preciso in [docs/HANDOFF.md](docs/HANDOFF.md) §8. Piano a wave P0–P3: [docs/ROADMAP.md](docs/ROADMAP.md).
+Roadmap: **94 di 99 fatte**; nella roadmap dell’app restano cinque voci (confronto del mese con il precedente, nota del mese, ripristino note ed etichette dal backup, carico del mese per sport, recap mensile con gli avvisi). Versione **1.2.0** deployata su Render e verificata dall'esterno (`/api/health`, `/api/config`); CI GitHub verde sul commit allineato `9cf574e`. Restano gli step che richiedono un account reale o una decisione (prove OAuth/cancellazione/isolamento, migrazione CAS su Nhost, merge di `main`, VAPID push): elenco preciso in [docs/HANDOFF.md](docs/HANDOFF.md) §8. Piano a wave P0–P3: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Allineamento servizi (regola di Filippo, 2026-12-22)
 

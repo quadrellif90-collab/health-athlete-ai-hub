@@ -6,8 +6,8 @@ Documento per chi riprende il progetto da un computer (o da un altro agente). De
 - Branch di lavoro: `health-athlete-ai-hub`
 - Deploy: **online su Render Free** dal 2026-12-22: https://health-athlete-ai-hub.onrender.com (Docker, Francoforte, branch `health-athlete-ai-hub`, auto-deploy a ogni push, spin-down dopo 15 min di inattività). FreeMilk abbandonato (preview de-pubblicato). Nhost resta backend Auth+GraphQL. Vedi §5 Deploy.
 - Stack: Node 22 senza dipendenze + SPA React/Vite/TypeScript + Nhost (GraphQL/Auth) + Docker multi-stage. Tutto free, nessun abbonamento.
-- Lingua dell’interfaccia: italiano. Roadmap: **76 di 76 fatte** (ultime tre in §4).
-- Versione codice: **1.2.0** su `main`-parallelo `health-athlete-ai-hub`, deployata e verificata dall'esterno su Render (`/api/health` = 1.2.0, `/api/config` backend e auth pronti, `/api/health` mostra cron configurato con `cronSecretChars` 32). CI GitHub verde sul commit `1ae9d26` (job `server`, `web`, `docker`). Tutto il fattibile senza account reali è fatto; restano gli step in §8.
+- Lingua dell’interfaccia: italiano. Roadmap: **94 di 99 fatte**; restano cinque voci nella roadmap dell’app (confronto con il mese precedente, nota del mese, ripristino note ed etichette dal backup, carico del mese per sport, recap mensile con gli avvisi). Le tappe 74–76 sono in §4; le più recenti in §3-septies-nonies.
+- Versione codice: **1.2.0** su `main`-parallelo `health-athlete-ai-hub`, deployata e verificata dall'esterno su Render (`/api/health` = 1.2.0, `/api/config` backend e auth pronti, `/api/health` mostra cron configurato con `cronSecretChars` 32). CI GitHub verde sul commit `9cf574e` (job `server`, `web`, `docker`). Tutto il fattibile senza account reali è fatto; restano gli step in §8.
 
 ---
 
@@ -264,9 +264,9 @@ Tutto il fattibile senza Filippo, commit atomici con gate lint/check/test/build 
 - **Pulizia**: scansione dead code verificata — nessuna funzione/costante morta; 26 export usati solo internamente de-esportati, 1 import inutilizzato rimosso. README/ROADMAP/HANDOFF allineati allo stato reale.
 - **Versione 1.0.0**: fonte unica `server/version.mjs`; package/lockfile root+web, health, MCP serverInfo/clientInfo e Sentry allineati, con test di allineamento.
 
-## 4. Roadmap completata (76/76)
+## 4. Tracciati della roadmap (74–76) e stato attuale
 
-Stato roadmap: **76/76 fatte**. Le ultime tre, implementate in locale il 2026-12-22 su richiesta esplicita di Filippo (logica pura in `server/week-insights.mjs`, test in `tests/week-insights.test.mjs`):
+Stato roadmap: **94/99 fatte**. Le tappe 74–76, implementate in locale il 2026-12-22 su richiesta esplicita di Filippo (logica pura in `server/week-insights.mjs`, test in `tests/week-insights.test.mjs`):
 
 ### 1. Carico settimanale per sport ✅
 
