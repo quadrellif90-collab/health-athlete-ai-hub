@@ -45,11 +45,11 @@ export function BottomNav({ tab, onSelect, onKeyNav }: { tab: string; onSelect: 
   );
 }
 
-/** Profilo: Hub con Coach, Integrazioni e Squadra. */
+/** Profilo: Hub con Coach, Integrazioni, Squadra e Aspetto. */
 export function ProfileHub({ onOpen }: { onOpen: (section: string) => void }) {
   return (
     <section>
-      <div className="view-head"><p className="kicker">ACCOUNT E SEZIONI</p><h1>Profilo.</h1><p>Coach, integrazioni e squadra, tutto da qui.</p></div>
+      <div className="view-head"><p className="kicker">ACCOUNT E SEZIONI</p><h1>Profilo.</h1><p>Coach, integrazioni, squadra e aspetto, tutto da qui.</p></div>
       <div className="card profile-hub">
         {PROFILE_SECTIONS.map((section: Any) => (
           <button key={section.id} type="button" className="profile-link" onClick={() => onOpen(section.id)}>
