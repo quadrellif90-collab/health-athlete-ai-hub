@@ -6,8 +6,8 @@ Documento per chi riprende il progetto da un computer (o da un altro agente). De
 - Branch di lavoro: `health-athlete-ai-hub`
 - Deploy: **online su Render Free** dal 2026-12-22: https://health-athlete-ai-hub.onrender.com (Docker, Francoforte, branch `health-athlete-ai-hub`, auto-deploy a ogni push, spin-down dopo 15 min di inattività). FreeMilk abbandonato (preview de-pubblicato). Nhost resta backend Auth+GraphQL. Vedi §5 Deploy.
 - Stack: Node 22 senza dipendenze + SPA React/Vite/TypeScript + Nhost (GraphQL/Auth) + Docker multi-stage. Tutto free, nessun abbonamento.
-- Lingua dell’interfaccia: italiano. Roadmap: **97 di 99 fatte**; restano due voci nella roadmap dell’app (carico del mese per sport, recap mensile con gli avvisi). Le tappe 74–76 sono in §4; le più recenti in §3-septies-terdecies.
-- Versione codice: **1.2.0** su `main`-parallelo `health-athlete-ai-hub`, deployata e verificata dall'esterno su Render (`/api/health` = 1.2.0, `/api/config` backend e auth pronti, `/api/health` mostra cron configurato con `cronSecretChars` 32). CI GitHub verde sul commit `c1f5ef6` (job `server`, `web`, `docker`). Tutto il fattibile senza account reali è fatto; restano gli step in §8.
+- Lingua dell’interfaccia: italiano. Roadmap: **98 di 99 fatte**; resta una voce nella roadmap dell’app (recap mensile con gli avvisi). Le tappe 74–76 sono in §4; le più recenti in §3-septies-quattuordecies.
+- Versione codice: **1.2.0** su `main`-parallelo `health-athlete-ai-hub`, deployata e verificata dall'esterno su Render (`/api/health` = 1.2.0, `/api/config` backend e auth pronti, `/api/health` mostra cron configurato con `cronSecretChars` 32). CI GitHub verde sul commit `5def7d2` (job `server`, `web`, `docker`). Tutto il fattibile senza account reali è fatto; restano gli step in §8.
 
 ---
 
@@ -270,6 +270,12 @@ In Integrazioni → I tuoi dati l’importazione backup ora ripristina anche not
 
 **Verificato su Render** (deploy `c1f5ef6`, CI verde server/web/docker): su 430 px (overflow 0) il file di prova con note di analisi/settimana ed etichetta mostra il riepilogo aggiornato (Note 2, Etichette settimana 1) e la conferma chiama il nuovo flusso; su Nhost reale le tabelle note non sono ancora applicate, quindi la conferma restituisce l’errore italiano chiaro «Note ed etichette non ripristinate: le tabelle delle note non sono disponibili su Nhost. Lo stato salvato non è stato modificato.», il riepilogo resta aperto e riprovabile e `GET /api/state` conferma il profilo invariato; un file con etichetta non valida viene rifiutato prima della conferma con «Backup non valido: etichetta settimanale non valida (usa gara o scarico).» e nessun candidato aperto. **Residui dichiarati**: il ripristino riuscito dal vivo su Render resta impossibile finché le tabelle `analysis_notes`, `week_notes` e `week_tags` non sono applicate su Nhost (coperto dai test demo e GraphQL mockati); non verificato su iPhone fisico né a 390 px esatto.
 
+## 3-septies-quattuordecies. Carico del mese per sport (2026-12-24, commit `5def7d2`)
+
+Nella pagina Mese nuovo riquadro compatto «Carico del mese per sport» tra il grafico settimanale e le sedute più dure: per ogni sport del mese mostra carico pianificato e svolto con due barre orizzontali (pianificato grigio, svolto teal, scala sul massimo dei carichi del mese) e valori testuali; ogni riga è un elemento di lista con `aria-label` completo («Sport: carico pianificato …, carico svolto …») e il contenuto visivo è `aria-hidden`, così le barre restano accessibili con etichetta e valore. I dati vengono da `buildMonthSummary` (`server/month-summary.mjs`) che aggiunge `sportLoad: weekSportLoad(comparison) || []` riusando esattamente la logica settimanale di `server/week-insights.mjs`: sport senza etichetta raggruppati in «Altro», carichi mancanti (= `null`) mostrati come «non disponibile» con barra vuota, mese senza sessioni = stato vuoto «Nessuna sessione pianificata o svolta nel mese». Stili `.month-sport-*` in `web/src/styles.css` con testi che vanno a capo e tracce larghe 100% (nessun overflow orizzontale); test `tests/month-summary.test.mjs` aggiornato con il caso Bici/Corsa/Altro e carico mancante. Nessuna nuova schermata, nessuna modifica al CSV del mese, versione invariata 1.2.0.
+
+**Verificato su Render** (deploy `5def7d2`, CI verde server/web/docker): Dicembre 2026 con `sportLoad` reale Bici (svolto 1529) e Altro (svolto 0), card 398 px a 430 px (margine 16 px, overflow 0), barra Bici 100% e pianificato 0%; risposta API forzata con Bici 200/180, Corsa pianificato mancante e Altro svolto mancante → etichette accessibili «Corsa: carico pianificato non disponibile, carico svolto 0» e «Altro: carico pianificato 0, carico svolto non disponibile», testi «non disponibile» evidenziati, barre 100%/90%/0% e overflow 0; ripristinata la risposta reale. **Residui dichiarati**: non verificato su iPhone fisico né a 390 px esatto; il CSV del mese resta invariato (fuori dall’ambito di questa voce).
+
 ## 3-undecies. P0-01 cancellazione account + P1-03 CAS stato (locale, 2026-12-22)
 
 Due gate chiusi lato codice, entrambi con step reale residuo per Filippo (niente push/deploy in questo giro, versione invariata 0.9.3):
@@ -290,7 +296,7 @@ Tutto il fattibile senza Filippo, commit atomici con gate lint/check/test/build 
 
 ## 4. Tracciati della roadmap (74–76) e stato attuale
 
-Stato roadmap: **97/99 fatte**. Le tappe 74–76, implementate in locale il 2026-12-22 su richiesta esplicita di Filippo (logica pura in `server/week-insights.mjs`, test in `tests/week-insights.test.mjs`):
+Stato roadmap: **98/99 fatte**. Le tappe 74–76, implementate in locale il 2026-12-22 su richiesta esplicita di Filippo (logica pura in `server/week-insights.mjs`, test in `tests/week-insights.test.mjs`):
 
 ### 1. Carico settimanale per sport ✅
 
