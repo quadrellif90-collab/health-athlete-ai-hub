@@ -1170,6 +1170,21 @@ body {
   .login-main { min-height: 100%; padding: calc(20px + env(safe-area-inset-top)) 14px calc(20px + env(safe-area-inset-bottom)); }
   .login-card { margin: 0; }
 }
+@media (max-width: 430px) {
+  .topbar { padding: 10px 12px; gap: 8px; flex-wrap: nowrap; }
+  .topbar .brand { min-width: 0; flex: 1 1 auto; }
+  .topbar .brand .mark { width: 38px; height: 38px; font-size: 14px; }
+  .topbar .brand strong { font-size: 15px; }
+  .top-right { flex: none; flex-wrap: nowrap; gap: 6px; }
+  .top-right .pill + .pill { display: none; }
+  .top-right .pill { padding: 4px 8px; font-size: 9px; }
+  .topbar .btn.small { padding: 6px 12px; font-size: 11px; }
+}
+@media (max-width: 360px) {
+  .topbar .brand strong { font-size: 14px; }
+  .topbar .brand .mark { width: 34px; height: 34px; font-size: 13px; }
+  .top-right .pill { display: none; }
+}
 @media (prefers-reduced-motion: reduce) {
   .btn, .subtabs button, .chip, .profile-link, .bottom-nav button { transition: none !important; }
 }
