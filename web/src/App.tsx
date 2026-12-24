@@ -393,7 +393,7 @@ function Login({ config, onDemo, onGoogle, error, busy }: { config: Config; onDe
           <div className="demo-roles">
             <button className="role-card" onClick={() => onDemo('athlete')} disabled={busy}><strong>Atleta</strong><span>La tua plancia, il diario, il coach AI o umano.</span></button>
             <button className="role-card" onClick={() => onDemo('coach')} disabled={busy}><strong>Coach</strong><span>Roster, consensi, viste atleta e piani.</span></button>
-            <button className="role-card" onClick={() => onDemo('owner')} disabled={busy}><strong>Squadra</strong><span>Team, inviti, libreria e calendario condiviso.</span></button>
+            <button className="role-card" onClick={() => onDemo('owner')} disabled={busy}><strong>Squadra</strong><span>Squadre, inviti, libreria e calendario condiviso.</span></button>
           </div>
         ) : (
           <p className="hint" role="status">Accesso non disponibile: configura Nhost Auth e GraphQL (demo solo in sviluppo).</p>
@@ -440,7 +440,7 @@ function TodayView({ state, save, toast, onGoConnect }: { state: Any; save: (s: 
     return (
       <section>
         <div className="view-head"><p className="kicker">OGGI · {dateIt(todayStr())}</p><h1>La tua plancia è vuota.</h1><p>Collega Intervals.icu o usa diario e coach locale.</p></div>
-        <article className="card empty"><strong>Collega i tuoi servizi</strong><p>Intervals.icu, Open Food Facts e Open-Meteo sono free. MCP opzionali.</p><button className="btn primary" onClick={onGoConnect}>Vai a Integrazioni</button></article>
+        <article className="card empty"><strong>Collega i tuoi servizi</strong><p>Intervals.icu, Open Food Facts e Open-Meteo sono gratuiti. MCP opzionali.</p><button className="btn primary" onClick={onGoConnect}>Vai a Integrazioni</button></article>
       </section>
     );
   }
@@ -759,7 +759,7 @@ function NutritionView({ state, save, toast, refresh }: { state: Any; save: (s: 
           <div className="row" style={{ marginTop: 14 }}><button className="btn small" onClick={addWater} disabled={!!busy}>{busy === 'water' ? 'Aggiungo…' : '+250 ml acqua'}</button><span className="mini">{fmt(nut.waterMl)} ml</span></div>
         </article>
         <article className="card">
-          <div className="card-head"><span className="kicker">Aggiungi cibo</span><span className="mini">Open Food Facts free</span></div>
+          <div className="card-head"><span className="kicker">Aggiungi cibo</span><span className="mini">Open Food Facts gratuito</span></div>
           <div className="form-row"><input aria-label="Cerca alimento" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cerca alimento (es. yogurt greco)" /><input aria-label="Barcode" value={barcode} onChange={(e) => setBarcode(e.target.value)} placeholder="Barcode" inputMode="numeric" /></div>
           <div className="row"><select aria-label="Pasto" value={mealType} onChange={(e) => setMealType(e.target.value)}><option value="colazione">Colazione</option><option value="pranzo">Pranzo</option><option value="cena">Cena</option><option value="spuntino">Spuntino</option></select><input aria-label="Porzione in grammi" value={grams} onChange={(e) => setGrams(e.target.value)} placeholder="Porzione g" inputMode="numeric" style={{ maxWidth: 110 }} /><button className="btn primary" onClick={search} disabled={!!busy}>{busy === 'search' ? 'Cerco…' : 'Cerca'}</button></div>
           <BarcodeScanner onDetected={(code) => { setBarcode(code); void search(code); }} toast={toast} />
@@ -1125,7 +1125,7 @@ function CoachView({ me, state, onRefresh, toast, threads, setThreads, threadId,
           <div className="form-row" style={{ marginTop: 12 }}><input aria-label="Codice coach" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="Codice coach" /><button className="btn" onClick={acceptCode} disabled={codeBusy}>{codeBusy ? 'Collego…' : 'Accetta codice coach'}</button></div>
         </article>
         <article className="card">
-          <div className="card-head"><span className="kicker">I tuoi coach AI</span><span className="mini">BYOK · free</span></div>
+          <div className="card-head"><span className="kicker">I tuoi coach AI</span><span className="mini">BYOK · gratis</span></div>
           {me.aiProviders?.length ? me.aiProviders.map((p: Any) => <div className="link-row" key={p.id}><div><strong>{p.name}</strong><span>{providerKindLabels[p.kind] || p.kind}{p.model ? ` · ${p.model}` : ''}{p.oauth ? ' · OAuth' : p.hasKey ? ' · chiave salvata' : ''}</span></div>{p.kind !== 'local' && <button className="btn small" onClick={() => delProvider(p.id)} disabled={!!providerBusy}>{providerBusy === `del:${p.id}` ? 'Rimuovo…' : 'Rimuovi'}</button>}</div>) : <p className="empty-mini">Nessun provider: il Coach locale è sempre disponibile, gratis.</p>}
           <div className="form" style={{ marginTop: 12 }}>
             <div className="form-row"><input aria-label="Nome provider" value={pName} onChange={(e) => setPName(e.target.value)} placeholder="Nome (es. Claude)" /><select aria-label="Tipo provider" value={pKind} onChange={(e) => { setPKind(e.target.value); setPError(''); }}><option value="openai">OpenAI</option><option value="anthropic">Anthropic Claude</option><option value="google">Google Gemini</option><option value="groq">Groq</option><option value="openrouter">OpenRouter</option><option value="mistral">Mistral</option></select></div>
@@ -1776,7 +1776,7 @@ function TeamView({ me, onRefresh, toast }: { me: Any; onRefresh: () => Promise<
   }
   return (
     <section>
-      <div className="view-head"><p className="kicker">SQUADRE</p><h1>Team.</h1><p>Inviti, roster e ruoli. Free.</p></div>
+      <div className="view-head"><p className="kicker">SQUADRE</p><h1>Squadra.</h1><p>Inviti, roster e ruoli. Gratis.</p></div>
       <div className="grid two">
         <article className="card"><div className="card-head"><span className="kicker">Crea squadra</span></div><form onSubmit={create} className="form"><input aria-label="Nome squadra" value={name} onChange={(e) => setName(e.target.value)} placeholder="Nome squadra" /><button className="btn primary" disabled={!!busy}>{busy === 'create' ? 'Creo…' : 'Crea'}</button></form></article>
         <article className="card"><div className="card-head"><span className="kicker">Entra con codice</span></div><form onSubmit={join} className="form"><input aria-label="Codice invito squadra" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="Codice invito" /><button className="btn" disabled={!!busy}>{busy === 'join' ? 'Entro…' : 'Entra'}</button></form></article>
