@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type ComponentType, type F
 import { installBannerMode, isIosSafari, isStandalone } from './pwa-install.mjs';
 import { pushEnvironment, pushLastText, subscribeOptions, subscriptionPayload } from './push.mjs';
 import { barcodeEnvironment, barcodeSupportMessage, cameraErrorMessage, createBarcodeDetector, pickBarcodeCode, rearCameraConstraints, stopCameraStream } from './barcode.mjs';
-import { parseBackupJson, validateBackupState, backupSummary } from './backup.mjs';
+import { parseBackupJson, validateBackupState, validateBackupNotes, backupSummary } from './backup.mjs';
 import { scrollShellToTop, viewportAppHeight } from './shell-scroll.mjs';
 import { tabKeyTarget } from './nav.mjs';
 import { BottomNav, ProfileBack, ProfileHub } from './nav-bar';
@@ -1438,7 +1438,7 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
   const [exporting, setExporting] = useState(false);
   const [importPhase, setImportPhase] = useState('');
   const [importError, setImportError] = useState('');
-  const [backupCandidate, setBackupCandidate] = useState<{ fileName: string; state: Any; summary: Any } | null>(null);
+  const [backupCandidate, setBackupCandidate] = useState<{ fileName: string; state: Any; summary: Any; notes: Any | null } | null>(null);
   const backupInputRef = useRef<HTMLInputElement | null>(null);
   const [deleteConfirmation, setDeleteConfirmation] = useState('');
   const [deletingAccount, setDeletingAccount] = useState(false);
@@ -1620,7 +1620,19 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
       if (!parsed.ok) { setImportError(parsed.error); toast(parsed.error); return; }
       const checked = validateBackupState(parsed.state, state);
       if (!checked.ok) { setImportError(checked.error); toast(checked.error); return; }
-      setBackupCandidate({ fileName: file.name || 'backup.json', state: checked.state, summary: backupSummary(parsed.state, parsed.backup) });
+      const notes = validateBackupNotes(parsed.backup);
+      if (!notes.ok) { setImportError(notes.error); toast(notes.error); return; }
+      const summary = backupSummary(parsed.state, parsed.backup);
+      setBackupCandidate({
+        fileName: file.name || 'backup.json',
+        state: checked.state,
+        notes: notes.notes,
+        summary: {
+          ...summary,
+          notes: notes.counts.analysisNotes + notes.counts.weekNotes,
+          tags: notes.counts.weekTags
+        }
+      });
     } catch (err: any) {
       const message = err?.message || 'File non leggibile: riprova.';
       setImportError(message); toast(message);
@@ -1630,7 +1642,9 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
     if (!backupCandidate || importPhase) return;
     setImportPhase('saving'); setImportError('');
     try {
-      const d = await api('/api/state', { method: 'PUT', body: JSON.stringify({ state: backupCandidate.state, stateVersion: getStateVersion() }) });
+      const payload: Any = { state: backupCandidate.state, stateVersion: getStateVersion() };
+      if (backupCandidate.notes) payload.backupNotes = backupCandidate.notes;
+      const d = await api('/api/state', { method: 'PUT', body: JSON.stringify(payload) });
       setBackupCandidate(null);
       if (d?.state) setState(d.state);
       await onRefresh();
@@ -1727,8 +1741,9 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
               <li><span>Attività</span><strong>{backupCandidate.summary.activities}</strong></li>
               <li><span>Piano</span><strong>{backupCandidate.summary.plan} sedute · {backupCandidate.summary.events} eventi</strong></li>
               <li><span>Note</span><strong>{backupCandidate.summary.notes}</strong></li>
+              <li><span>Etichette settimana</span><strong>{backupCandidate.summary.tags}</strong></li>
             </ul>
-            <p className="hint">Confermando sostituisci profilo, piano, diario, misure e analisi con il backup. Attività, calendario e dati sincronizzati restano quelli attuali.</p>
+            <p className="hint">Confermando sostituisci profilo, piano, diario, misure e analisi con il backup. Se presenti, vengono ripristinate anche note di analisi, note settimanali ed etichette settimana; attività, calendario e dati sincronizzati restano quelli attuali.</p>
             <div className="row">
               <button className="btn primary" type="button" onClick={() => { void confirmImport(); }} disabled={!!importPhase}>{importPhase === 'saving' ? 'Ripristino…' : 'Conferma ripristino'}</button>
               <button className="btn" type="button" onClick={() => setBackupCandidate(null)} disabled={!!importPhase}>Annulla</button>

@@ -14,7 +14,7 @@ import {
   createTeam, joinTeam, myTeams, exportUser, demoLogin, audit, isGraphQLMode, deleteAccountData,
   listAnalysisNotes, saveAnalysisNote, deleteAnalysisNote,
   listWeekNotes, saveWeekNote, deleteWeekNote,
-  listWeekTags, saveWeekTag, deleteWeekTag
+  listWeekTags, saveWeekTag, deleteWeekTag, restoreBackupNotes
 } from './server/store.mjs';
 import { encryptSecret, decryptSecret, encryptionStatus } from './server/security.mjs';
 import { isAuthorizedCronRequest, trimmedCronSecret, cronSecretLengths } from './server/cron-security.mjs';
@@ -29,6 +29,8 @@ import { activityAnalysis, analysisSummary, compareWorkoutSteps, compareActivity
 import { normalizeAnalysisActivityId, normalizeAnalysisNote, hasAnalyzedActivity } from './server/analysis-notes.mjs';
 import { normalizeWeekPeriodStart, normalizeWeekNote } from './server/week-notes.mjs';
 import { normalizeWeekTag } from './server/week-tags.mjs';
+import { normalizeBackupNotesPayload } from './server/backup-notes.mjs';
+import { stateConflictError } from './server/state-cas.mjs';
 import { buildWeekArchive, hasOlderWeekArchiveData, MAX_ARCHIVE_PAGE } from './server/week-archive.mjs';
 import { weekSportLoad, sessionGoalProgress, recoverySummary } from './server/week-insights.mjs';
 import { monthRange, previousMonth, buildMonthSummary } from './server/month-summary.mjs';
@@ -1026,13 +1028,35 @@ async function handleAuthed(req, res, url, p, method, user) {
       }
       expectedVersion = body.stateVersion;
     }
+    let restoredNotes = null;
+    if (body.backupNotes !== undefined) {
+      const normalizedNotes = normalizeBackupNotesPayload(body.backupNotes);
+      if (!normalizedNotes.ok) return sendError(res, 400, 'backup_notes', normalizedNotes.error);
+      if (Object.keys(normalizedNotes.payload).length > 0) {
+        const current = await getStateWithVersion(user.id);
+        if (expectedVersion !== undefined && current.version !== null && expectedVersion !== current.version) {
+          const conflict = stateConflictError();
+          return sendError(res, 409, conflict.code, conflict.message);
+        }
+        const precheck = validateClientState(body.state, current.state);
+        if (!precheck.ok) return sendError(res, 400, 'state', precheck.error);
+        const restored = await restoreBackupNotes(user.id, normalizedNotes.payload);
+        if (!restored.ok) {
+          const message = restored.unavailable
+            ? 'Note ed etichette non ripristinate: le tabelle delle note non sono disponibili su Nhost. Lo stato salvato non è stato modificato.'
+            : 'Note ed etichette non ripristinate per un errore del server. Lo stato salvato non è stato modificato; riprova.';
+          return sendError(res, restored.unavailable ? 503 : 502, restored.unavailable ? 'notes_unavailable' : 'notes_restore_failed', message);
+        }
+        restoredNotes = restored.counts;
+      }
+    }
     const result = await mutateState(user.id, (current) => {
       const check = validateClientState(body.state, current);
       if (!check.ok) return { save: false, error: check.error };
       return { state: check.state };
     }, expectedVersion === undefined ? {} : { expectedVersion });
     if (result.error) return sendError(res, 400, 'state', result.error);
-    return sendJson(res, 200, { ok: true, state: result.state, stateVersion: result.stateVersion });
+    return sendJson(res, 200, { ok: true, state: result.state, stateVersion: result.stateVersion, ...(restoredNotes ? { backupNotes: restoredNotes } : {}) });
   }
 
   if (p === '/api/connections' && method === 'GET') {

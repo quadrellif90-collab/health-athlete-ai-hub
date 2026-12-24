@@ -340,6 +340,77 @@ test('HTTP demo: percorsi critici autenticati (me, piano nutrizione, export)', a
   assert.ok(!JSON.stringify(exportBody).includes('encryptedSecret'));
 });
 
+test('HTTP demo: backup con note ed etichette ripristina e non tocca lo stato su errore', async () => {
+  const auth = { Authorization: 'Bearer demo:athlete' };
+  const original = await (await fetch(`${base}/api/state`, { headers: auth })).json();
+  const stateWithName = { ...original.state, profile: { ...(original.state.profile || {}), name: 'Prova Backup Note' } };
+  const restored = await fetch(`${base}/api/state`, {
+    method: 'PUT',
+    headers: mutatingHeaders(auth),
+    body: JSON.stringify({
+      state: stateWithName,
+      stateVersion: original.stateVersion,
+      backupNotes: {
+        analysisNotes: { 'demo-a-1': '  Nota analisi ripristinata  ' },
+        weekNotes: { '2026-12-14': 'Nota settimana ripristinata' },
+        weekTags: { '2026-12-14': ' race ' }
+      }
+    })
+  });
+  assert.equal(restored.status, 200);
+  const restoredBody = await restored.json();
+  assert.equal(restoredBody.ok, true);
+  assert.deepEqual(restoredBody.backupNotes, { analysisNotes: 1, weekNotes: 1, weekTags: 1 });
+  assert.equal(restoredBody.state.profile.name, 'Prova Backup Note');
+  const exported = await (await fetch(`${base}/api/export`, { headers: auth })).json();
+  assert.deepEqual(exported.export.analysisNotes, { 'demo-a-1': 'Nota analisi ripristinata' });
+  assert.deepEqual(exported.export.weekNotes, { '2026-12-14': 'Nota settimana ripristinata' });
+  assert.deepEqual(exported.export.weekTags, { '2026-12-14': 'race' });
+
+  const tagsOnly = await fetch(`${base}/api/state`, {
+    method: 'PUT',
+    headers: mutatingHeaders(auth),
+    body: JSON.stringify({ state: restoredBody.state, stateVersion: restoredBody.stateVersion, backupNotes: { weekTags: { '2026-12-21': 'recovery' } } })
+  });
+  assert.equal(tagsOnly.status, 200);
+  const afterTags = await (await fetch(`${base}/api/export`, { headers: auth })).json();
+  assert.deepEqual(afterTags.export.weekTags, { '2026-12-21': 'recovery' });
+  assert.deepEqual(afterTags.export.weekNotes, { '2026-12-14': 'Nota settimana ripristinata' }, 'categorie non richieste restano');
+  assert.deepEqual(afterTags.export.analysisNotes, { 'demo-a-1': 'Nota analisi ripristinata' });
+
+  const invalid = await fetch(`${base}/api/state`, {
+    method: 'PUT',
+    headers: mutatingHeaders(auth),
+    body: JSON.stringify({
+      state: { ...restoredBody.state, profile: { ...(restoredBody.state.profile || {}), name: 'Da non salvare' } },
+      stateVersion: restoredBody.stateVersion + 1,
+      backupNotes: { weekTags: { '2026-12-21': 'boh' } }
+    })
+  });
+  assert.equal(invalid.status, 400);
+  assert.equal((await invalid.json()).error.code, 'backup_notes');
+  const afterInvalid = await (await fetch(`${base}/api/state`, { headers: auth })).json();
+  assert.equal(afterInvalid.state.profile.name, 'Prova Backup Note');
+  assert.equal(afterInvalid.stateVersion, restoredBody.stateVersion + 1, 'stato non riscritto su errore note');
+
+  const cleanup = await fetch(`${base}/api/state`, {
+    method: 'PUT',
+    headers: mutatingHeaders(auth),
+    body: JSON.stringify({
+      state: { ...afterInvalid.state, profile: original.state.profile },
+      stateVersion: afterInvalid.stateVersion,
+      backupNotes: { analysisNotes: {}, weekNotes: {}, weekTags: {} }
+    })
+  });
+  assert.equal(cleanup.status, 200);
+  const finalExport = await (await fetch(`${base}/api/export`, { headers: auth })).json();
+  assert.deepEqual(finalExport.export.analysisNotes, {});
+  assert.deepEqual(finalExport.export.weekNotes, {});
+  assert.deepEqual(finalExport.export.weekTags, {});
+  const finalState = await (await fetch(`${base}/api/state`, { headers: auth })).json();
+  assert.equal(finalState.state.profile.name, original.state.profile.name);
+});
+
 test('HTTP demo: cancellazione account con conferma forte (401, frase errata, successo)', async () => {
   const unauthenticated = await fetch(`${base}/api/account`, {
     method: 'DELETE',

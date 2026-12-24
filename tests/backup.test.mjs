@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { validateClientState } from '../server/state-schema.mjs';
-import { parseBackupJson, validateBackupState, backupSummary } from '../web/src/backup.mjs';
+import { normalizeBackupNotesPayload } from '../server/backup-notes.mjs';
+import { parseBackupJson, validateBackupState, validateBackupNotes, backupSummary } from '../web/src/backup.mjs';
 
 const current = {
   intervals: { fetchedAt: '2026-12-23T00:00:00.000Z', wellness: [], activities: [{ id: 'live-a' }], events: [] },
@@ -98,14 +99,63 @@ test('campi server-owned: il backup non sovrascrive intervalli, avvisi e version
   assert.equal(explicit.state.preferences.trainingAlerts.push, false);
 });
 
-test('riepilogo backup: profilo, attività, piano e note', () => {
+test('riepilogo backup: profilo, attività, piano, note ed etichette', () => {
   const state = {
     profile: { name: 'Siviglino' },
     intervals: { activities: [{ id: 'a' }, { id: 'b' }], events: [{ id: 'e' }] },
     workouts: [{ id: 'w1' }, { id: 'w2' }],
     analyses: [{ activityId: 'a' }]
   };
-  const summary = backupSummary(state, { analysisNotes: { a: 'x' }, weekNotes: { '2026-12-14': 'y', '2026-12-07': 'z' } });
-  assert.deepEqual(summary, { profile: 'Siviglino', activities: 2, analyses: 1, plan: 2, events: 1, notes: 3 });
-  assert.deepEqual(backupSummary({}), { profile: 'Senza nome', activities: 0, analyses: 0, plan: 0, events: 0, notes: 0 });
+  const summary = backupSummary(state, {
+    analysisNotes: { a: 'x' },
+    weekNotes: { '2026-12-14': 'y', '2026-12-07': 'z' },
+    weekTags: { '2026-12-14': 'race' }
+  });
+  assert.deepEqual(summary, { profile: 'Siviglino', activities: 2, analyses: 1, plan: 2, events: 1, notes: 3, tags: 1 });
+  assert.deepEqual(backupSummary({}), { profile: 'Senza nome', activities: 0, analyses: 0, plan: 0, events: 0, notes: 0, tags: 0 });
+});
+
+test('note ed etichette del backup: validazione e normalizzazione allineate al server', () => {
+  const backup = {
+    analysisNotes: { ' ride-1 ': '  Nota analisi  ' },
+    weekNotes: { '2026-12-14': '  Settimana  ' },
+    weekTags: { '2026-12-14': ' race ' }
+  };
+  const client = validateBackupNotes(backup);
+  const server = normalizeBackupNotesPayload(backup);
+  assert.equal(client.ok, true);
+  assert.equal(server.ok, true);
+  assert.deepEqual(client.counts, { analysisNotes: 1, weekNotes: 1, weekTags: 1, total: 3 });
+  assert.deepEqual(client.notes, {
+    analysisNotes: { 'ride-1': 'Nota analisi' },
+    weekNotes: { '2026-12-14': 'Settimana' },
+    weekTags: { '2026-12-14': 'race' }
+  });
+  assert.deepEqual(server.payload, client.notes);
+  assert.deepEqual(server.counts, client.counts);
+  assert.equal(validateBackupNotes(null).notes, null);
+  assert.deepEqual(validateBackupNotes(null).counts, { analysisNotes: 0, weekNotes: 0, weekTags: 0, total: 0 });
+  const emptyCategories = validateBackupNotes({ analysisNotes: {}, weekNotes: {}, weekTags: {} });
+  assert.equal(emptyCategories.ok, true);
+  assert.deepEqual(emptyCategories.notes, { analysisNotes: {}, weekNotes: {}, weekTags: {} });
+  assert.deepEqual(normalizeBackupNotesPayload({ weekTags: {} }).payload, { weekTags: {} });
+  const cases = [
+    { analysisNotes: [] },
+    { analysisNotes: { '': 'x' } },
+    { analysisNotes: { 'ride\u0000-1': 'x' } },
+    { analysisNotes: { a: '   ' } },
+    { analysisNotes: { a: 'x'.repeat(2001) } },
+    { analysisNotes: Object.fromEntries(Array.from({ length: 1001 }, (_, i) => [`a${i}`, 'x'])) },
+    { weekNotes: { '2026-12-32': 'x' } },
+    { weekNotes: { '2026-12-14': '' } },
+    { weekTags: { '2026-12-14': 'boh' } },
+    { weekTags: 'race' }
+  ];
+  for (const input of cases) {
+    const c = validateBackupNotes(input);
+    const s = normalizeBackupNotesPayload(input);
+    assert.equal(c.ok, false, JSON.stringify(input).slice(0, 100));
+    assert.equal(s.ok, false);
+    assert.equal(c.error, s.error);
+  }
 });

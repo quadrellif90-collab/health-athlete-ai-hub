@@ -25,9 +25,13 @@ const MAX_MEASUREMENTS = 2000;
 const MAX_RULES_CHARS = 20000;
 const MAX_MONTH_NOTES = 600;
 const MAX_MONTH_NOTE_CHARS = 2000;
+const MAX_BACKUP_NOTE_ENTRIES = 1000;
+const MAX_BACKUP_NOTE_CHARS = 2000;
+const MAX_BACKUP_ACTIVITY_ID_CHARS = 120;
+const BACKUP_WEEK_TAGS = ['race', 'recovery'];
 const WEEKLY_SESSION_GOAL_MAX = 21;
 const STATE_KEYS = ['profile', 'diet', 'rules', 'nutrition', 'body', 'foods', 'recipes', 'savedMeals', 'checkins', 'preferences', 'workouts', 'analyses', 'gear', 'strength', 'races', 'focuses', 'availability', 'coach', 'records', 'intervals'];
-const WRAPPER_KEYS = ['exportedAt', 'user', 'connections', 'aiProviders', 'links', 'teams'];
+const WRAPPER_KEYS = ['exportedAt', 'user', 'connections', 'aiProviders', 'links', 'teams', 'analysisNotes', 'weekNotes', 'weekTags'];
 
 function normalizeWeeklySessionGoal(value) {
   if (value === null || value === undefined || value === '') return null;
@@ -198,6 +202,105 @@ export function backupSummary(state, backup = null) {
     analyses: countList(s.analyses),
     plan: countList(s.workouts),
     events: countList(intervals.events),
-    notes: countMap(b.analysisNotes) + countMap(b.weekNotes)
+    notes: countMap(b.analysisNotes) + countMap(b.weekNotes),
+    tags: countMap(b.weekTags)
   };
+}
+
+function normalizeBackupActivityId(value) {
+  if (typeof value !== 'string') return null;
+  const activityId = value.trim();
+  if (!activityId || activityId.length > MAX_BACKUP_ACTIVITY_ID_CHARS || /[\u0000-\u001f\u007f]/.test(activityId)) return null;
+  return activityId;
+}
+
+function normalizeBackupNote(value) {
+  if (typeof value !== 'string') return null;
+  const note = value.trim();
+  return note.length > 0 && note.length <= MAX_BACKUP_NOTE_CHARS ? note : null;
+}
+
+function normalizeBackupPeriod(value) {
+  if (typeof value !== 'string') return null;
+  const period = value.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(period)) return null;
+  const date = new Date(`${period}T00:00:00Z`);
+  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== period) return null;
+  return period;
+}
+
+function normalizeBackupTag(value) {
+  if (typeof value !== 'string') return null;
+  const tag = value.trim();
+  return BACKUP_WEEK_TAGS.includes(tag) ? tag : null;
+}
+
+function normalizeBackupNotesMap(value, rules) {
+  if (!isPlainObject(value)) return fail(`Backup non valido: ${rules.field} deve essere un oggetto.`);
+  const entries = Object.entries(value);
+  if (entries.length > MAX_BACKUP_NOTE_ENTRIES) {
+    return fail(`Backup non valido: troppe voci in ${rules.field} (massimo ${MAX_BACKUP_NOTE_ENTRIES}).`);
+  }
+  const out = {};
+  for (const [key, raw] of entries) {
+    const normalizedKey = rules.key(key);
+    if (!normalizedKey) return fail(rules.keyError);
+    const normalizedValue = rules.value(raw);
+    if (!normalizedValue) return fail(rules.valueError);
+    out[normalizedKey] = normalizedValue;
+  }
+  return { ok: true, entries: Object.entries(out) };
+}
+
+/**
+ * Note di analisi, note settimanali ed etichette settimana presenti nel backup:
+ * restituisce solo le categorie con voci, normalizzate come le salva il server.
+ */
+export function validateBackupNotes(backup) {
+  const counts = { analysisNotes: 0, weekNotes: 0, weekTags: 0, total: 0 };
+  if (backup === null || backup === undefined) return { ok: true, notes: null, counts };
+  if (!isPlainObject(backup)) return fail('Backup non valido: note ed etichette devono essere in un oggetto.');
+  const payload = {};
+  let hasCategories = false;
+  if ('analysisNotes' in backup) {
+    hasCategories = true;
+    const parsed = normalizeBackupNotesMap(backup.analysisNotes, {
+      field: 'analysisNotes',
+      key: normalizeBackupActivityId,
+      keyError: 'Backup non valido: identificativo attività della nota non valido.',
+      value: normalizeBackupNote,
+      valueError: `Backup non valido: la nota di analisi deve contenere da 1 a ${MAX_BACKUP_NOTE_CHARS} caratteri.`
+    });
+    if (!parsed.ok) return parsed;
+    counts.analysisNotes = parsed.entries.length;
+    payload.analysisNotes = Object.fromEntries(parsed.entries);
+  }
+  if ('weekNotes' in backup) {
+    hasCategories = true;
+    const parsed = normalizeBackupNotesMap(backup.weekNotes, {
+      field: 'weekNotes',
+      key: normalizeBackupPeriod,
+      keyError: 'Backup non valido: data della nota settimanale non valida (AAAA-MM-GG).',
+      value: normalizeBackupNote,
+      valueError: `Backup non valido: la nota settimanale deve contenere da 1 a ${MAX_BACKUP_NOTE_CHARS} caratteri.`
+    });
+    if (!parsed.ok) return parsed;
+    counts.weekNotes = parsed.entries.length;
+    payload.weekNotes = Object.fromEntries(parsed.entries);
+  }
+  if ('weekTags' in backup) {
+    hasCategories = true;
+    const parsed = normalizeBackupNotesMap(backup.weekTags, {
+      field: 'weekTags',
+      key: normalizeBackupPeriod,
+      keyError: 'Backup non valido: data dell’etichetta settimanale non valida (AAAA-MM-GG).',
+      value: normalizeBackupTag,
+      valueError: 'Backup non valido: etichetta settimanale non valida (usa gara o scarico).'
+    });
+    if (!parsed.ok) return parsed;
+    counts.weekTags = parsed.entries.length;
+    payload.weekTags = Object.fromEntries(parsed.entries);
+  }
+  counts.total = counts.analysisNotes + counts.weekNotes + counts.weekTags;
+  return { ok: true, notes: hasCategories ? payload : null, counts };
 }

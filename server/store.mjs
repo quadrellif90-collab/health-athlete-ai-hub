@@ -452,6 +452,72 @@ export async function deleteWeekTag(userId, periodStart) {
   await graphQLRequest('mutation($userId: uuid!, $periodStart: date!) { delete_week_tags(where: {user_id: {_eq: $userId}, period_start: {_eq: $periodStart}}) { affected_rows } }', { userId, periodStart });
 }
 
+/**
+ * Ripristino backup di note ed etichette: sostituisce le categorie presenti
+ * nel payload solo per l'utente. Se le tabelle non sono disponibili in GraphQL
+ * non scrive nulla e ritorna ok: false; lo stato non viene toccato dal chiamante.
+ */
+export async function restoreBackupNotes(userId, payload) {
+  const data = payload && typeof payload === 'object' ? payload : {};
+  const counts = {
+    analysisNotes: data.analysisNotes && typeof data.analysisNotes === 'object' ? Object.keys(data.analysisNotes).length : 0,
+    weekNotes: data.weekNotes && typeof data.weekNotes === 'object' ? Object.keys(data.weekNotes).length : 0,
+    weekTags: data.weekTags && typeof data.weekTags === 'object' ? Object.keys(data.weekTags).length : 0
+  };
+  if (!isGraphQL) {
+    const m = requireMem();
+    if (data.analysisNotes !== undefined) {
+      for (const [key, entry] of [...m.analysisNotes.entries()]) if (entry.userId === userId) m.analysisNotes.delete(key);
+      for (const [activityId, note] of Object.entries(data.analysisNotes)) m.analysisNotes.set(`${userId}\u0000${activityId}`, { userId, activityId, note });
+    }
+    if (data.weekNotes !== undefined) {
+      for (const [key, entry] of [...m.weekNotes.entries()]) if (entry.userId === userId) m.weekNotes.delete(key);
+      for (const [periodStart, note] of Object.entries(data.weekNotes)) m.weekNotes.set(`${userId}\u0000${periodStart}`, { userId, periodStart, note });
+    }
+    if (data.weekTags !== undefined) {
+      for (const [key, entry] of [...m.weekTags.entries()]) if (entry.userId === userId) m.weekTags.delete(key);
+      for (const [periodStart, tag] of Object.entries(data.weekTags)) m.weekTags.set(`${userId}\u0000${periodStart}`, { userId, periodStart, tag });
+    }
+    return { ok: true, counts };
+  }
+
+  const wantsAnalysis = data.analysisNotes !== undefined;
+  const wantsWeekNotes = data.weekNotes !== undefined;
+  const wantsWeekTags = data.weekTags !== undefined;
+  const selections = [];
+  if (wantsAnalysis) selections.push('analysis_notes(where: {user_id: {_eq: $userId}}, limit: 1) { activity_id }');
+  if (wantsWeekNotes) selections.push('week_notes(where: {user_id: {_eq: $userId}}, limit: 1) { period_start }');
+  if (wantsWeekTags) selections.push('week_tags(where: {user_id: {_eq: $userId}}, limit: 1) { period_start }');
+  if (!selections.length) return { ok: true, counts };
+  try {
+    await graphQLRequest(`query($userId: uuid!) { ${selections.join(' ')} }`, { userId });
+  } catch (err) {
+    logEvent('warn', 'backup-note-tabelle-non-disponibili', { cause: (err?.graphqlMessages || []).join(' | ').slice(0, 300) || String(err?.message || err) });
+    return { ok: false, unavailable: true, counts };
+  }
+  try {
+    if (wantsAnalysis) {
+      await graphQLRequest('mutation($userId: uuid!) { delete_analysis_notes(where: {user_id: {_eq: $userId}}) { affected_rows } }', { userId });
+      const objects = Object.entries(data.analysisNotes).map(([activityId, note]) => ({ activity_id: activityId, note }));
+      if (objects.length) await graphQLRequest('mutation($objects: [analysis_notes_insert_input!]!) { insert_analysis_notes(objects: $objects) { affected_rows } }', { objects });
+    }
+    if (wantsWeekNotes) {
+      await graphQLRequest('mutation($userId: uuid!) { delete_week_notes(where: {user_id: {_eq: $userId}}) { affected_rows } }', { userId });
+      const objects = Object.entries(data.weekNotes).map(([periodStart, note]) => ({ period_start: periodStart, note }));
+      if (objects.length) await graphQLRequest('mutation($objects: [week_notes_insert_input!]!) { insert_week_notes(objects: $objects) { affected_rows } }', { objects });
+    }
+    if (wantsWeekTags) {
+      await graphQLRequest('mutation($userId: uuid!) { delete_week_tags(where: {user_id: {_eq: $userId}}) { affected_rows } }', { userId });
+      const objects = Object.entries(data.weekTags).map(([periodStart, tag]) => ({ period_start: periodStart, tag }));
+      if (objects.length) await graphQLRequest('mutation($objects: [week_tags_insert_input!]!) { insert_week_tags(objects: $objects) { affected_rows } }', { objects });
+    }
+    return { ok: true, counts };
+  } catch (err) {
+    logEvent('warn', 'backup-note-ripristino-fallito', { cause: (err?.graphqlMessages || []).join(' | ').slice(0, 300) || String(err?.message || err) });
+    return { ok: false, unavailable: false, counts };
+  }
+}
+
 export async function updateProfile(userId, patch) {
   if (!isGraphQL) {
     const m = requireMem(); const p = m.profiles.get(userId) || { id: userId, displayName: 'Atleta', mode: 'solo', locale: 'it' };
