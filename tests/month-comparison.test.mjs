@@ -33,7 +33,7 @@ test('confronto mese: differenze assolute e percentuali su tutti i valori presen
   assert.equal(byKey.compliance.delta, 25);
   assert.equal(byKey.compliance.percentChange, 50);
   assert.ok(Math.abs(byKey.sleepHours.delta - 0.5) < 1e-9);
-  assert.equal(byKey.hrv.delta, 4.3);
+  assert.ok(Math.abs(byKey.hrv.delta - 4.3) < 1e-9);
   assert.ok(Math.abs(byKey.weightKg.delta - -0.6) < 1e-9);
   assert.equal(byKey.diaryDays.delta, 6);
   assert.equal(byKey.diaryDays.percentChange, 50);
@@ -56,7 +56,7 @@ test('confronto mese: valori mancanti in un mese restano non disponibili, niente
   assert.equal(byKey.weightKg.delta, null);
   assert.equal(byKey.diaryDays.currentValue, null);
   assert.equal(byKey.diaryDays.delta, null);
-  assert.equal(byKey.hrv.delta, 4.3);
+  assert.ok(Math.abs(byKey.hrv.delta - 4.3) < 1e-9);
 });
 
 test('confronto mese: mese precedente assente o precedente a zero', () => {
