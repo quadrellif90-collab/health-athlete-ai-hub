@@ -176,12 +176,14 @@ export function validateBackupState(input, current) {
     } else {
       delete out.preferences.mcpTokenVersion;
     }
-    const incomingPush = out.preferences.trainingAlerts && typeof out.preferences.trainingAlerts === 'object'
-      ? out.preferences.trainingAlerts.push : undefined;
-    if (typeof incomingPush !== 'boolean') {
-      if (cur.preferences?.trainingAlerts?.push === true) {
-        out.preferences.trainingAlerts = { ...(out.preferences.trainingAlerts && typeof out.preferences.trainingAlerts === 'object' ? out.preferences.trainingAlerts : {}), push: true };
-      }
+    const incomingAlerts = out.preferences.trainingAlerts && typeof out.preferences.trainingAlerts === 'object'
+      ? out.preferences.trainingAlerts : {};
+    const preservedAlerts = {};
+    for (const key of ['push', 'monthlyRecap']) {
+      if (typeof incomingAlerts[key] !== 'boolean' && cur.preferences?.trainingAlerts?.[key] === true) preservedAlerts[key] = true;
+    }
+    if (Object.keys(preservedAlerts).length) {
+      out.preferences.trainingAlerts = { ...incomingAlerts, ...preservedAlerts };
     }
   }
 

@@ -6,6 +6,7 @@ import {
   assessReadiness,
   hasTrainingAlertAttempt,
   hasWeeklyRecapAttempt,
+  hasMonthlyRecapAttempt,
   liveEmailDeliveryAllowed,
   normalizeTrainingAlertPreferences,
   normalizePushSubscription,
@@ -37,18 +38,21 @@ test('abilita email reali solo con APP_URL HTTPS pubblico non-preview', () => {
 test('le preferenze alert sono opt-out per default e accettano solo true booleani', () => {
   assert.deepEqual(normalizeTrainingAlertPreferences(), {
     weeklyRecap: false,
+    monthlyRecap: false,
     hardWorkoutReminder: false,
     lowReadiness: false,
     push: false
   });
-  assert.deepEqual(normalizeTrainingAlertPreferences({ weeklyRecap: true, hardWorkoutReminder: 1, push: true, unknown: true }), {
+  assert.deepEqual(normalizeTrainingAlertPreferences({ weeklyRecap: true, monthlyRecap: true, hardWorkoutReminder: 1, push: true, unknown: true }), {
     weeklyRecap: true,
+    monthlyRecap: true,
     hardWorkoutReminder: false,
     lowReadiness: false,
     push: true
   });
   assert.deepEqual(withDefaults({}).preferences.trainingAlerts, {
     weeklyRecap: false,
+    monthlyRecap: false,
     hardWorkoutReminder: false,
     lowReadiness: false,
     push: false
@@ -102,6 +106,11 @@ test('deduplica recap per settimana e alert per chiave anche dopo un fallimento'
   assert.equal(hasTrainingAlertAttempt([{ key: 'low-readiness:2026-03-08', status: 'sent' }], 'low-readiness:2026-03-09'), false);
   assert.equal(hasWeeklyRecapAttempt({ period, status: 'sending', attemptedAt: '2026-03-08T11:59:00.000Z' }, period, `${today}T12:00:00.000Z`), true);
   assert.equal(hasWeeklyRecapAttempt({ period, status: 'sending', attemptedAt: '2026-03-08T11:00:00.000Z' }, period, `${today}T12:00:00.000Z`), false);
+  assert.equal(hasMonthlyRecapAttempt({ period: '2026-02', status: 'sent' }, '2026-02', `${today}T12:00:00.000Z`), true);
+  assert.equal(hasMonthlyRecapAttempt({ period: '2026-02', status: 'failed' }, '2026-02', `${today}T12:00:00.000Z`), true);
+  assert.equal(hasMonthlyRecapAttempt({ period: '2026-01', status: 'sent' }, '2026-02', `${today}T12:00:00.000Z`), false);
+  assert.equal(hasMonthlyRecapAttempt({ period: '2026-02', status: 'sending', attemptedAt: '2026-03-08T11:59:00.000Z' }, '2026-02', `${today}T12:00:00.000Z`), true);
+  assert.equal(hasMonthlyRecapAttempt({ period: '2026-02', status: 'sending', attemptedAt: '2026-03-08T11:00:00.000Z' }, '2026-02', `${today}T12:00:00.000Z`), false);
 });
 
 
@@ -144,6 +153,9 @@ test('iscrizioni push: deduplica per dispositivo, tetto 8 e rimozione per endpoi
   const stored = withDefaults({ trainingAlerts: { pushSubscriptions: again, pushLast: { at: '2026-03-08T10:30:00.000Z', kind: 'weekly-recap', ok: true, sent: 2, failed: 0 } } });
   assert.equal(stored.trainingAlerts.pushSubscriptions.length, MAX_PUSH_SUBSCRIPTIONS);
   assert.deepEqual(stored.trainingAlerts.pushLast, { at: '2026-03-08T10:30:00.000Z', kind: 'weekly-recap', ok: true, sent: 2, failed: 0 });
+  const monthly = withDefaults({ trainingAlerts: { monthlyRecap: { period: '2026-02', status: 'sent', attemptedAt: '2026-03-01T08:00:00.000Z' } } });
+  assert.deepEqual(monthly.trainingAlerts.monthlyRecap, { period: '2026-02', status: 'sent', attemptedAt: '2026-03-01T08:00:00.000Z' });
+  assert.equal(withDefaults({ trainingAlerts: { monthlyRecap: { period: '2026-02-01', status: 'sent', attemptedAt: 'x' } } }).trainingAlerts.monthlyRecap, null);
 });
 
 test('ultimo invio push e chiave di consegna dedicata', () => {

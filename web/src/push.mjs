@@ -47,7 +47,7 @@ export function pushLastText(lastPush) {
   const when = Number.isNaN(date.getTime())
     ? ''
     : new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(date);
-  const kind = { 'weekly-recap': 'Recap settimanale', 'hard-workout': 'Sedute dure', 'low-readiness': 'Readiness bassa' }[lastPush.kind] || 'Avviso';
+  const kind = { 'weekly-recap': 'Recap settimanale', 'monthly-recap': 'Recap mensile', 'hard-workout': 'Sedute dure', 'low-readiness': 'Readiness bassa' }[lastPush.kind] || 'Avviso';
   const state = lastPush.ok
     ? `Riuscito${lastPush.sent ? ` · ${lastPush.sent} dispositivi` : ''}`
     : (lastPush.sent === 0 && lastPush.failed === 0 ? 'Nessun dispositivo attivo' : 'Fallito');

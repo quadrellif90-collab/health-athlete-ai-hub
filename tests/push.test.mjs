@@ -39,6 +39,7 @@ test('iscrizione browser → payload JSON per il server', () => {
 test('stato ultimo invio push in italiano', () => {
   assert.equal(pushLastText(null), 'Nessun invio push finora.');
   assert.match(pushLastText({ at: '2026-12-23T18:00:00.000Z', kind: 'weekly-recap', ok: true, sent: 2, failed: 0 }), /^Recap settimanale · Riuscito · 2 dispositivi/);
+  assert.match(pushLastText({ at: '2026-12-31T18:00:00.000Z', kind: 'monthly-recap', ok: true, sent: 1, failed: 0 }), /^Recap mensile · Riuscito · 1 dispositivi/);
   assert.match(pushLastText({ at: '2026-12-23T18:00:00.000Z', kind: 'low-readiness', ok: false, sent: 0, failed: 1 }), /^Readiness bassa · Fallito/);
   assert.match(pushLastText({ at: '2026-12-23T18:00:00.000Z', kind: 'hard-workout', ok: false, sent: 0, failed: 0 }), /^Sedute dure · Nessun dispositivo attivo/);
 });

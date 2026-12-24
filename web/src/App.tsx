@@ -1452,11 +1452,12 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
   const intervals = conns.find((c: Any) => c.provider === 'intervals');
   const alertPreferences = {
     weeklyRecap: state.preferences?.trainingAlerts?.weeklyRecap === true,
+    monthlyRecap: state.preferences?.trainingAlerts?.monthlyRecap === true,
     hardWorkoutReminder: state.preferences?.trainingAlerts?.hardWorkoutReminder === true,
     lowReadiness: state.preferences?.trainingAlerts?.lowReadiness === true,
     push: state.preferences?.trainingAlerts?.push === true
   };
-  const emailAlertsOn = alertPreferences.weeklyRecap || alertPreferences.hardWorkoutReminder || alertPreferences.lowReadiness;
+  const emailAlertsOn = alertPreferences.weeklyRecap || alertPreferences.monthlyRecap || alertPreferences.hardWorkoutReminder || alertPreferences.lowReadiness;
   const alertsOn = emailAlertsOn || alertPreferences.push;
   const pushSupport = pushEnvironment();
   const pushConfigured = pushStatus?.configured === true && typeof pushStatus?.publicKey === 'string';
@@ -1489,12 +1490,17 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
     return () => { alive = false; };
   }, []);
   const recapAttempt = state.trainingAlerts?.weeklyRecap;
-  const recapDate = recapAttempt?.attemptedAt ? new Date(recapAttempt.attemptedAt) : null;
-  const recapWhen = recapDate && !Number.isNaN(recapDate.getTime())
-    ? new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(recapDate)
-    : '';
+  const monthlyRecapAttempt = state.trainingAlerts?.monthlyRecap;
+  const recapWhenText = (attempt: Any) => {
+    const date = attempt?.attemptedAt ? new Date(attempt.attemptedAt) : null;
+    return date && !Number.isNaN(date.getTime())
+      ? new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(date)
+      : '';
+  };
+  const recapWhen = recapWhenText(recapAttempt);
+  const monthlyRecapWhen = recapWhenText(monthlyRecapAttempt);
   const recapStatus: Any = { sent: 'Inviato', simulated: 'Simulato nel preview', failed: 'Fallito', sending: 'In corso' };
-  async function updateAlertPreference(key: 'weeklyRecap' | 'hardWorkoutReminder' | 'lowReadiness' | 'push', enabled: boolean, silent = false): Promise<boolean> {
+  async function updateAlertPreference(key: 'weeklyRecap' | 'monthlyRecap' | 'hardWorkoutReminder' | 'lowReadiness' | 'push', enabled: boolean, silent = false): Promise<boolean> {
     const preferences = { ...alertPreferences, [key]: enabled };
     setAlertBusy(true);
     try {
@@ -1699,6 +1705,7 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
         <fieldset className="alert-options" disabled={alertBusy}>
           <legend>Le mie notifiche</legend>
           <label><input type="checkbox" checked={alertPreferences.weeklyRecap} onChange={(e) => updateAlertPreference('weeklyRecap', e.target.checked)} /><span><strong>Recap settimanale</strong><small>Attività e carico degli ultimi 7 giorni.</small></span></label>
+          <label><input type="checkbox" checked={alertPreferences.monthlyRecap} onChange={(e) => updateAlertPreference('monthlyRecap', e.target.checked)} /><span><strong>Recap mensile</strong><small>Riepilogo del mese precedente: carico, sessioni, aderenza, sonno/HRV e note.</small></span></label>
           <label><input type="checkbox" checked={alertPreferences.hardWorkoutReminder} onChange={(e) => updateAlertPreference('hardWorkoutReminder', e.target.checked)} /><span><strong>Sedute dure imminenti</strong><small>Promemoria il giorno prima per sedute con carico ≥ 60.</small></span></label>
           <label><input type="checkbox" checked={alertPreferences.lowReadiness} onChange={(e) => updateAlertPreference('lowReadiness', e.target.checked)} /><span><strong>Readiness insolitamente bassa</strong><small>Avviso sotto 55 con dati recenti; indica se è stima.</small></span></label>
         </fieldset>
@@ -1716,6 +1723,7 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
           <div className="alert-status" role="status"><strong>Ultimo invio push</strong><span>{pushLastText(pushStatus?.lastPush)}</span></div>
         </div>
         <div className="alert-status" role="status"><strong>Ultimo recap settimanale</strong><span>{recapAttempt ? `${recapStatus[recapAttempt.status] || 'Stato non disponibile'}${recapWhen ? ` · ${recapWhen}` : ''}` : 'Nessun recap inviato finora.'}</span></div>
+        <div className="alert-status" role="status"><strong>Ultimo recap mensile</strong><span>{monthlyRecapAttempt ? `${recapStatus[monthlyRecapAttempt.status] || 'Stato non disponibile'}${monthlyRecapWhen ? ` · ${monthlyRecapWhen}` : ''}` : 'Nessun recap mensile inviato finora.'}</span></div>
       </article>
       <article className="card">
         <div className="card-head"><span className="kicker">Stato connessioni</span><span className="mini">{conns.length}</span></div>

@@ -39,7 +39,7 @@ import { validateCheckin, upsertCheckin, recoveryTrends, latestCheckin, subjecti
 import { buildWorkout, workoutLibrary, toIntervalsEvent, plannedWorkoutForActivity, weekPlanVsActual, checkWeek, proposeWeek, gearStatus, COACH_RULES } from './server/planning.mjs';
 import { dailyPlan, raceStrategy, adherence, nutritionInsights, focusProgress, FOCUS_PLANS, FOODS } from './server/fueling.mjs';
 import { strengthProgression, sessionVolume, normalizeSet, EXERCISES } from './server/strength.mjs';
-import { normalizeTrainingAlertPreferences, trainingAlertCandidates, weekRecapPeriod, hasWeeklyRecapAttempt, hasTrainingAlertAttempt, isStaleSending, liveEmailDeliveryAllowed, normalizePushSubscription, normalizePushSubscriptions, addPushSubscription, removePushSubscription, normalizePushLast, pushDeliveryKey } from './server/training-alerts.mjs';
+import { normalizeTrainingAlertPreferences, trainingAlertCandidates, weekRecapPeriod, hasWeeklyRecapAttempt, hasMonthlyRecapAttempt, hasTrainingAlertAttempt, isStaleSending, liveEmailDeliveryAllowed, normalizePushSubscription, normalizePushSubscriptions, addPushSubscription, removePushSubscription, normalizePushLast, pushDeliveryKey } from './server/training-alerts.mjs';
 import { vapidConfig, pushAlertPayload, sendPushCampaign } from './server/web-push.mjs';
 import { readResponseJson } from './server/provider-http.mjs';
 import { createRateLimiter, createDedupe, sanitizeLogText } from './server/rate-limit.mjs';
@@ -53,8 +53,9 @@ import { nutritionTargets, resolveWeight } from './server/nutrition-targets.mjs'
 import { createRequestId, logEvent, healthPayload } from './server/observability.mjs';
 import { shouldGzip, etagFor, ifNoneMatchMatches } from './server/static-assets.mjs';
 import { resolveTimezone, isoDayInTimezone, dayInTimezone, DEFAULT_TIMEZONE } from './server/timezone.mjs';
-import { dueCronJobs, weeklyCycleKey } from './server/cron-schedule.mjs';
+import { dueCronJobs, weeklyCycleKey, monthlyCycleKey } from './server/cron-schedule.mjs';
 import { filteredState, weekRecapText, trainingAlertEmail } from './server/recap.mjs';
+import { monthlyRecapContent } from './server/monthly-recap.mjs';
 import { ACCOUNT_DELETION_CONFIRMATION, isValidAccountDeletionConfirmation } from './server/account-deletion.mjs';
 import { APP_VERSION } from './server/version.mjs';
 import { applySecurityHeaders, sendJson, sendError, enforceRateLimit, readJson, cookieValue, authTokens } from './server/http-helpers.mjs';
@@ -204,6 +205,11 @@ async function sendRecapEmail(to, subject, text) {
 async function saveWeeklyRecapAttempt(userId, period, status, attemptedAt) {
   await mutateState(userId, (state) => {
     state.trainingAlerts = { ...(state.trainingAlerts || {}), weeklyRecap: { period, status, attemptedAt } };
+  });
+}
+async function saveMonthlyRecapAttempt(userId, period, status, attemptedAt) {
+  await mutateState(userId, (state) => {
+    state.trainingAlerts = { ...(state.trainingAlerts || {}), monthlyRecap: { period, status, attemptedAt } };
   });
 }
 async function saveTrainingAlertAttempt(userId, key, status, attemptedAt) {
@@ -526,7 +532,7 @@ async function runProviderChat(user, provider, history, ctx) {
 }
 
 let nightlyRun = null;
-const cronMarks = { nightly: '', weekly: '' };
+const cronMarks = { nightly: '', weekly: '', monthly: '' };
 function runNightly() {
   if (nightlyRun) return nightlyRun;
   nightlyRun = executeNightly().finally(() => { nightlyRun = null; });
@@ -598,6 +604,68 @@ async function executeWeeklyRecap() {
     } catch {
       out.failed += 1;
       if (attemptedAt) await saveWeeklyRecapAttempt(profile.id, period, 'failed', attemptedAt).catch(() => {});
+    }
+  }
+  return out;
+}
+let monthlyRecapRun = null;
+function runMonthlyRecap() {
+  if (monthlyRecapRun) return monthlyRecapRun;
+  monthlyRecapRun = executeMonthlyRecap().finally(() => { monthlyRecapRun = null; });
+  return monthlyRecapRun;
+}
+async function executeMonthlyRecap() {
+  if (!isGraphQLMode()) return { skipped: 'database', sent: 0, simulated: 0, failed: 0, skippedUsers: 0 };
+  const now = new Date();
+  const period = monthlyCycleKey(now, DEFAULT_TIMEZONE);
+  const profiles = await listProfiles();
+  const out = { sent: 0, simulated: 0, failed: 0, skippedUsers: 0 };
+  for (const profile of profiles) {
+    let attemptedAt = null;
+    try {
+      const state = await getState(profile.id);
+      const prefs = normalizeTrainingAlertPreferences(state.preferences?.trainingAlerts);
+      if (!prefs.monthlyRecap) {
+        out.skippedUsers += 1;
+        continue;
+      }
+      const previous = state.trainingAlerts?.monthlyRecap;
+      if (previous?.period === period) {
+        if (hasMonthlyRecapAttempt(previous, period)) out.skippedUsers += 1;
+        else if (isStaleSending(previous)) {
+          await saveMonthlyRecapAttempt(profile.id, period, 'failed', previous.attemptedAt);
+          out.failed += 1;
+        }
+        continue;
+      }
+      attemptedAt = new Date().toISOString();
+      await saveMonthlyRecapAttempt(profile.id, period, 'sending', attemptedAt);
+      const weekNotes = await listWeekNotes(profile.id);
+      const analysisNotes = await listAnalysisNotes(profile.id);
+      const recap = monthlyRecapContent({
+        state,
+        name: profile.displayName,
+        month: period,
+        today: isoDayInTimezone(0, resolveTimezone(state?.profile), now),
+        weekNotes,
+        analysisNotes
+      });
+      if (!recap) throw new Error('Recap mensile non disponibile.');
+      const result = profile.email
+        ? await sendRecapEmail(profile.email, recap.subject, recap.text)
+        : { ok: false };
+      await saveMonthlyRecapAttempt(profile.id, period, result.simulated ? 'simulated' : result.ok ? 'sent' : 'failed', attemptedAt);
+      if (result.simulated) out.simulated += 1;
+      else if (result.ok) out.sent += 1;
+      else out.failed += 1;
+      if (prefs.push) {
+        await sendPushToUser(profile.id, recap.push).catch((err) => {
+          logEvent('warn', 'push-errore', { kind: 'monthly-recap', message: String((err && err.message) || err) });
+        });
+      }
+    } catch {
+      out.failed += 1;
+      if (attemptedAt) await saveMonthlyRecapAttempt(profile.id, period, 'failed', attemptedAt).catch(() => {});
     }
   }
   return out;
@@ -895,7 +963,12 @@ async function handleRequest(req, res) {
       ? (cronMarks.weekly === weekKey ? { skipped: 'gia-eseguito' } : await withGraphQLAdmin(() => runWeeklyRecap()))
       : null;
     if (weekly && !weekly.skipped) cronMarks.weekly = weekKey;
-    return sendJson(res, 200, { ok: true, nightly, alerts, weekly });
+    const monthKey = monthlyCycleKey(now, DEFAULT_TIMEZONE);
+    const monthly = url.searchParams.get('monthly') === '1'
+      ? (cronMarks.monthly === monthKey ? { skipped: 'gia-eseguito' } : await withGraphQLAdmin(() => runMonthlyRecap()))
+      : null;
+    if (monthly && !monthly.skipped) cronMarks.monthly = monthKey;
+    return sendJson(res, 200, { ok: true, nightly, alerts, weekly, monthly });
   }
 
   // Callback OAuth (MCP e provider AI): si gestiscono prima della sessione
@@ -965,14 +1038,19 @@ async function handleAuthed(req, res, url, p, method, user) {
     const input = body.preferences;
     const keys = ['weeklyRecap', 'hardWorkoutReminder', 'lowReadiness'];
     if (!input || typeof input !== 'object' || Array.isArray(input) || keys.some((key) => typeof input[key] !== 'boolean')
-      || (input.push !== undefined && typeof input.push !== 'boolean')) {
+      || (input.push !== undefined && typeof input.push !== 'boolean')
+      || (input.monthlyRecap !== undefined && typeof input.monthlyRecap !== 'boolean')) {
       return sendError(res, 400, 'preferences', 'Preferenze degli avvisi non valide.');
     }
     const state = await getState(user.id);
     const current = normalizeTrainingAlertPreferences(state.preferences?.trainingAlerts);
     state.preferences = {
       ...(state.preferences || {}),
-      trainingAlerts: normalizeTrainingAlertPreferences({ ...input, push: input.push === undefined ? current.push : input.push }),
+      trainingAlerts: normalizeTrainingAlertPreferences({
+        ...input,
+        push: input.push === undefined ? current.push : input.push,
+        monthlyRecap: input.monthlyRecap === undefined ? current.monthlyRecap : input.monthlyRecap
+      }),
       trainingAlertsUpdatedAt: new Date().toISOString()
     };
     const stateVersion = await saveState(user.id, state);
@@ -2314,6 +2392,12 @@ async function runCronDue() {
           cronMarks.weekly = due.key;
           logEvent('info', 'cron-recap-settimanale', { sent: r.sent, simulated: r.simulated, failed: r.failed });
         } catch (err) { logEvent('error', 'cron-recap-failed', { message: String((err && err.message) || err) }); }
+      } else if (due.job === 'monthly') {
+        try {
+          const r = await withGraphQLAdmin(() => runMonthlyRecap());
+          cronMarks.monthly = due.key;
+          logEvent('info', 'cron-recap-mensile', { sent: r.sent, simulated: r.simulated, failed: r.failed });
+        } catch (err) { logEvent('error', 'cron-recap-mensile-failed', { message: String((err && err.message) || err) }); }
       }
     }
   } finally { cronRunning = false; }

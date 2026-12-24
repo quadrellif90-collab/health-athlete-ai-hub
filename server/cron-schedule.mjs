@@ -31,6 +31,27 @@ export function weeklyDueKey(now = new Date(), timezone = DEFAULT_TIMEZONE) {
   return '';
 }
 
+/** Chiave AAAA-MM del mese precedente alla data locale (mese appena concluso il giorno 1). */
+export function monthlyCycleKey(now = new Date(), timezone = DEFAULT_TIMEZONE) {
+  const day = dayInTimezone(now, timezone);
+  const [year, month] = day.split('-').map(Number);
+  const prev = new Date(Date.UTC(year, month - 2, 1));
+  return `${prev.getUTCFullYear()}-${String(prev.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+/**
+ * Recap mensile: il primo del mese dalle 03:00 locali, quando il cron
+ * notturno sveglia il servizio; se salta, recupera il giorno 2 fino alle 12:00.
+ * La chiave è il mese precedente (AAAA-MM), così non parte due volte.
+ */
+export function monthlyDueKey(now = new Date(), timezone = DEFAULT_TIMEZONE) {
+  const day = dayInTimezone(now, timezone);
+  const hour = hourInTimezone(now, timezone);
+  const dayOfMonth = Number(day.slice(8, 10));
+  if ((dayOfMonth === 1 && hour >= 3) || (dayOfMonth === 2 && hour < 12)) return monthlyCycleKey(now, timezone);
+  return '';
+}
+
 /** Job dovuti adesso, confrontati con i segni in memoria dell'istanza. */
 export function dueCronJobs({ now = new Date(), timezone = DEFAULT_TIMEZONE, marks = {} } = {}) {
   const jobs = [];
@@ -38,5 +59,7 @@ export function dueCronJobs({ now = new Date(), timezone = DEFAULT_TIMEZONE, mar
   if (nightly && marks.nightly !== nightly) jobs.push({ job: 'nightly', key: nightly });
   const weekly = weeklyDueKey(now, timezone);
   if (weekly && marks.weekly !== weekly) jobs.push({ job: 'weekly', key: weekly });
+  const monthly = monthlyDueKey(now, timezone);
+  if (monthly && marks.monthly !== monthly) jobs.push({ job: 'monthly', key: monthly });
   return jobs;
 }

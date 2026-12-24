@@ -58,7 +58,7 @@ function defaultState() {
     intervals: { fetchedAt: null, wellness: [], activities: [], events: [] },
     preferences: { units: 'metric', weekStart: 'monday', weeklySessionGoal: null, trainingAlerts: { ...DEFAULT_TRAINING_ALERT_PREFERENCES } }, workouts: [], analyses: [], gear: [], strength: [],
     races: [], focuses: [], weather: null, availability: {}, coach: { customRules: [], proposals: [] },
-    trainingAlerts: { weeklyRecap: null, deliveries: [], pushSubscriptions: [], pushLast: null }, records: []
+    trainingAlerts: { weeklyRecap: null, monthlyRecap: null, deliveries: [], pushSubscriptions: [], pushLast: null }, records: []
   };
 }
 
@@ -176,14 +176,15 @@ export function withDefaults(data) {
   out.preferences.weeklySessionGoal = normalizeWeeklySessionGoal(data.preferences?.weeklySessionGoal);
   out.coach = { ...base.coach, ...(data.coach || {}) };
   const storedAlerts = data.trainingAlerts && typeof data.trainingAlerts === 'object' ? data.trainingAlerts : {};
-  const recap = storedAlerts.weeklyRecap;
+  const recapRecord = (value, periodPattern) => value && typeof value === 'object'
+    && periodPattern.test(String(value.period || ''))
+    && ['sending', 'sent', 'simulated', 'failed'].includes(value.status)
+    && typeof value.attemptedAt === 'string'
+    ? { period: value.period, status: value.status, attemptedAt: value.attemptedAt }
+    : null;
   out.trainingAlerts = {
-    weeklyRecap: recap && typeof recap === 'object'
-      && /^\d{4}-\d{2}-\d{2}$/.test(String(recap.period || ''))
-      && ['sending', 'sent', 'simulated', 'failed'].includes(recap.status)
-      && typeof recap.attemptedAt === 'string'
-      ? { period: recap.period, status: recap.status, attemptedAt: recap.attemptedAt }
-      : null,
+    weeklyRecap: recapRecord(storedAlerts.weeklyRecap, /^\d{4}-\d{2}-\d{2}$/),
+    monthlyRecap: recapRecord(storedAlerts.monthlyRecap, /^\d{4}-\d{2}$/),
     deliveries: Array.isArray(storedAlerts.deliveries) ? storedAlerts.deliveries
       .filter((item) => item && typeof item.key === 'string' && item.key.length <= 120
         && ['sending', 'sent', 'simulated', 'failed'].includes(item.status) && typeof item.attemptedAt === 'string')

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { nightlyDueKey, weeklyDueKey, weeklyCycleKey, dueCronJobs } from '../server/cron-schedule.mjs';
+import { nightlyDueKey, weeklyDueKey, weeklyCycleKey, monthlyDueKey, monthlyCycleKey, dueCronJobs } from '../server/cron-schedule.mjs';
 
 test('cron notturno: dovuto dalle 03:00 locali e recuperabile in giornata', () => {
   // Inverno a Roma: UTC+1. 01:59 UTC = 02:59 locali, non ancora.
@@ -32,6 +32,16 @@ test('cron settimanale: domenica dalle 18:00 locali, recupero lunedì mattina', 
   assert.equal(weeklyCycleKey(new Date('2026-12-23T10:00:00.000Z'), 'Europe/Rome'), '2026-12-20');
 });
 
+test('cron mensile: giorno 1 dalle 03:00 locali, recupero giorno 2 fino alle 12:00', () => {
+  assert.equal(monthlyCycleKey(new Date('2027-01-15T12:00:00.000Z'), 'Europe/Rome'), '2026-12');
+  assert.equal(monthlyCycleKey(new Date('2027-03-01T08:00:00.000Z'), 'Europe/Rome'), '2027-02');
+  assert.equal(monthlyDueKey(new Date('2027-01-01T01:59:00.000Z'), 'Europe/Rome'), '');
+  assert.equal(monthlyDueKey(new Date('2027-01-01T02:00:00.000Z'), 'Europe/Rome'), '2026-12');
+  assert.equal(monthlyDueKey(new Date('2027-01-02T10:59:00.000Z'), 'Europe/Rome'), '2026-12');
+  assert.equal(monthlyDueKey(new Date('2027-01-02T11:00:00.000Z'), 'Europe/Rome'), '');
+  assert.equal(monthlyDueKey(new Date('2027-01-03T09:00:00.000Z'), 'Europe/Rome'), '');
+});
+
 test('job dovuti: una sola volta per chiave, indipendenti tra loro', () => {
   const now = new Date('2026-12-28T10:00:00.000Z'); // lunedì 11:00 a Roma
   assert.deepEqual(dueCronJobs({ now, timezone: 'Europe/Rome', marks: {} }), [
@@ -47,4 +57,11 @@ test('job dovuti: una sola volta per chiave, indipendenti tra loro', () => {
   assert.deepEqual(dueCronJobs({ now: nextDay, timezone: 'Europe/Rome', marks: { nightly: '2026-12-28', weekly: '2026-12-27' } }), [
     { job: 'nightly', key: '2026-12-29' }
   ]);
+  // Il primo del mese: notturna e recap mensile insieme, una sola volta per chiave.
+  const firstDay = new Date('2027-01-01T08:00:00.000Z'); // venerdì 09:00 a Roma
+  assert.deepEqual(dueCronJobs({ now: firstDay, timezone: 'Europe/Rome', marks: {} }), [
+    { job: 'nightly', key: '2027-01-01' },
+    { job: 'monthly', key: '2026-12' }
+  ]);
+  assert.deepEqual(dueCronJobs({ now: firstDay, timezone: 'Europe/Rome', marks: { nightly: '2027-01-01', monthly: '2026-12' } }), []);
 });

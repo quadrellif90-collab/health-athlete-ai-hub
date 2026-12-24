@@ -9,7 +9,7 @@ const MAX_PAYLOAD_BYTES = 3800;
 const PUSH_TTL_SECONDS = 12 * 60 * 60;
 const RECORD_SIZE = 4096;
 const B64URL = /^[A-Za-z0-9_-]+$/;
-export const PUSH_KINDS = Object.freeze(['weekly-recap', 'hard-workout', 'low-readiness']);
+export const PUSH_KINDS = Object.freeze(['weekly-recap', 'monthly-recap', 'hard-workout', 'low-readiness']);
 
 function decodeKey(value) {
   const text = String(value || '').trim();

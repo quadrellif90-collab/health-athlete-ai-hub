@@ -3,6 +3,7 @@ import { dayInTimezone, resolveTimezone } from './timezone.mjs';
 
 export const DEFAULT_TRAINING_ALERT_PREFERENCES = Object.freeze({
   weeklyRecap: false,
+  monthlyRecap: false,
   hardWorkoutReminder: false,
   lowReadiness: false,
   push: false
@@ -128,9 +129,17 @@ export function trainingAlertCandidates(state, now = new Date(), timezone = null
   return candidates;
 }
 
-export function hasWeeklyRecapAttempt(record, period, now = new Date()) {
+function hasRecapAttempt(record, period, now = new Date()) {
   if (record?.period !== period || !['sending', 'sent', 'simulated', 'failed'].includes(record?.status)) return false;
   return !isStaleSending(record, now);
+}
+
+export function hasWeeklyRecapAttempt(record, period, now = new Date()) {
+  return hasRecapAttempt(record, period, now);
+}
+
+export function hasMonthlyRecapAttempt(record, period, now = new Date()) {
+  return hasRecapAttempt(record, period, now);
 }
 
 export function hasTrainingAlertAttempt(deliveries, key, now = new Date()) {
@@ -147,7 +156,7 @@ export function isStaleSending(record, now = new Date()) {
 }
 
 export const MAX_PUSH_SUBSCRIPTIONS = 8;
-export const PUSH_ALERT_KINDS = Object.freeze(['weekly-recap', 'hard-workout', 'low-readiness']);
+export const PUSH_ALERT_KINDS = Object.freeze(['weekly-recap', 'monthly-recap', 'hard-workout', 'low-readiness']);
 
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
 

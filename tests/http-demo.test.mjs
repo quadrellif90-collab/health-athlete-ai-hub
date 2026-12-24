@@ -610,17 +610,22 @@ test('HTTP demo: push — stato senza chiavi VAPID, iscrizione per dispositivo e
   const again = await fetch(`${base}/api/push/subscribe`, { method: 'POST', headers: mutatingHeaders(auth), body: JSON.stringify({ subscription }) });
   assert.equal((await again.json()).subscriptions, 1, 'stesso dispositivo non duplica');
 
-  const prefs = await fetch(`${base}/api/training-alerts/preferences`, { method: 'PUT', headers: mutatingHeaders(auth), body: JSON.stringify({ preferences: { weeklyRecap: true, hardWorkoutReminder: false, lowReadiness: false, push: true } }) });
+  const prefs = await fetch(`${base}/api/training-alerts/preferences`, { method: 'PUT', headers: mutatingHeaders(auth), body: JSON.stringify({ preferences: { weeklyRecap: true, monthlyRecap: true, hardWorkoutReminder: false, lowReadiness: false, push: true } }) });
   assert.equal(prefs.status, 200);
   const prefsBody = await prefs.json();
   assert.equal(prefsBody.state.preferences.trainingAlerts.push, true);
   assert.equal(prefsBody.state.preferences.trainingAlerts.weeklyRecap, true);
+  assert.equal(prefsBody.state.preferences.trainingAlerts.monthlyRecap, true);
 
   const legacy = await fetch(`${base}/api/training-alerts/preferences`, { method: 'PUT', headers: mutatingHeaders(auth), body: JSON.stringify({ preferences: { weeklyRecap: true, hardWorkoutReminder: false, lowReadiness: false } }) });
   assert.equal(legacy.status, 200);
-  assert.equal((await legacy.json()).state.preferences.trainingAlerts.push, true, 'client vecchio non spegne il push');
+  const legacyBody = await legacy.json();
+  assert.equal(legacyBody.state.preferences.trainingAlerts.push, true, 'client vecchio non spegne il push');
+  assert.equal(legacyBody.state.preferences.trainingAlerts.monthlyRecap, true, 'client vecchio non spegne il recap mensile');
   const badPrefs = await fetch(`${base}/api/training-alerts/preferences`, { method: 'PUT', headers: mutatingHeaders(auth), body: JSON.stringify({ preferences: { weeklyRecap: true, hardWorkoutReminder: false, lowReadiness: false, push: 'sì' } }) });
   assert.equal(badPrefs.status, 400);
+  const badMonthly = await fetch(`${base}/api/training-alerts/preferences`, { method: 'PUT', headers: mutatingHeaders(auth), body: JSON.stringify({ preferences: { weeklyRecap: true, hardWorkoutReminder: false, lowReadiness: false, monthlyRecap: 'sì' } }) });
+  assert.equal(badMonthly.status, 400);
 
   const unsub = await fetch(`${base}/api/push/unsubscribe`, { method: 'POST', headers: mutatingHeaders(auth), body: JSON.stringify({ endpoint: subscription.endpoint }) });
   assert.equal(unsub.status, 200);
