@@ -527,6 +527,16 @@ test('HTTP demo: cron con chiave è idempotente a doppia chiamata', async () => 
   const bodyB = await b.json();
   assert.equal(bodyA.ok, true);
   assert.deepEqual(bodyA.nightly, bodyB.nightly);
+  assert.equal(bodyA.monthly, null);
+  const monthlyRes = await fetch(`${base}/api/cron?monthly=1`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-cron-key': 'segreto-cron-di-test-lungo-almeno-32-caratteri' },
+    body: '{}'
+  });
+  assert.equal(monthlyRes.status, 200);
+  const monthlyBody = await monthlyRes.json();
+  assert.equal(monthlyBody.ok, true);
+  assert.equal(monthlyBody.monthly?.skipped, 'database');
 });
 
 test('HTTP demo: MCP — strumenti e scelta dello strumento per una sorgente non collegata danno errori italiani', async () => {
