@@ -15,6 +15,7 @@ import { DENSITY_CHOICES, THEME_CHOICES, normalizeAppearance, writeAppearance } 
 import { applyAppearanceToDocument, storedAppearance } from './appearance-dom';
 import { api, loadConfig, demoLogin, exchangeNhostCallback, getToken, setToken, getStateVersion, setStateVersion, googleLoginUrl, subscribeNetwork, type Config } from './api';
 import { isNetworkError, isOffline, isPullViewport, networkNotice, pullDistance, pullMessage, pullPhase, shouldPullRefresh } from './network.mjs';
+import { TODAY_CARDS, defaultTodayCards, moveTodayCard, normalizeTodayCards, readTodayCards, toggleTodayCard, visibleTodayCards, writeTodayCards } from './today-cards.mjs';
 // Viste pesanti caricate a richiesta: login e shell restano leggeri,
 // i chunk arrivano quando apri la sezione (cache immutabile sugli asset).
 const loadExtra = () => import('./views-extra');
@@ -57,6 +58,9 @@ const RecoveryPanel = lazyView(loadRecovery, 'RecoveryPanel');
 type Any = Record<string, any>;
 const pad = (n: number) => String(n).padStart(2, '0');
 const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+function localStorageOrNull() {
+  try { return typeof window === 'undefined' ? null : window.localStorage; } catch { return null; }
+}
 const TRAINING_LOCAL_SUBTABS = ['settimana', 'archivio', 'builder', 'analisi', 'forza', 'board'];
 const NUTRITION_SUBTABS = ['piano', 'diario', 'ricette'];
 type HashRoute = { tab: string; profileSection: string; trainingSection: string; month: string };
@@ -486,6 +490,8 @@ function WeekBars({ state }: { state: Any }) {
 }
 
 function TodayView({ state, me, save, toast, onAction }: { state: Any; me: Any; save: (s: Any) => Promise<void>; toast: (s: string) => void; onAction: (target: string) => void }) {
+  const [cardPrefs, setCardPrefs] = useState<Any>(() => readTodayCards(localStorageOrNull()));
+  const [customizing, setCustomizing] = useState(false);
   const w = latest(state);
   const r = checks(state);
   const acts = [...activities(state)].sort((a, b) => String(b.date).localeCompare(String(a.date)));
@@ -496,20 +502,21 @@ function TodayView({ state, me, save, toast, onAction }: { state: Any; me: Any; 
   const wt = weightOf(state);
   const remaining = tg.kcal == null ? null : tg.kcal - nut.kcal;
   const noData = !acts.length && !wellness(state).length;
-  if (noData) {
-    return (
-      <section>
-        <div className="view-head"><p className="kicker">OGGI · {dateIt(todayStr())}</p><h1>La tua plancia è vuota.</h1><p>Collega Intervals.icu o usa diario e coach locale.</p></div>
-        <FirstStepsCard state={state} me={me} onAction={onAction} />
-        <EmptyState title="Collega i tuoi servizi" description="Intervals.icu, Open Food Facts e Open-Meteo sono gratuiti. MCP opzionali." actionLabel="Apri Integrazioni" onAction={() => onAction('integrations')} />
-      </section>
-    );
+  const prefs = normalizeTodayCards(cardPrefs);
+  const visibleIds = visibleTodayCards(prefs);
+
+  function saveCards(next: Any) {
+    const clean = normalizeTodayCards(next);
+    setCardPrefs(clean);
+    writeTodayCards(localStorageOrNull(), clean);
   }
-  return (
-    <section>
-      <div className="view-head"><p className="kicker">OGGI · {dateIt(todayStr())}</p><h1>Come stai oggi.</h1>{!!Object.keys(state.syncMeta || {}).length && <p className="mini">Dati {Object.entries(state.syncMeta).map(([provider, meta]: [string, Any]) => `${provider === 'intervals' ? 'Intervals.icu' : provider.replace(/^mcp:/, '')}: ${freshnessText({ syncMeta: meta })}`).join(' · ')}</p>}<p>{r.score === null ? 'Readiness non disponibile: registra recupero o collega una sorgente.' : r.score >= 80 ? 'Pronto a spingere' : r.score >= 65 ? 'Giorno buono per lavorare' : r.score >= 50 ? 'Tieni la seduta controllata' : 'Meglio scaricare o Z2'}.</p></div>
-      <FirstStepsCard state={state} me={me} onAction={onAction} />
-      <div className="grid two">
+  function toggleCard(id: string) { saveCards(toggleTodayCard(cardPrefs, id)); }
+  function moveCard(id: string, direction: number) { saveCards(moveTodayCard(cardPrefs, id, direction)); }
+  function resetCards() { saveCards(defaultTodayCards()); }
+
+  const cardContent: Record<string, any> = {
+    readiness: (
+      <div className="today-card-stack">
         <article className="card ink">
           <div className="card-head"><span className="kicker">Pronto</span><span className="pill light">{r.source}</span></div>
           <div className="display">{r.score === null ? '—' : r.score}{r.score !== null && <span className="unit">/100</span>}</div>
@@ -519,33 +526,97 @@ function TodayView({ state, me, save, toast, onAction }: { state: Any; me: Any; 
             <div><strong>{w.restingHr != null ? `${fmt(w.restingHr)} bpm` : '—'}</strong><span>FC riposo</span></div>
           </div>
         </article>
-        <WeatherCard state={state} save={save} toast={toast} />
-      </div>
-      <div className="grid two">
-        <article className="card">
-          <div className="card-head"><span className="kicker">Oggi in programma</span><span className="pill">{evs.length ? `${evs.length} eventi` : 'Riposo'}</span></div>
-          {evs.length ? evs.map((e: Any) => <div className="row" key={e.id}><span className="dot" /><div><strong>{e.name}</strong><p>{categoryLabel(e.category)}{e.load ? ` · carico ${fmt(e.load)}` : ''}</p></div></div>) : <p className="empty-mini">Nessuna seduta in programma. Aggiungila da Allenamento → Settimana.</p>}
-          <div className="card-head" style={{ marginTop: 16 }}><span className="kicker">Carico settimana</span><span className="mini">{recent7} attività negli ultimi 7 giorni</span></div>
-          <WeekBars state={state} />
-        </article>
-        <article className="card">
-          <div className="card-head"><span className="kicker">Bilancio energetico</span><span className="pill">{fmt(nut.kcal)} / {fmt(tg.kcal)} kcal</span></div>
-          {remaining === null ? <p className="empty-mini">Target non disponibile: completa il profilo atleta in Corpo ({tg.missing.join(', ')}).</p> : <div className="display sm">{remaining >= 0 ? fmt(remaining) : `+${fmt(Math.abs(remaining))}`}<span className="unit">kcal {remaining >= 0 ? 'rimaste' : 'oltre'}</span></div>}
-          <div className="macro"><div><span>Proteine</span><span>{fmt(nut.protein)} / {fmt(tg.protein)} g</span></div><div className="progress"><span style={{ width: `${Math.min(100, tg.protein ? nut.protein / tg.protein * 100 : 0)}%`, background: 'var(--flame)' }} /></div></div>
-          <div className="macro"><div><span>Carboidrati</span><span>{fmt(nut.carbs)} / {fmt(tg.carbs)} g</span></div><div className="progress"><span style={{ width: `${Math.min(100, tg.carbs ? nut.carbs / tg.carbs * 100 : 0)}%`, background: 'var(--moss)' }} /></div></div>
-          <div className="macro"><div><span>Grassi</span><span>{fmt(nut.fat)} / {fmt(tg.fat)} g</span></div><div className="progress"><span style={{ width: `${Math.min(100, tg.fat ? nut.fat / tg.fat * 100 : 0)}%`, background: 'var(--gold)' }} /></div></div>
-          <p className="hint">Acqua {fmt(nut.waterMl)} / {fmt(state?.diet?.waterTargetMl || 2500)} ml. Carico di oggi {fmt(tg.load)}.</p>
-        </article>
         <article className="card">
           <div className="card-head"><span className="kicker">Forma e peso</span><span className="pill">{wt ? `${fmt(wt.kg, 1)} kg` : '—'}</span></div>
           <div className="metrics"><div><strong>{r.ctl === null ? '—' : fmt(r.ctl, 1)}</strong><span>Fitness</span></div><div><strong>{r.atl === null ? '—' : fmt(r.atl, 1)}</strong><span>Fatica</span></div><div><strong style={{ color: r.form !== null && r.form >= 0 ? 'var(--moss)' : 'var(--danger)' }}>{r.form === null ? '—' : `${r.form > 0 ? '+' : ''}${fmt(r.form, 1)}`}</strong><span>Forma</span></div></div>
           <p className="hint">Fitness, fatica e forma da Intervals.icu; sonno, HRV e FC in Corpo.</p>
         </article>
       </div>
+    ),
+    weather: <WeatherCard state={state} save={save} toast={toast} />,
+    events: (
+      <article className="card">
+        <div className="card-head"><span className="kicker">Oggi in programma</span><span className="pill">{evs.length ? `${evs.length} eventi` : 'Riposo'}</span></div>
+        {evs.length ? evs.map((e: Any) => <div className="row" key={e.id}><span className="dot" /><div><strong>{e.name}</strong><p>{categoryLabel(e.category)}{e.load ? ` · carico ${fmt(e.load)}` : ''}</p></div></div>) : <p className="empty-mini">Nessuna seduta in programma. Aggiungila da Allenamento → Settimana.</p>}
+      </article>
+    ),
+    load: (
+      <article className="card">
+        <div className="card-head"><span className="kicker">Carico settimana</span><span className="mini">{recent7} attività negli ultimi 7 giorni</span></div>
+        <WeekBars state={state} />
+      </article>
+    ),
+    nutrition: (
+      <article className="card">
+        <div className="card-head"><span className="kicker">Bilancio energetico</span><span className="pill">{fmt(nut.kcal)} / {fmt(tg.kcal)} kcal</span></div>
+        {remaining === null ? <p className="empty-mini">Target non disponibile: completa il profilo atleta in Corpo ({tg.missing.join(', ')}).</p> : <div className="display sm">{remaining >= 0 ? fmt(remaining) : `+${fmt(Math.abs(remaining))}`}<span className="unit">kcal {remaining >= 0 ? 'rimaste' : 'oltre'}</span></div>}
+        <div className="macro"><div><span>Proteine</span><span>{fmt(nut.protein)} / {fmt(tg.protein)} g</span></div><div className="progress"><span style={{ width: `${Math.min(100, tg.protein ? nut.protein / tg.protein * 100 : 0)}%`, background: 'var(--flame)' }} /></div></div>
+        <div className="macro"><div><span>Carboidrati</span><span>{fmt(nut.carbs)} / {fmt(tg.carbs)} g</span></div><div className="progress"><span style={{ width: `${Math.min(100, tg.carbs ? nut.carbs / tg.carbs * 100 : 0)}%`, background: 'var(--moss)' }} /></div></div>
+        <div className="macro"><div><span>Grassi</span><span>{fmt(nut.fat)} / {fmt(tg.fat)} g</span></div><div className="progress"><span style={{ width: `${Math.min(100, tg.fat ? nut.fat / tg.fat * 100 : 0)}%`, background: 'var(--gold)' }} /></div></div>
+        <p className="hint">Acqua {fmt(nut.waterMl)} / {fmt(state?.diet?.waterTargetMl || 2500)} ml. Carico di oggi {fmt(tg.load)}.</p>
+      </article>
+    ),
+    activities: (
       <article className="card">
         <div className="card-head"><span className="kicker">Ultime attività</span><span className="mini">{acts.length}</span></div>
         {acts.length ? acts.slice(0, 6).map((a: Any) => <div className="activity" key={a.id || `${a.date}-${a.name}`}><span className="sport">{sportOf(a).slice(0, 2).toUpperCase()}</span><div><strong>{a.name}</strong><p>{dateIt(a.date)} · {fmt(a.movingMin)} min · {fmt(a.distanceKm, 1)} km · carico {fmt(a.load)}</p></div></div>) : <p className="empty-mini">Nessuna attività recente: sincronizza Intervals.icu o registra un allenamento.</p>}
       </article>
+    )
+  };
+
+  const customizeButton = (
+    <button type="button" className="btn small today-customize-trigger" onClick={() => setCustomizing((open) => !open)} aria-expanded={customizing} aria-controls="today-customize-panel">{customizing ? 'Fine' : 'Modifica'}</button>
+  );
+  const customizePanel = customizing ? (
+    <section className="card today-customize" id="today-customize-panel" aria-label="Personalizza le card di Oggi">
+      <div className="card-head today-customize-head">
+        <div><span className="kicker">Personalizza</span><h2 className="today-customize-title">Card di Oggi</h2></div>
+        <button type="button" className="btn small" onClick={resetCards}>Ripristina predefinite</button>
+      </div>
+      <p className="hint">Mostra o nascondi le card e cambia il loro ordine. Le modifiche si applicano subito e restano su questo dispositivo.</p>
+      <ol className="today-customize-list">
+        {prefs.order.map((id: string, index: number) => {
+          const meta = TODAY_CARDS.find((card: Any) => card.id === id) || { label: id, description: '' };
+          const visible = !prefs.hidden.includes(id);
+          return (
+            <li className="today-customize-row" key={id}>
+              <div className="today-customize-copy"><strong>{meta.label}</strong><span>{meta.description}</span></div>
+              <div className="today-customize-actions">
+                <button type="button" role="switch" aria-checked={visible} aria-label={`Mostra o nascondi ${meta.label}`} className={`today-switch${visible ? ' active' : ''}`} onClick={() => toggleCard(id)}>
+                  <span className="today-switch-track" aria-hidden="true"><span /></span>
+                  <span className="today-switch-state">{visible ? 'Visibile' : 'Nascosta'}</span>
+                </button>
+                <div className="today-order" role="group" aria-label={`Ordine di ${meta.label}`}>
+                  <button type="button" className="btn small" onClick={() => moveCard(id, -1)} disabled={index === 0} aria-label={`Sposta ${meta.label} su`}>↑</button>
+                  <button type="button" className="btn small" onClick={() => moveCard(id, 1)} disabled={index === prefs.order.length - 1} aria-label={`Sposta ${meta.label} giù`}>↓</button>
+                </div>
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+    </section>
+  ) : null;
+
+  return (
+    <section>
+      <div className="view-head today-head">
+        <div className="today-head-top"><p className="kicker">OGGI · {dateIt(todayStr())}</p>{customizeButton}</div>
+        <h1>{noData ? 'La tua plancia è vuota.' : 'Come stai oggi.'}</h1>
+        {noData ? <p>Collega Intervals.icu o usa diario e coach locale.</p> : <>
+          {!!Object.keys(state.syncMeta || {}).length && <p className="mini">Dati {Object.entries(state.syncMeta).map(([provider, meta]: [string, Any]) => `${provider === 'intervals' ? 'Intervals.icu' : provider.replace(/^mcp:/, '')}: ${freshnessText({ syncMeta: meta })}`).join(' · ')}</p>}
+          <p>{r.score === null ? 'Readiness non disponibile: registra recupero o collega una sorgente.' : r.score >= 80 ? 'Pronto a spingere' : r.score >= 65 ? 'Giorno buono per lavorare' : r.score >= 50 ? 'Tieni la seduta controllata' : 'Meglio scaricare o Z2'}.</p>
+        </>}
+      </div>
+      {customizePanel}
+      <FirstStepsCard state={state} me={me} onAction={onAction} />
+      {noData
+        ? <EmptyState title="Collega i tuoi servizi" description="Intervals.icu, Open Food Facts e Open-Meteo sono gratuiti. MCP opzionali." actionLabel="Apri Integrazioni" onAction={() => onAction('integrations')} />
+        : <div className="grid two today-cards">
+            {visibleIds.length ? visibleIds.map((id: string) => (
+              <div className={`today-card-slot today-card-slot-${id}`} key={id}>{cardContent[id]}</div>
+            )) : <p className="card empty-mini today-cards-empty">Nessuna card visibile. Usa Modifica per mostrarne una.</p>}
+          </div>}
     </section>
   );
 }

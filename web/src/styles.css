@@ -1579,3 +1579,48 @@ body {
   .network-bar, .refresh-trigger, .pull-indicator { transition: none !important; }
   .pull-indicator.refreshing .pull-indicator-icon { animation: none !important; }
 }
+
+
+/* Personalizzazione delle card di Oggi */
+.today-head-top { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.today-head-top .kicker { margin: 0; }
+.today-customize-trigger { flex: none; min-height: 44px; }
+.today-cards { align-items: start; }
+.today-card-slot { display: flex; min-width: 0; }
+.today-card-slot > * { flex: 1 1 auto; min-width: 0; }
+.today-cards > .today-card-slot:only-child { grid-column: 1 / -1; }
+.today-card-stack { display: flex; flex-direction: column; gap: 16px; flex: 1 1 auto; min-width: 0; }
+.today-card-stack > * { min-width: 0; }
+.today-cards-empty { grid-column: 1 / -1; margin: 0; }
+.today-customize { margin-bottom: 18px; }
+.today-customize-head { align-items: flex-start; }
+.today-customize-title { margin: 2px 0 0; font-family: var(--font-display); font-weight: 700; font-size: clamp(20px, 5vw, 26px); line-height: 1.05; letter-spacing: -0.01em; }
+.today-customize-head .btn { flex: none; }
+.today-customize-list { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; }
+.today-customize-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 12px; padding: 12px 0; border-top: 1px solid var(--line); }
+.today-customize-row:first-child { border-top: 0; padding-top: 4px; }
+.today-customize-copy { flex: 1 1 190px; min-width: 0; }
+.today-customize-copy strong { display: block; font-size: 14px; overflow-wrap: anywhere; }
+.today-customize-copy span { display: block; margin-top: 2px; font-size: 12px; line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
+.today-customize-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; flex: none; }
+.today-switch {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 10px;
+  border: 1px solid var(--line); border-radius: 999px; background: var(--chalk); color: var(--muted); font-size: 11px; font-weight: 700;
+}
+.today-switch-track { position: relative; width: 34px; height: 20px; flex: none; border-radius: 999px; background: rgba(var(--ink-rgb), 0.16); }
+.today-switch-track > span { position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--paper); transition: transform 0.15s ease; }
+.today-switch.active { color: var(--ink); border-color: rgba(var(--moss-rgb), 0.45); background: rgba(var(--moss-rgb), 0.10); }
+.today-switch.active .today-switch-track { background: var(--moss); }
+.today-switch.active .today-switch-track > span { transform: translateX(14px); }
+.today-order { display: inline-flex; gap: 6px; flex: none; }
+.today-order .btn { min-width: 44px; padding: 6px 10px; }
+@media (max-width: 430px) {
+  .today-customize-row { align-items: stretch; }
+  .today-customize-actions { width: 100%; justify-content: space-between; }
+  .today-switch { flex: 1; justify-content: flex-start; }
+}
+:root[data-density="compact"] .today-customize-row { padding: 9px 0; }
+:root[data-density="compact"] .today-card-stack { gap: 10px; }
+@media (prefers-reduced-motion: reduce) {
+  .today-switch-track > span { transition: none !important; }
+}
