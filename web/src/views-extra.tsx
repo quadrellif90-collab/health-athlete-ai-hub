@@ -19,6 +19,7 @@ import { monthWeightTrend, monthWeightDayLabel } from './month-weight-trend.mjs'
 import { searchKey, workoutTargetId } from './global-search.mjs';
 import { AdherenceSkeleton, AnalysisSkeleton, FuelingSkeleton, MonthContentSkeleton, PlanMealsSkeleton, SkeletonChart, SkeletonInline, SkeletonKeyValue, SkeletonRows } from './skeletons';
 import { pad, todayStr, fmt, dateIt, fullDateIt, archivePeriodLabel, clock, categoryLabel, sportTypeLabel, workoutTargetText, comparisonMeasure, comparisonPace, comparisonOptional, csvCell, comparisonCsv } from './views-format.mjs';
+import { weatherConditionLabel, weatherForecast } from './weather-forecast.mjs';
 
 type Any = Record<string, any>;
 function downloadCsv(filename: string, text: string) {
@@ -3019,6 +3020,7 @@ export function WeatherCard({ state, save, toast }: { state: Any; save: (s: Any)
   const w = state?.weather;
   const [busy, setBusy] = useState(false);
   const current = w?.current;
+  const forecast = weatherForecast(w?.daily, todayStr());
   async function fetchWeather() {
     if (busy) return;
     if (!navigator.geolocation) { toast('Posizione non disponibile'); return; }
@@ -3032,17 +3034,27 @@ export function WeatherCard({ state, save, toast }: { state: Any; save: (s: Any)
       finally { setBusy(false); }
     }, (err) => { toast(err && err.code === 1 ? 'Permesso posizione negato: riabilitalo e riprova.' : 'Posizione non disponibile: riprova.'); setBusy(false); }, { timeout: 10000 });
   }
-  const code = Number(current?.weather_code);
-  const label = code === 0 ? 'Sereno' : code <= 3 ? 'Poco nuvoloso' : code <= 48 ? 'Nebbia' : code <= 67 ? 'Pioggia' : code <= 77 ? 'Neve' : code <= 82 ? 'Rovesci' : 'Temporale';
+  const label = weatherConditionLabel(current?.weather_code) || 'non disponibile';
   const fetchedRaw = typeof w?.fetchedAt === 'string' ? w.fetchedAt : '';
   const fetchedDate = /^\d{4}-\d{2}-\d{2}/.test(fetchedRaw) ? fetchedRaw.slice(0, 10) : '';
   return (
     <article className="card">
       <div className="card-head"><span className="kicker">Meteo per uscire</span><button className="btn small" onClick={fetchWeather} disabled={busy}>{busy ? 'Aggiorno…' : w ? 'Aggiorna' : 'Usa posizione'}</button></div>
-      {current ? <div>
-        <div className="display sm">{fmt(current.temperature_2m)}°<span className="unit">{label} · percepita {fmt(current.apparent_temperature)}°</span></div>
-        <div className="metrics"><div><strong>{fmt(current.precipitation, 1)} mm</strong><span>Pioggia</span></div><div><strong>{fmt(current.wind_speed_10m)} km/h</strong><span>Vento</span></div><div><strong>{w.daily?.temperature_2m_max?.[0] != null ? `${fmt(w.daily.temperature_2m_min?.[0])}–${fmt(w.daily.temperature_2m_max?.[0])}°` : '—'}</strong><span>Oggi</span></div></div>
-        {w.daily?.precipitation_probability_max?.[0] != null && <p className="hint">Pioggia {fmt(w.daily.precipitation_probability_max[0])}% · vento max {fmt(w.daily.wind_speed_10m_max?.[0])} km/h. Se piove o c’è vento, meglio indoor.</p>}
+      {w ? <div>
+        {current ? <>
+          <div className="display sm">{fmt(current.temperature_2m)}°<span className="unit">{label} · percepita {fmt(current.apparent_temperature)}°</span></div>
+          <div className="metrics"><div><strong>{fmt(current.precipitation, 1)} mm</strong><span>Pioggia</span></div><div><strong>{fmt(current.wind_speed_10m)} km/h</strong><span>Vento</span></div><div><strong>{w.daily?.temperature_2m_max?.[0] != null ? `${fmt(w.daily.temperature_2m_min?.[0])}–${fmt(w.daily.temperature_2m_max?.[0])}°` : '—'}</strong><span>Oggi</span></div></div>
+          {w.daily?.precipitation_probability_max?.[0] != null && <p className="hint">Pioggia {fmt(w.daily.precipitation_probability_max[0])}% · vento max {fmt(w.daily.wind_speed_10m_max?.[0])} km/h. Se piove o c’è vento, meglio indoor.</p>}
+        </> : <p className="empty-mini">Meteo attuale non disponibile.</p>}
+        <p className="weather-forecast-title">Prossimi tre giorni</p>
+        <div className="weather-forecast" role="list" aria-label="Previsioni dei prossimi tre giorni">
+          {forecast.map((day) => (
+            <div className="weather-day" role="listitem" key={day.date || day.label} aria-label={`${day.label}: ${day.available ? `${day.condition}, ${day.tempLabel}` : 'non disponibile'}`}>
+              <span className="weather-day-label">{day.label}</span>
+              {day.available ? <><strong>{day.condition}</strong><span className="weather-day-temp">{day.tempLabel}</span></> : <span className="weather-day-missing">non disponibile</span>}
+            </div>
+          ))}
+        </div>
         <p className="hint">Fonte Open-Meteo (senza chiave), {fetchedDate ? `aperto il ${fetchedDate}.` : 'data non disponibile.'}</p>
       </div> : <p className="empty-mini">Tocca «Usa posizione» per meteo, pioggia e vento di oggi.</p>}
     </article>
