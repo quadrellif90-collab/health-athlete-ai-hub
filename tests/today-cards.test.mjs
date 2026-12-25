@@ -5,7 +5,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   TODAY_CARDS,
+  TODAY_CARDS_PREF_KEY,
   TODAY_CARDS_STORAGE_KEY,
+  accountTodayCards,
   defaultTodayCards,
   moveTodayCard,
   normalizeTodayCards,
@@ -14,6 +16,7 @@ import {
   serializeTodayCards,
   toggleTodayCard,
   visibleTodayCards,
+  withAccountTodayCards,
   writeTodayCards
 } from '../web/src/today-cards.mjs';
 
@@ -119,17 +122,82 @@ test('mostrare/nascondere e riordinare: visibili in ordine, bordi e nessuna muta
   assert.deepEqual(hiddenMove.hidden, ['weather']);
 });
 
+test('stato account: legge solo una disposizione presente e valida', () => {
+  assert.equal(accountTodayCards({}), null);
+  assert.equal(accountTodayCards(null), null);
+  assert.equal(accountTodayCards({ preferences: {} }), null);
+  assert.equal(accountTodayCards({ preferences: { todayCards: null } }), null);
+  assert.equal(accountTodayCards({ preferences: { todayCards: 'x' } }), null);
+  assert.equal(accountTodayCards({ preferences: { todayCards: [] } }), null);
+  assert.equal(accountTodayCards({ preferences: { todayCards: {} } }), null);
+  const partial = accountTodayCards({ preferences: { todayCards: { order: ['activities'], hidden: ['weather', 'ignota'] } } });
+  assert.equal(partial.order[0], 'activities');
+  assert.equal(partial.order.length, 6);
+  assert.deepEqual(partial.hidden, ['weather']);
+  assert.deepEqual(accountTodayCards({ preferences: { [TODAY_CARDS_PREF_KEY]: { order: IDS, hidden: [] } } }), { order: IDS, hidden: [] });
+});
+
+test('copia dello stato per il salvataggio sull’account: tocca solo preferences.todayCards', () => {
+  const state = {
+    profile: { name: 'Atleta' },
+    diet: { goal: 'performance' },
+    nutrition: { '2026-12-25': { meals: [] } },
+    intervals: { activities: [] },
+    preferences: { units: 'metric', weeklySessionGoal: 5, mcpTokenVersion: 3, trainingAlerts: { weeklyRecap: true }, altro: 'resta' }
+  };
+  const snapshot = JSON.stringify(state);
+  const cards = { order: ['activities', 'weather', 'events', 'load', 'nutrition', 'readiness'], hidden: ['weather'] };
+  const next = withAccountTodayCards(state, cards);
+  assert.equal(JSON.stringify(state), snapshot);
+  assert.notEqual(next, state);
+  assert.notEqual(next.preferences, state.preferences);
+  assert.deepEqual(next.profile, state.profile);
+  assert.deepEqual(next.diet, state.diet);
+  assert.deepEqual(next.nutrition, state.nutrition);
+  assert.deepEqual(next.intervals, state.intervals);
+  assert.deepEqual(next.preferences.trainingAlerts, state.preferences.trainingAlerts);
+  assert.equal(next.preferences.units, 'metric');
+  assert.equal(next.preferences.weeklySessionGoal, 5);
+  assert.equal(next.preferences.mcpTokenVersion, 3);
+  assert.equal(next.preferences.altro, 'resta');
+  assert.deepEqual(next.preferences.todayCards, normalizeTodayCards(cards));
+  assert.deepEqual(next.preferences.todayCards.hidden, ['weather']);
+  const created = withAccountTodayCards({ profile: { name: 'B' } }, cards);
+  assert.deepEqual(created.profile, { name: 'B' });
+  assert.deepEqual(created.preferences.todayCards, normalizeTodayCards(cards));
+  const bad = withAccountTodayCards({ preferences: { units: 'metric' } }, { order: ['weather', 'x'], hidden: ['bogus'] });
+  assert.deepEqual(bad.preferences.todayCards, normalizeTodayCards({ order: ['weather', 'x'], hidden: ['bogus'] }));
+  assert.equal(bad.preferences.units, 'metric');
+  assert.deepEqual(withAccountTodayCards(null, cards).preferences.todayCards, normalizeTodayCards(cards));
+});
+
 test('Oggi: pulsante Modifica, pannello con interruttori e frecce, ripristino e salvataggio locale', () => {
   const app = read('web/src/App.tsx');
   const css = read('web/src/styles.css');
-  assert.match(app, /import \{ TODAY_CARDS, defaultTodayCards, moveTodayCard, normalizeTodayCards, readTodayCards, toggleTodayCard, visibleTodayCards, writeTodayCards \} from '\.\/today-cards\.mjs'/);
-  assert.match(app, /const \[cardPrefs, setCardPrefs\] = useState<Any>\(\(\) => readTodayCards\(localStorageOrNull\(\)\)\)/);
+  assert.match(app, /import \{ TODAY_CARDS, accountTodayCards, defaultTodayCards, moveTodayCard, normalizeTodayCards, readTodayCards, serializeTodayCards, toggleTodayCard, visibleTodayCards, withAccountTodayCards, writeTodayCards \} from '\.\/today-cards\.mjs'/);
+  assert.match(app, /const \[cardPrefs, setCardPrefs\] = useState<Any>\(\(\) => \{/);
+  assert.match(app, /const fromAccount = accountTodayCards\(state\);/);
+  assert.match(app, /return fromAccount \|\| readTodayCards\(localStorageOrNull\(\)\);/);
+  assert.match(app, /const accountLayoutLoaded = useRef\(false\);/);
+  assert.match(app, /if \(accountLayoutLoaded\.current\) return;/);
+  assert.match(app, /serializeTodayCards\(current\) === serializeTodayCards\(fromAccount\) \? current : fromAccount/);
   assert.match(app, /const \[customizing, setCustomizing\] = useState\(false\)/);
   assert.match(app, /const visibleIds = visibleTodayCards\(prefs\)/);
   assert.match(app, /writeTodayCards\(localStorageOrNull\(\), clean\)/);
+  assert.match(app, /writeTodayCards\(localStorageOrNull\(\), fromAccount\)/);
+  assert.match(app, /const savedOnAccount = !!accountCards && serializeTodayCards\(accountCards\) === serializeTodayCards\(prefs\);/);
   assert.match(app, /toggleTodayCard\(cardPrefs, id\)/);
   assert.match(app, /moveTodayCard\(cardPrefs, id, direction\)/);
   assert.match(app, /defaultTodayCards\(\)/);
+  assert.match(app, /async function saveCardsOnAccount\(\)/);
+  assert.match(app, /await save\(withAccountTodayCards\(state, cardPrefs\)\)/);
+  assert.match(app, /Disposizione salvata sull’account/);
+  assert.match(app, /today-account-sync/);
+  assert.match(app, /Salva sull’account/);
+  assert.match(app, /Salvata sull’account/);
+  assert.match(app, /Sincronizzata con il tuo account su tutti i dispositivi\./);
+  assert.match(app, /Per ora è salvata solo su questo dispositivo\./);
+  assert.match(app, /disabled=\{savingCards \|\| savedOnAccount\}/);
 
   assert.match(app, /today-customize-trigger/);
   assert.match(app, /aria-expanded=\{customizing\}/);
@@ -164,6 +232,8 @@ test('Oggi: pulsante Modifica, pannello con interruttori e frecce, ripristino e 
   assert.match(css, /\.today-order \.btn \{/);
   assert.match(css, /\.today-card-slot \{/);
   assert.match(css, /\.today-card-stack \{/);
+  assert.match(css, /\.today-account-sync \{/);
+  assert.match(css, /@media \(max-width: 430px\) \{\s*\.today-account-sync \.btn \{ width: 100%; \}/);
   assert.match(css, /@media \(max-width: 430px\) \{\s*\.today-customize-row \{/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.today-switch-track > span \{ transition: none !important; \}/);
 });

@@ -15,7 +15,7 @@ import { DENSITY_CHOICES, THEME_CHOICES, normalizeAppearance, writeAppearance } 
 import { applyAppearanceToDocument, storedAppearance } from './appearance-dom';
 import { api, loadConfig, demoLogin, exchangeNhostCallback, getToken, setToken, getStateVersion, setStateVersion, googleLoginUrl, subscribeNetwork, type Config } from './api';
 import { isNetworkError, isOffline, isPullViewport, networkNotice, pullDistance, pullMessage, pullPhase, shouldPullRefresh } from './network.mjs';
-import { TODAY_CARDS, defaultTodayCards, moveTodayCard, normalizeTodayCards, readTodayCards, toggleTodayCard, visibleTodayCards, writeTodayCards } from './today-cards.mjs';
+import { TODAY_CARDS, accountTodayCards, defaultTodayCards, moveTodayCard, normalizeTodayCards, readTodayCards, serializeTodayCards, toggleTodayCard, visibleTodayCards, withAccountTodayCards, writeTodayCards } from './today-cards.mjs';
 // Viste pesanti caricate a richiesta: login e shell restano leggeri,
 // i chunk arrivano quando apri la sezione (cache immutabile sugli asset).
 const loadExtra = () => import('./views-extra');
@@ -490,8 +490,21 @@ function WeekBars({ state }: { state: Any }) {
 }
 
 function TodayView({ state, me, save, toast, onAction }: { state: Any; me: Any; save: (s: Any) => Promise<void>; toast: (s: string) => void; onAction: (target: string) => void }) {
-  const [cardPrefs, setCardPrefs] = useState<Any>(() => readTodayCards(localStorageOrNull()));
+  const [cardPrefs, setCardPrefs] = useState<Any>(() => {
+    const fromAccount = accountTodayCards(state);
+    return fromAccount || readTodayCards(localStorageOrNull());
+  });
   const [customizing, setCustomizing] = useState(false);
+  const [savingCards, setSavingCards] = useState(false);
+  const accountLayoutLoaded = useRef(false);
+  useEffect(() => {
+    if (accountLayoutLoaded.current) return;
+    const fromAccount = accountTodayCards(state);
+    if (!fromAccount) return;
+    accountLayoutLoaded.current = true;
+    setCardPrefs((current) => (serializeTodayCards(current) === serializeTodayCards(fromAccount) ? current : fromAccount));
+    writeTodayCards(localStorageOrNull(), fromAccount);
+  }, [state]);
   const w = latest(state);
   const r = checks(state);
   const acts = [...activities(state)].sort((a, b) => String(b.date).localeCompare(String(a.date)));
@@ -504,6 +517,8 @@ function TodayView({ state, me, save, toast, onAction }: { state: Any; me: Any; 
   const noData = !acts.length && !wellness(state).length;
   const prefs = normalizeTodayCards(cardPrefs);
   const visibleIds = visibleTodayCards(prefs);
+  const accountCards = accountTodayCards(state);
+  const savedOnAccount = !!accountCards && serializeTodayCards(accountCards) === serializeTodayCards(prefs);
 
   function saveCards(next: Any) {
     const clean = normalizeTodayCards(next);
@@ -513,6 +528,15 @@ function TodayView({ state, me, save, toast, onAction }: { state: Any; me: Any; 
   function toggleCard(id: string) { saveCards(toggleTodayCard(cardPrefs, id)); }
   function moveCard(id: string, direction: number) { saveCards(moveTodayCard(cardPrefs, id, direction)); }
   function resetCards() { saveCards(defaultTodayCards()); }
+  async function saveCardsOnAccount() {
+    if (savingCards) return;
+    setSavingCards(true);
+    try {
+      await save(withAccountTodayCards(state, cardPrefs));
+      toast('Disposizione salvata sull’account');
+    } catch { /* saveState mostra già l’errore e ripristina lo stato */ }
+    finally { setSavingCards(false); }
+  }
 
   const cardContent: Record<string, any> = {
     readiness: (
@@ -573,7 +597,14 @@ function TodayView({ state, me, save, toast, onAction }: { state: Any; me: Any; 
         <div><span className="kicker">Personalizza</span><h2 className="today-customize-title">Card di Oggi</h2></div>
         <button type="button" className="btn small" onClick={resetCards}>Ripristina predefinite</button>
       </div>
-      <p className="hint">Mostra o nascondi le card e cambia il loro ordine. Le modifiche si applicano subito e restano su questo dispositivo.</p>
+      <p className="hint">Mostra o nascondi le card e cambia il loro ordine. Le modifiche si applicano subito e restano su questo dispositivo; puoi salvarle anche sull’account.</p>
+      <div className="today-account-sync">
+        <div className="today-account-sync-copy">
+          <strong>Disposizione sull’account</strong>
+          <span role="status">{savedOnAccount ? 'Sincronizzata con il tuo account su tutti i dispositivi.' : accountCards ? 'Le modifiche locali non sono ancora salvate sull’account.' : 'Per ora è salvata solo su questo dispositivo.'}</span>
+        </div>
+        <button type="button" className="btn small primary" onClick={() => void saveCardsOnAccount()} disabled={savingCards || savedOnAccount}>{savingCards ? 'Salvo…' : savedOnAccount ? 'Salvata sull’account' : 'Salva sull’account'}</button>
+      </div>
       <ol className="today-customize-list">
         {prefs.order.map((id: string, index: number) => {
           const meta = TODAY_CARDS.find((card: Any) => card.id === id) || { label: id, description: '' };

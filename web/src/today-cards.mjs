@@ -1,9 +1,11 @@
 /**
- * Preferenze delle card di Oggi: ordine e visibilità salvati solo sul
- * dispositivo. Modulo puro, testato in tests/today-cards.test.mjs.
+ * Preferenze delle card di Oggi: ordine e visibilità salvati sul dispositivo
+ * e, quando l’utente lo chiede, anche nello stato dell’account.
+ * Modulo puro, testato in tests/today-cards.test.mjs.
  */
 
 export const TODAY_CARDS_STORAGE_KEY = 'hah-today-cards';
+export const TODAY_CARDS_PREF_KEY = 'todayCards';
 
 export const TODAY_CARDS = Object.freeze([
   Object.freeze({ id: 'readiness', label: 'Readiness e forma', description: 'Punteggio di prontezza, sonno, HRV, fitness, fatica e peso.' }),
@@ -107,4 +109,27 @@ export function moveTodayCard(value, id, direction) {
   const order = [...clean.order];
   [order[index], order[target]] = [order[target], order[index]];
   return { order, hidden: clean.hidden };
+}
+
+/** Disposizione salvata nello stato dell'account, oppure null se assente o non valida. */
+export function accountTodayCards(state) {
+  const raw = state && typeof state === 'object' ? state.preferences?.[TODAY_CARDS_PREF_KEY] : null;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  if (!Array.isArray(raw.order) && !Array.isArray(raw.hidden)) return null;
+  return normalizeTodayCards(raw);
+}
+
+/** Copia dello stato con la sola disposizione delle card aggiornata in preferences. */
+export function withAccountTodayCards(state, cards) {
+  const base = state && typeof state === 'object' && !Array.isArray(state) ? state : {};
+  const preferences = base.preferences && typeof base.preferences === 'object' && !Array.isArray(base.preferences)
+    ? base.preferences
+    : {};
+  return {
+    ...base,
+    preferences: {
+      ...preferences,
+      [TODAY_CARDS_PREF_KEY]: normalizeTodayCards(cards)
+    }
+  };
 }
