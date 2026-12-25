@@ -1995,6 +1995,8 @@ export default function App() {
       return nodes.find((node) => node.getAttribute('data-search-key') === searchFocus.key) || null;
     };
     const reveal = (element: HTMLElement) => {
+      if (target && target !== element) target.classList.remove('search-hit');
+      window.clearTimeout(pulseTimer);
       target = element;
       element.classList.add('search-hit');
       try { element.scrollIntoView({ block: 'center', behavior: prefersReduced ? 'auto' : 'smooth' }); } catch { /* scroll non disponibile */ }
@@ -2014,8 +2016,6 @@ export default function App() {
       observer.observe(document.body, { childList: true, subtree: true });
       fallbackTimer = window.setTimeout(() => {
         if (cancelled || target) return;
-        observer?.disconnect();
-        observer = null;
         const heading = document.querySelector<HTMLElement>('.main .view-head');
         if (heading) reveal(heading);
       }, 4000);
