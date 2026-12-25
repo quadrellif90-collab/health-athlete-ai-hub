@@ -16,6 +16,7 @@ import { applyAppearanceToDocument, storedAppearance } from './appearance-dom';
 import { api, loadConfig, demoLogin, exchangeNhostCallback, getToken, setToken, getStateVersion, setStateVersion, googleLoginUrl, subscribeNetwork, type Config } from './api';
 import { isNetworkError, isOffline, isPullViewport, networkNotice, pullDistance, pullMessage, pullPhase, shouldPullRefresh } from './network.mjs';
 import { TODAY_CARDS, accountTodayCards, defaultTodayCards, moveTodayCard, normalizeTodayCards, readTodayCards, serializeTodayCards, toggleTodayCard, visibleTodayCards, withAccountTodayCards, writeTodayCards } from './today-cards.mjs';
+import { DAY_NOTE_MAX_CHARS, dayNoteForDate, dayNoteSavedLabel, dayNoteTextError, normalizeDayNoteText, withDayNote } from './day-note.mjs';
 // Viste pesanti caricate a richiesta: login e shell restano leggeri,
 // i chunk arrivano quando apri la sezione (cache immutabile sugli asset).
 const loadExtra = () => import('./views-extra');
@@ -489,6 +490,51 @@ function WeekBars({ state }: { state: Any }) {
   );
 }
 
+function DayNoteCard({ state, save, toast, date }: { state: Any; save: (s: Any) => Promise<void>; toast: (s: string) => void; date: string }) {
+  const savedNote = dayNoteForDate(state, date);
+  const savedText = savedNote?.text || '';
+  const savedLabel = savedNote?.savedAt ? dayNoteSavedLabel(savedNote.savedAt) : '';
+  const [draft, setDraft] = useState(savedText);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => { setDraft(savedText); setError(''); }, [date, savedText]);
+
+  async function saveNote() {
+    if (busy) return;
+    const validation = dayNoteTextError(draft);
+    if (validation) { setError(validation); return; }
+    const text = normalizeDayNoteText(draft);
+    setBusy(true);
+    setError('');
+    const savedAt = new Date().toISOString();
+    try {
+      await save(withDayNote(state, date, text, savedAt));
+      setDraft(text);
+      toast('Nota di oggi salvata');
+    } catch (e: any) {
+      const message = e?.message || 'Nota di oggi non salvata: riprova.';
+      setError(message);
+      toast(message);
+    } finally { setBusy(false); }
+  }
+
+  const inputId = `day-note-${date.replace(/[^0-9]/g, '')}`;
+  return (
+    <article className="card day-note-card" aria-busy={busy}>
+      <div className="card-head"><span className="kicker">Nota di oggi</span><span className="pill">{savedText ? 'Salvata' : 'Nessuna'}</span></div>
+      <p className="mini day-note-status">{savedText ? `${savedLabel ? `Nota salvata il ${savedLabel}.` : 'Nota salvata.'}` : 'Nessuna nota per oggi.'}</p>
+      <form className="form day-note-form" onSubmit={(event) => { event.preventDefault(); void saveNote(); }}>
+        <label htmlFor={inputId}>Scrivi la nota<textarea id={inputId} value={draft} maxLength={DAY_NOTE_MAX_CHARS} rows={2} placeholder="Come ti senti o cosa vuoi ricordare di oggi…" onChange={(event) => { setDraft(event.target.value); if (error) setError(''); }} disabled={busy} /></label>
+        {error ? <p className="hint day-note-error" role="alert">{error}</p> : null}
+        <div className="row day-note-actions">
+          <span className="mini">{draft.length}/{DAY_NOTE_MAX_CHARS}</span>
+          <button className="btn small primary" type="submit" disabled={busy || !draft.trim() || draft.trim() === savedText}>{busy ? 'Salvo…' : 'Salva nota'}</button>
+        </div>
+      </form>
+    </article>
+  );
+}
+
 function TodayView({ state, me, save, toast, onAction }: { state: Any; me: Any; save: (s: Any) => Promise<void>; toast: (s: string) => void; onAction: (target: string) => void }) {
   const [cardPrefs, setCardPrefs] = useState<Any>(() => {
     const fromAccount = accountTodayCards(state);
@@ -640,6 +686,7 @@ function TodayView({ state, me, save, toast, onAction }: { state: Any; me: Any; 
         </>}
       </div>
       {customizePanel}
+      <DayNoteCard state={state} save={save} toast={toast} date={todayStr()} />
       <FirstStepsCard state={state} me={me} onAction={onAction} />
       {noData
         ? <EmptyState title="Collega i tuoi servizi" description="Intervals.icu, Open Food Facts e Open-Meteo sono gratuiti. MCP opzionali." actionLabel="Apri Integrazioni" onAction={() => onAction('integrations')} />

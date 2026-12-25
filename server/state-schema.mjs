@@ -33,6 +33,8 @@ const MAX_MEASUREMENTS = 2000;
 const MAX_RULES_CHARS = 20000;
 const MAX_MONTH_NOTES = 600;
 const MAX_MONTH_NOTE_CHARS = 2000;
+const MAX_DAY_NOTES = 1000;
+const MAX_DAY_NOTE_CHARS = 500;
 
 function fail(error) {
   return { ok: false, error };
@@ -128,6 +130,24 @@ export function validateClientState(input, current) {
       }
       if (typeof entry.savedAt !== 'string' || Number.isNaN(Date.parse(entry.savedAt))) {
         return fail('Stato non valido: savedAt della nota mensile non valido.');
+      }
+    }
+  }
+
+  if (out.dayNotes !== undefined) {
+    if (!isPlainObject(out.dayNotes)) return fail('Stato non valido: dayNotes deve essere un oggetto.');
+    const notes = Object.entries(out.dayNotes);
+    if (notes.length > MAX_DAY_NOTES) {
+      return fail(`Stato non valido: dayNotes supera il limite di ${MAX_DAY_NOTES} giorni.`);
+    }
+    for (const [date, entry] of notes) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return fail('Stato non valido: dayNotes deve usare date AAAA-MM-GG.');
+      if (!isPlainObject(entry)) return fail('Stato non valido: ogni nota giornaliera deve essere un oggetto.');
+      if (typeof entry.text !== 'string' || entry.text.trim().length < 1 || entry.text.trim().length > MAX_DAY_NOTE_CHARS) {
+        return fail(`Stato non valido: la nota giornaliera deve contenere da 1 a ${MAX_DAY_NOTE_CHARS} caratteri.`);
+      }
+      if (typeof entry.savedAt !== 'string' || Number.isNaN(Date.parse(entry.savedAt))) {
+        return fail('Stato non valido: savedAt della nota giornaliera non valido.');
       }
     }
   }

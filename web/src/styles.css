@@ -1638,3 +1638,14 @@ body {
 @media (max-width: 430px) {
   .today-account-sync .btn { width: 100%; }
 }
+
+
+/* Nota giornaliera di Oggi */
+.day-note-card { margin-bottom: 18px; }
+.day-note-status { margin: 0 0 8px; color: var(--muted); }
+.day-note-form { margin-top: 0; }
+.day-note-form textarea { min-height: 76px; resize: vertical; }
+.day-note-actions { justify-content: space-between; }
+.day-note-actions .btn { margin-left: auto; }
+.day-note-error { margin-top: 0; color: var(--danger); }
+:root[data-density="compact"] .day-note-card { margin-bottom: 12px; }
