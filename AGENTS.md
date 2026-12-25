@@ -45,7 +45,7 @@ La produzione richiede `TOKEN_ENCRYPTION_KEY` (32 byte hex/base64 oppure segreto
 
 ## Cosa resta da fare
 
-Roadmap: **105 di 110 fatte**; nella roadmap dell’app restano cinque voci (ricerca globale, scheletri di caricamento, primi passi, stato di rete, personalizzazione di Oggi). Versione **1.2.0** deployata su Render e verificata dall'esterno (`/api/health`, `/api/config`); CI GitHub verde sul commit allineato `7595b0f`. Restano gli step che richiedono un account reale o una decisione (prove OAuth/cancellazione/isolamento, migrazione CAS su Nhost, merge di `main`, VAPID push): elenco preciso in [docs/HANDOFF.md](docs/HANDOFF.md) §8. Piano a wave P0–P3: [docs/ROADMAP.md](docs/ROADMAP.md).
+Roadmap: **106 di 110 fatte**; nella roadmap dell’app restano quattro voci (scheletri di caricamento, primi passi, stato di rete, personalizzazione di Oggi). Versione **1.2.0** deployata su Render e verificata dall'esterno (`/api/health`, `/api/config`); CI GitHub verde sul commit allineato `c526429`. Restano gli step che richiedono un account reale o una decisione (prove OAuth/cancellazione/isolamento, migrazione CAS su Nhost, merge di `main`, VAPID push): elenco preciso in [docs/HANDOFF.md](docs/HANDOFF.md) §8. Piano a wave P0–P3: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Allineamento servizi (regola di Filippo, 2026-12-22)
 
