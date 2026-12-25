@@ -34,6 +34,7 @@ const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${pad(
 const TRAINING_LOCAL_SUBTABS = ['settimana', 'archivio', 'builder', 'analisi', 'forza', 'board'];
 const NUTRITION_SUBTABS = ['piano', 'diario', 'ricette'];
 type HashRoute = { tab: string; profileSection: string; trainingSection: string; month: string };
+type ShortcutKeyEvent = { metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; key: string; preventDefault: () => void };
 const monthNow = () => todayStr().slice(0, 7);
 function readHashRoute(hash: string): HashRoute {
   return normalizeRoute(parseHash(hash), monthNow());
@@ -1969,7 +1970,7 @@ export default function App() {
   // Scorciatoia Ctrl/Cmd+K: apre la ricerca globale quando c'è una sessione.
   useEffect(() => {
     if (!me) return;
-    const onKeyDown = (event: KeyboardEvent) => {
+    const onKeyDown = (event: ShortcutKeyEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
       if (String(event.key).toLowerCase() !== 'k') return;
       event.preventDefault();
