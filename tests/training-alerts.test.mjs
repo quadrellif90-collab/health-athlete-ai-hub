@@ -7,6 +7,7 @@ import {
   hasTrainingAlertAttempt,
   hasWeeklyRecapAttempt,
   hasMonthlyRecapAttempt,
+  hasDiaryReminderAttempt,
   liveEmailDeliveryAllowed,
   normalizeTrainingAlertPreferences,
   normalizePushSubscription,
@@ -41,13 +42,15 @@ test('le preferenze alert sono opt-out per default e accettano solo true boolean
     monthlyRecap: false,
     hardWorkoutReminder: false,
     lowReadiness: false,
+    diaryReminder: false,
     push: false
   });
-  assert.deepEqual(normalizeTrainingAlertPreferences({ weeklyRecap: true, monthlyRecap: true, hardWorkoutReminder: 1, push: true, unknown: true }), {
+  assert.deepEqual(normalizeTrainingAlertPreferences({ weeklyRecap: true, monthlyRecap: true, hardWorkoutReminder: 1, push: true, diaryReminder: true, unknown: true }), {
     weeklyRecap: true,
     monthlyRecap: true,
     hardWorkoutReminder: false,
     lowReadiness: false,
+    diaryReminder: true,
     push: true
   });
   assert.deepEqual(withDefaults({}).preferences.trainingAlerts, {
@@ -55,6 +58,7 @@ test('le preferenze alert sono opt-out per default e accettano solo true boolean
     monthlyRecap: false,
     hardWorkoutReminder: false,
     lowReadiness: false,
+    diaryReminder: false,
     push: false
   });
 });
@@ -111,6 +115,11 @@ test('deduplica recap per settimana e alert per chiave anche dopo un fallimento'
   assert.equal(hasMonthlyRecapAttempt({ period: '2026-01', status: 'sent' }, '2026-02', `${today}T12:00:00.000Z`), false);
   assert.equal(hasMonthlyRecapAttempt({ period: '2026-02', status: 'sending', attemptedAt: '2026-03-08T11:59:00.000Z' }, '2026-02', `${today}T12:00:00.000Z`), true);
   assert.equal(hasMonthlyRecapAttempt({ period: '2026-02', status: 'sending', attemptedAt: '2026-03-08T11:00:00.000Z' }, '2026-02', `${today}T12:00:00.000Z`), false);
+  assert.equal(hasDiaryReminderAttempt({ period: today, status: 'sent' }, today, `${today}T19:30:00.000Z`), true);
+  assert.equal(hasDiaryReminderAttempt({ period: today, status: 'failed' }, today, `${today}T19:30:00.000Z`), true);
+  assert.equal(hasDiaryReminderAttempt({ period: '2026-03-07', status: 'sent' }, today, `${today}T19:30:00.000Z`), false);
+  assert.equal(hasDiaryReminderAttempt({ period: today, status: 'sending', attemptedAt: '2026-03-08T19:29:00.000Z' }, today, `${today}T19:30:00.000Z`), true);
+  assert.equal(hasDiaryReminderAttempt({ period: today, status: 'sending', attemptedAt: '2026-03-08T18:30:00.000Z' }, today, `${today}T19:30:00.000Z`), false);
 });
 
 
@@ -156,12 +165,16 @@ test('iscrizioni push: deduplica per dispositivo, tetto 8 e rimozione per endpoi
   const monthly = withDefaults({ trainingAlerts: { monthlyRecap: { period: '2026-02', status: 'sent', attemptedAt: '2026-03-01T08:00:00.000Z' } } });
   assert.deepEqual(monthly.trainingAlerts.monthlyRecap, { period: '2026-02', status: 'sent', attemptedAt: '2026-03-01T08:00:00.000Z' });
   assert.equal(withDefaults({ trainingAlerts: { monthlyRecap: { period: '2026-02-01', status: 'sent', attemptedAt: 'x' } } }).trainingAlerts.monthlyRecap, null);
+  const diary = withDefaults({ trainingAlerts: { diaryReminder: { period: '2026-03-08', status: 'simulated', attemptedAt: '2026-03-08T19:30:00.000Z' } } });
+  assert.deepEqual(diary.trainingAlerts.diaryReminder, { period: '2026-03-08', status: 'simulated', attemptedAt: '2026-03-08T19:30:00.000Z' });
+  assert.equal(withDefaults({ trainingAlerts: { diaryReminder: { period: '2026-03', status: 'sent', attemptedAt: 'x' } } }).trainingAlerts.diaryReminder, null);
 });
 
 test('ultimo invio push e chiave di consegna dedicata', () => {
   assert.deepEqual(normalizePushLast({ at: '2026-03-08T10:30:00.000Z', kind: 'hard-workout', ok: false, sent: 0, failed: 1 }), { at: '2026-03-08T10:30:00.000Z', kind: 'hard-workout', ok: false, sent: 0, failed: 1 });
   assert.equal(normalizePushLast({ at: 'non-data', kind: 'weekly-recap', ok: true, sent: 1, failed: 0 }), null);
   assert.equal(normalizePushLast({ at: '2026-03-08T10:30:00.000Z', kind: 'altro', ok: true, sent: 1, failed: 0 }), null);
+  assert.deepEqual(normalizePushLast({ at: '2026-03-08T19:30:00.000Z', kind: 'diary-reminder', ok: true, sent: 1, failed: 0 }), { at: '2026-03-08T19:30:00.000Z', kind: 'diary-reminder', ok: true, sent: 1, failed: 0 });
   assert.equal(pushDeliveryKey('hard-workout:2026-03-09'), 'push:hard-workout:2026-03-09');
   assert.equal(hasTrainingAlertAttempt([{ key: 'push:hard-workout:2026-03-09', status: 'sent' }], pushDeliveryKey('hard-workout:2026-03-09')), true);
 });

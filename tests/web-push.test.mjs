@@ -109,6 +109,7 @@ test('payload notifica: breve, senza righe multiple, tipo valido', () => {
   assert.ok(!/\s{2,}/.test(data.title) && !data.title.includes('\n'));
   assert.equal(pushAlertPayload({ kind: 'low-readiness', title: 'Bassa', text: 'Riposo', url: 'https://evil.example' }).includes('"url":"/"'), true);
   assert.equal(JSON.parse(pushAlertPayload({ kind: 'monthly-recap', title: 'Recap mensile', text: 'Riepilogo' })).kind, 'monthly-recap');
+  assert.equal(JSON.parse(pushAlertPayload({ kind: 'diary-reminder', title: 'Promemoria diario', text: 'Diario vuoto' })).kind, 'diary-reminder');
   assert.throws(() => pushAlertPayload({ kind: 'altro', title: 'x', text: 'y' }), /Tipo/);
 });
 

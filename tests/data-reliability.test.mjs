@@ -72,17 +72,19 @@ test('schema stato preserva i campi server-owned e le chiavi legacy', () => {
 
 test('schema stato: un client senza push non spegne il consenso push attivo', () => {
   const current = {
-    preferences: { trainingAlerts: { weeklyRecap: true, monthlyRecap: true, hardWorkoutReminder: false, lowReadiness: false, push: true } },
+    preferences: { trainingAlerts: { weeklyRecap: true, monthlyRecap: true, hardWorkoutReminder: false, lowReadiness: false, diaryReminder: true, push: true } },
     trainingAlerts: { pushSubscriptions: [], pushLast: null }
   };
   const legacy = validateClientState({ preferences: { trainingAlerts: { weeklyRecap: true, hardWorkoutReminder: false, lowReadiness: false } } }, current);
   assert.equal(legacy.ok, true);
   assert.equal(legacy.state.preferences.trainingAlerts.push, true);
   assert.equal(legacy.state.preferences.trainingAlerts.monthlyRecap, true);
-  const explicit = validateClientState({ preferences: { trainingAlerts: { weeklyRecap: true, hardWorkoutReminder: false, lowReadiness: false, push: false, monthlyRecap: false } } }, current);
+  assert.equal(legacy.state.preferences.trainingAlerts.diaryReminder, true);
+  const explicit = validateClientState({ preferences: { trainingAlerts: { weeklyRecap: true, hardWorkoutReminder: false, lowReadiness: false, push: false, monthlyRecap: false, diaryReminder: false } } }, current);
   assert.equal(explicit.ok, true);
   assert.equal(explicit.state.preferences.trainingAlerts.push, false);
   assert.equal(explicit.state.preferences.trainingAlerts.monthlyRecap, false);
+  assert.equal(explicit.state.preferences.trainingAlerts.diaryReminder, false);
 });
 
 test('BMR Mifflin usa la costante per sesso e limita gli input', () => {

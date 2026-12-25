@@ -6,6 +6,7 @@ export const DEFAULT_TRAINING_ALERT_PREFERENCES = Object.freeze({
   monthlyRecap: false,
   hardWorkoutReminder: false,
   lowReadiness: false,
+  diaryReminder: false,
   push: false
 });
 
@@ -142,6 +143,10 @@ export function hasMonthlyRecapAttempt(record, period, now = new Date()) {
   return hasRecapAttempt(record, period, now);
 }
 
+export function hasDiaryReminderAttempt(record, period, now = new Date()) {
+  return hasRecapAttempt(record, period, now);
+}
+
 export function hasTrainingAlertAttempt(deliveries, key, now = new Date()) {
   const record = Array.isArray(deliveries) ? deliveries.find((item) => item?.key === key) : null;
   if (!record || !['sending', 'sent', 'simulated', 'failed'].includes(record.status)) return false;
@@ -156,7 +161,7 @@ export function isStaleSending(record, now = new Date()) {
 }
 
 export const MAX_PUSH_SUBSCRIPTIONS = 8;
-export const PUSH_ALERT_KINDS = Object.freeze(['weekly-recap', 'monthly-recap', 'hard-workout', 'low-readiness']);
+export const PUSH_ALERT_KINDS = Object.freeze(['weekly-recap', 'monthly-recap', 'hard-workout', 'low-readiness', 'diary-reminder']);
 
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
 

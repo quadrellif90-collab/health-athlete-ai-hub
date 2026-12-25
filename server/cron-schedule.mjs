@@ -52,6 +52,11 @@ export function monthlyDueKey(now = new Date(), timezone = DEFAULT_TIMEZONE) {
   return '';
 }
 
+/** Chiave oraria AAAA-MM-GG-HH nel fuso indicato per il controllo del promemoria diario. */
+export function diaryCheckKey(now = new Date(), timezone = DEFAULT_TIMEZONE) {
+  return `${dayInTimezone(now, timezone)}-${String(hourInTimezone(now, timezone)).padStart(2, '0')}`;
+}
+
 /** Job dovuti adesso, confrontati con i segni in memoria dell'istanza. */
 export function dueCronJobs({ now = new Date(), timezone = DEFAULT_TIMEZONE, marks = {} } = {}) {
   const jobs = [];
@@ -61,5 +66,7 @@ export function dueCronJobs({ now = new Date(), timezone = DEFAULT_TIMEZONE, mar
   if (weekly && marks.weekly !== weekly) jobs.push({ job: 'weekly', key: weekly });
   const monthly = monthlyDueKey(now, timezone);
   if (monthly && marks.monthly !== monthly) jobs.push({ job: 'monthly', key: monthly });
+  const diary = diaryCheckKey(now, timezone);
+  if (marks.diary !== diary) jobs.push({ job: 'diary', key: diary });
   return jobs;
 }

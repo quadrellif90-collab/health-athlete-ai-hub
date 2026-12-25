@@ -100,6 +100,9 @@ test('campi server-owned: il backup non sovrascrive intervalli, avvisi e version
   const monthlyCurrent = { ...current, preferences: { ...current.preferences, trainingAlerts: { ...current.preferences.trainingAlerts, monthlyRecap: true } } };
   assert.equal(validateBackupState({ preferences: { trainingAlerts: {} } }, monthlyCurrent).state.preferences.trainingAlerts.monthlyRecap, true);
   assert.equal(validateBackupState({ preferences: { trainingAlerts: { monthlyRecap: false } } }, monthlyCurrent).state.preferences.trainingAlerts.monthlyRecap, false);
+  const diaryCurrent = { ...current, preferences: { ...current.preferences, trainingAlerts: { ...current.preferences.trainingAlerts, diaryReminder: true } } };
+  assert.equal(validateBackupState({ preferences: { trainingAlerts: {} } }, diaryCurrent).state.preferences.trainingAlerts.diaryReminder, true);
+  assert.equal(validateBackupState({ preferences: { trainingAlerts: { diaryReminder: false } } }, diaryCurrent).state.preferences.trainingAlerts.diaryReminder, false);
 });
 
 test('riepilogo backup: profilo, attività, piano, note ed etichette', () => {

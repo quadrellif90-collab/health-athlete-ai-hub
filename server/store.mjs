@@ -58,7 +58,7 @@ function defaultState() {
     intervals: { fetchedAt: null, wellness: [], activities: [], events: [] },
     preferences: { units: 'metric', weekStart: 'monday', weeklySessionGoal: null, trainingAlerts: { ...DEFAULT_TRAINING_ALERT_PREFERENCES } }, workouts: [], analyses: [], gear: [], strength: [],
     races: [], focuses: [], weather: null, availability: {}, coach: { customRules: [], proposals: [] },
-    trainingAlerts: { weeklyRecap: null, monthlyRecap: null, deliveries: [], pushSubscriptions: [], pushLast: null }, records: []
+    trainingAlerts: { weeklyRecap: null, monthlyRecap: null, diaryReminder: null, deliveries: [], pushSubscriptions: [], pushLast: null }, records: []
   };
 }
 
@@ -185,6 +185,7 @@ export function withDefaults(data) {
   out.trainingAlerts = {
     weeklyRecap: recapRecord(storedAlerts.weeklyRecap, /^\d{4}-\d{2}-\d{2}$/),
     monthlyRecap: recapRecord(storedAlerts.monthlyRecap, /^\d{4}-\d{2}$/),
+    diaryReminder: recapRecord(storedAlerts.diaryReminder, /^\d{4}-\d{2}-\d{2}$/),
     deliveries: Array.isArray(storedAlerts.deliveries) ? storedAlerts.deliveries
       .filter((item) => item && typeof item.key === 'string' && item.key.length <= 120
         && ['sending', 'sent', 'simulated', 'failed'].includes(item.status) && typeof item.attemptedAt === 'string')

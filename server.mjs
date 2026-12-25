@@ -39,7 +39,7 @@ import { validateCheckin, upsertCheckin, recoveryTrends, latestCheckin, subjecti
 import { buildWorkout, workoutLibrary, toIntervalsEvent, plannedWorkoutForActivity, weekPlanVsActual, checkWeek, proposeWeek, gearStatus, COACH_RULES } from './server/planning.mjs';
 import { dailyPlan, raceStrategy, adherence, nutritionInsights, focusProgress, FOCUS_PLANS, FOODS } from './server/fueling.mjs';
 import { strengthProgression, sessionVolume, normalizeSet, EXERCISES } from './server/strength.mjs';
-import { normalizeTrainingAlertPreferences, trainingAlertCandidates, weekRecapPeriod, hasWeeklyRecapAttempt, hasMonthlyRecapAttempt, hasTrainingAlertAttempt, isStaleSending, liveEmailDeliveryAllowed, normalizePushSubscription, normalizePushSubscriptions, addPushSubscription, removePushSubscription, normalizePushLast, pushDeliveryKey } from './server/training-alerts.mjs';
+import { normalizeTrainingAlertPreferences, trainingAlertCandidates, weekRecapPeriod, hasWeeklyRecapAttempt, hasMonthlyRecapAttempt, hasDiaryReminderAttempt, hasTrainingAlertAttempt, isStaleSending, liveEmailDeliveryAllowed, normalizePushSubscription, normalizePushSubscriptions, addPushSubscription, removePushSubscription, normalizePushLast, pushDeliveryKey } from './server/training-alerts.mjs';
 import { vapidConfig, pushAlertPayload, sendPushCampaign } from './server/web-push.mjs';
 import { readResponseJson } from './server/provider-http.mjs';
 import { createRateLimiter, createDedupe, sanitizeLogText } from './server/rate-limit.mjs';
@@ -53,9 +53,10 @@ import { nutritionTargets, resolveWeight } from './server/nutrition-targets.mjs'
 import { createRequestId, logEvent, healthPayload } from './server/observability.mjs';
 import { shouldGzip, etagFor, ifNoneMatchMatches } from './server/static-assets.mjs';
 import { resolveTimezone, isoDayInTimezone, dayInTimezone, DEFAULT_TIMEZONE } from './server/timezone.mjs';
-import { dueCronJobs, weeklyCycleKey, monthlyCycleKey } from './server/cron-schedule.mjs';
+import { dueCronJobs, weeklyCycleKey, monthlyCycleKey, diaryCheckKey } from './server/cron-schedule.mjs';
 import { filteredState, weekRecapText, trainingAlertEmail, trainingAlertTestEmail } from './server/recap.mjs';
 import { monthlyRecapContent } from './server/monthly-recap.mjs';
+import { diaryReminderCheck, diaryReminderContent } from './server/diary-reminder.mjs';
 import { ACCOUNT_DELETION_CONFIRMATION, isValidAccountDeletionConfirmation } from './server/account-deletion.mjs';
 import { APP_VERSION } from './server/version.mjs';
 import { applySecurityHeaders, sendJson, sendError, enforceRateLimit, readJson, cookieValue, authTokens } from './server/http-helpers.mjs';
@@ -211,6 +212,11 @@ async function saveWeeklyRecapAttempt(userId, period, status, attemptedAt) {
 async function saveMonthlyRecapAttempt(userId, period, status, attemptedAt) {
   await mutateState(userId, (state) => {
     state.trainingAlerts = { ...(state.trainingAlerts || {}), monthlyRecap: { period, status, attemptedAt } };
+  });
+}
+async function saveDiaryReminderAttempt(userId, period, status, attemptedAt) {
+  await mutateState(userId, (state) => {
+    state.trainingAlerts = { ...(state.trainingAlerts || {}), diaryReminder: { period, status, attemptedAt } };
   });
 }
 async function saveTrainingAlertAttempt(userId, key, status, attemptedAt) {
@@ -533,7 +539,7 @@ async function runProviderChat(user, provider, history, ctx) {
 }
 
 let nightlyRun = null;
-const cronMarks = { nightly: '', weekly: '', monthly: '' };
+const cronMarks = { nightly: '', weekly: '', monthly: '', diary: '' };
 function runNightly() {
   if (nightlyRun) return nightlyRun;
   nightlyRun = executeNightly().finally(() => { nightlyRun = null; });
@@ -667,6 +673,65 @@ async function executeMonthlyRecap() {
     } catch {
       out.failed += 1;
       if (attemptedAt) await saveMonthlyRecapAttempt(profile.id, period, 'failed', attemptedAt).catch(() => {});
+    }
+  }
+  return out;
+}
+let diaryReminderRun = null;
+function runDiaryReminders() {
+  if (diaryReminderRun) return diaryReminderRun;
+  diaryReminderRun = executeDiaryReminders().finally(() => { diaryReminderRun = null; });
+  return diaryReminderRun;
+}
+async function executeDiaryReminders() {
+  if (!isGraphQLMode()) return { skipped: 'database', sent: 0, simulated: 0, failed: 0, skippedUsers: 0 };
+  const now = new Date();
+  const profiles = await listProfiles();
+  const out = { sent: 0, simulated: 0, failed: 0, skippedUsers: 0 };
+  for (const profile of profiles) {
+    let attemptedAt = null;
+    let period = '';
+    try {
+      const state = await getState(profile.id);
+      const prefs = normalizeTrainingAlertPreferences(state.preferences?.trainingAlerts);
+      if (!prefs.diaryReminder) {
+        out.skippedUsers += 1;
+        continue;
+      }
+      const check = diaryReminderCheck(state, now);
+      if (!check.due) {
+        out.skippedUsers += 1;
+        continue;
+      }
+      period = check.period;
+      const previous = state.trainingAlerts?.diaryReminder;
+      if (previous?.period === period) {
+        if (hasDiaryReminderAttempt(previous, period, now)) out.skippedUsers += 1;
+        else if (isStaleSending(previous)) {
+          await saveDiaryReminderAttempt(profile.id, period, 'failed', previous.attemptedAt);
+          out.failed += 1;
+        }
+        continue;
+      }
+      attemptedAt = new Date().toISOString();
+      await saveDiaryReminderAttempt(profile.id, period, 'sending', attemptedAt);
+      const content = diaryReminderContent(profile, period);
+      if (!content) throw new Error('Promemoria diario non disponibile.');
+      const result = profile.email
+        ? await sendRecapEmail(profile.email, content.subject, content.text)
+        : { ok: false };
+      await saveDiaryReminderAttempt(profile.id, period, result.simulated ? 'simulated' : result.ok ? 'sent' : 'failed', attemptedAt);
+      if (result.simulated) out.simulated += 1;
+      else if (result.ok) out.sent += 1;
+      else out.failed += 1;
+      if (prefs.push) {
+        await sendPushToUser(profile.id, content.push).catch((err) => {
+          logEvent('warn', 'push-errore', { kind: 'diary-reminder', message: String((err && err.message) || err) });
+        });
+      }
+    } catch {
+      out.failed += 1;
+      if (attemptedAt && period) await saveDiaryReminderAttempt(profile.id, period, 'failed', attemptedAt).catch(() => {});
     }
   }
   return out;
@@ -969,7 +1034,10 @@ async function handleRequest(req, res) {
       ? (cronMarks.monthly === monthKey ? { skipped: 'gia-eseguito' } : await withGraphQLAdmin(() => runMonthlyRecap()))
       : null;
     if (monthly && !monthly.skipped) cronMarks.monthly = monthKey;
-    return sendJson(res, 200, { ok: true, nightly, alerts, weekly, monthly });
+    const diaryKey = diaryCheckKey(now, DEFAULT_TIMEZONE);
+    const diary = cronMarks.diary === diaryKey ? { skipped: 'gia-eseguito' } : await withGraphQLAdmin(() => runDiaryReminders());
+    if (diary && !diary.skipped) cronMarks.diary = diaryKey;
+    return sendJson(res, 200, { ok: true, nightly, alerts, weekly, monthly, diary });
   }
 
   // Callback OAuth (MCP e provider AI): si gestiscono prima della sessione
@@ -1040,7 +1108,8 @@ async function handleAuthed(req, res, url, p, method, user) {
     const keys = ['weeklyRecap', 'hardWorkoutReminder', 'lowReadiness'];
     if (!input || typeof input !== 'object' || Array.isArray(input) || keys.some((key) => typeof input[key] !== 'boolean')
       || (input.push !== undefined && typeof input.push !== 'boolean')
-      || (input.monthlyRecap !== undefined && typeof input.monthlyRecap !== 'boolean')) {
+      || (input.monthlyRecap !== undefined && typeof input.monthlyRecap !== 'boolean')
+      || (input.diaryReminder !== undefined && typeof input.diaryReminder !== 'boolean')) {
       return sendError(res, 400, 'preferences', 'Preferenze degli avvisi non valide.');
     }
     const state = await getState(user.id);
@@ -1050,7 +1119,8 @@ async function handleAuthed(req, res, url, p, method, user) {
       trainingAlerts: normalizeTrainingAlertPreferences({
         ...input,
         push: input.push === undefined ? current.push : input.push,
-        monthlyRecap: input.monthlyRecap === undefined ? current.monthlyRecap : input.monthlyRecap
+        monthlyRecap: input.monthlyRecap === undefined ? current.monthlyRecap : input.monthlyRecap,
+        diaryReminder: input.diaryReminder === undefined ? current.diaryReminder : input.diaryReminder
       }),
       trainingAlertsUpdatedAt: new Date().toISOString()
     };
@@ -2423,6 +2493,12 @@ async function runCronDue() {
           cronMarks.monthly = due.key;
           logEvent('info', 'cron-recap-mensile', { sent: r.sent, simulated: r.simulated, failed: r.failed });
         } catch (err) { logEvent('error', 'cron-recap-mensile-failed', { message: String((err && err.message) || err) }); }
+      } else if (due.job === 'diary') {
+        try {
+          const r = await withGraphQLAdmin(() => runDiaryReminders());
+          cronMarks.diary = due.key;
+          logEvent('info', 'cron-promemoria-diario', { sent: r.sent, simulated: r.simulated, failed: r.failed, skippedUsers: r.skippedUsers });
+        } catch (err) { logEvent('error', 'cron-promemoria-diario-failed', { message: String((err && err.message) || err) }); }
       }
     }
   } finally { cronRunning = false; }

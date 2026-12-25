@@ -1754,9 +1754,10 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
     monthlyRecap: state.preferences?.trainingAlerts?.monthlyRecap === true,
     hardWorkoutReminder: state.preferences?.trainingAlerts?.hardWorkoutReminder === true,
     lowReadiness: state.preferences?.trainingAlerts?.lowReadiness === true,
+    diaryReminder: state.preferences?.trainingAlerts?.diaryReminder === true,
     push: state.preferences?.trainingAlerts?.push === true
   };
-  const emailAlertsOn = alertPreferences.weeklyRecap || alertPreferences.monthlyRecap || alertPreferences.hardWorkoutReminder || alertPreferences.lowReadiness;
+  const emailAlertsOn = alertPreferences.weeklyRecap || alertPreferences.monthlyRecap || alertPreferences.hardWorkoutReminder || alertPreferences.lowReadiness || alertPreferences.diaryReminder;
   const alertsOn = emailAlertsOn || alertPreferences.push;
   const pushSupport = pushEnvironment();
   const pushConfigured = pushStatus?.configured === true && typeof pushStatus?.publicKey === 'string';
@@ -1790,6 +1791,7 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
   }, []);
   const recapAttempt = state.trainingAlerts?.weeklyRecap;
   const monthlyRecapAttempt = state.trainingAlerts?.monthlyRecap;
+  const diaryReminderAttempt = state.trainingAlerts?.diaryReminder;
   const recapWhenText = (attempt: Any) => {
     const date = attempt?.attemptedAt ? new Date(attempt.attemptedAt) : null;
     return date && !Number.isNaN(date.getTime())
@@ -1798,8 +1800,9 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
   };
   const recapWhen = recapWhenText(recapAttempt);
   const monthlyRecapWhen = recapWhenText(monthlyRecapAttempt);
+  const diaryReminderWhen = recapWhenText(diaryReminderAttempt);
   const recapStatus: Any = { sent: 'Inviato', simulated: 'Simulato nel preview', failed: 'Fallito', sending: 'In corso' };
-  async function updateAlertPreference(key: 'weeklyRecap' | 'monthlyRecap' | 'hardWorkoutReminder' | 'lowReadiness' | 'push', enabled: boolean, silent = false): Promise<boolean> {
+  async function updateAlertPreference(key: 'weeklyRecap' | 'monthlyRecap' | 'hardWorkoutReminder' | 'lowReadiness' | 'diaryReminder' | 'push', enabled: boolean, silent = false): Promise<boolean> {
     const preferences = { ...alertPreferences, [key]: enabled };
     setAlertBusy(true);
     try {
@@ -2021,6 +2024,7 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
           <label><input type="checkbox" checked={alertPreferences.monthlyRecap} onChange={(e) => updateAlertPreference('monthlyRecap', e.target.checked)} /><span><strong>Recap mensile</strong><small>Riepilogo del mese precedente: carico, sessioni, aderenza, sonno/HRV e note.</small></span></label>
           <label><input type="checkbox" checked={alertPreferences.hardWorkoutReminder} onChange={(e) => updateAlertPreference('hardWorkoutReminder', e.target.checked)} /><span><strong>Sedute dure imminenti</strong><small>Promemoria il giorno prima per sedute con carico ≥ 60.</small></span></label>
           <label><input type="checkbox" checked={alertPreferences.lowReadiness} onChange={(e) => updateAlertPreference('lowReadiness', e.target.checked)} /><span><strong>Readiness insolitamente bassa</strong><small>Avviso sotto 55 con dati recenti; indica se è stima.</small></span></label>
+          <label><input type="checkbox" checked={alertPreferences.diaryReminder} onChange={(e) => updateAlertPreference('diaryReminder', e.target.checked)} /><span><strong>Promemoria diario</strong><small>La sera, se oggi il diario è ancora vuoto: email e, se attive, anche push.</small></span></label>
         </fieldset>
         {alertBusy ? <p className="mini" role="status">Salvo la preferenza…</p> : null}
         <div className="push-block">
@@ -2037,6 +2041,7 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
         </div>
         <div className="alert-status" role="status"><strong>Ultimo recap settimanale</strong><span>{recapAttempt ? `${recapStatus[recapAttempt.status] || 'Stato non disponibile'}${recapWhen ? ` · ${recapWhen}` : ''}` : 'Nessun recap inviato finora.'}</span></div>
         <div className="alert-status" role="status"><strong>Ultimo recap mensile</strong><span>{monthlyRecapAttempt ? `${recapStatus[monthlyRecapAttempt.status] || 'Stato non disponibile'}${monthlyRecapWhen ? ` · ${monthlyRecapWhen}` : ''}` : 'Nessun recap mensile inviato finora.'}</span></div>
+        <div className="alert-status" role="status"><strong>Ultimo promemoria diario</strong><span>{diaryReminderAttempt ? `${recapStatus[diaryReminderAttempt.status] || 'Stato non disponibile'}${diaryReminderWhen ? ` · ${diaryReminderWhen}` : ''}` : 'Nessun promemoria inviato finora.'}</span></div>
         <div className="push-block alert-test" data-search-key={searchKey('action', 'test-email')}>
           <div className="row">
             <button className="btn small" type="button" onClick={() => { void sendTestEmail(); }} disabled={testEmailBusy || alertBusy} aria-busy={testEmailBusy}>{testEmailBusy ? 'Invio…' : 'Invia email di prova'}</button>

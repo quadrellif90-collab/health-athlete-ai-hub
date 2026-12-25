@@ -207,7 +207,7 @@ export function validateBackupState(input, current) {
     const incomingAlerts = out.preferences.trainingAlerts && typeof out.preferences.trainingAlerts === 'object'
       ? out.preferences.trainingAlerts : {};
     const preservedAlerts = {};
-    for (const key of ['push', 'monthlyRecap']) {
+    for (const key of ['push', 'monthlyRecap', 'diaryReminder']) {
       if (typeof incomingAlerts[key] !== 'boolean' && cur.preferences?.trainingAlerts?.[key] === true) preservedAlerts[key] = true;
     }
     if (Object.keys(preservedAlerts).length) {

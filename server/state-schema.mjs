@@ -178,12 +178,12 @@ export function validateClientState(input, current) {
     } else {
       delete out.preferences.mcpTokenVersion;
     }
-    // I consensi push e recap mensile sono nuovi: un client rimasto indietro
-    // che non li manda non deve spegnere quelli già attivi sul server.
+    // I consensi push, recap mensile e promemoria diario sono nuovi: un client
+    // rimasto indietro che non li manda non deve spegnere quelli già attivi sul server.
     const incomingAlerts = out.preferences.trainingAlerts && typeof out.preferences.trainingAlerts === 'object'
       ? out.preferences.trainingAlerts : {};
     const preservedAlerts = {};
-    for (const key of ['push', 'monthlyRecap']) {
+    for (const key of ['push', 'monthlyRecap', 'diaryReminder']) {
       if (typeof incomingAlerts[key] !== 'boolean' && cur.preferences?.trainingAlerts?.[key] === true) preservedAlerts[key] = true;
     }
     if (Object.keys(preservedAlerts).length) {
