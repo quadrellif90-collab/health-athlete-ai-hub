@@ -19,6 +19,7 @@ import { TODAY_CARDS, accountTodayCards, defaultTodayCards, moveTodayCard, norma
 import { DAY_NOTE_MAX_CHARS, dayNoteForDate, dayNoteSavedLabel, dayNoteTextError, normalizeDayNoteText, withDayNote } from './day-note.mjs';
 import { diaryCsv, diaryRows } from './diary-report.mjs';
 import { groupDayMeals } from './diary-groups.mjs';
+import { diaryCalorieChart } from './diary-calories.mjs';
 // Viste pesanti caricate a richiesta: login e shell restano leggeri,
 // i chunk arrivano quando apri la sezione (cache immutabile sugli asset).
 const loadExtra = () => import('./views-extra');
@@ -920,6 +921,7 @@ function NutritionView({ state, save, toast, refresh, request, onRequestHandled,
   const nut = todayMeals(state);
   const mealGroups = groupDayMeals(nut.meals);
   const tg = targets(state);
+  const calorieChart = diaryCalorieChart(state?.nutrition, day, { targetKcal: tg.kcal });
   const ad = adaptiveTdee(state, tg.bmr);
   async function search(codeOverride?: unknown) {
     if (busy) return;
@@ -1041,6 +1043,22 @@ function NutritionView({ state, save, toast, refresh, request, onRequestHandled,
             <strong>Totale giornata</strong><span className="mini">{fmt(mealGroups.totals.kcal)} kcal · P {fmt(mealGroups.totals.protein)} g · C {fmt(mealGroups.totals.carbs)} g · G {fmt(mealGroups.totals.fat)} g</span>
           </div>
         </> : <EmptyState className="empty-state-inline" title="Nessun pasto registrato oggi" description="Cerca un alimento o aggiungi una ricetta per iniziare il diario." actionLabel="Cerca un alimento" onAction={focusFoodSearch} />}
+      </article>
+      <article className="card diary-calories-card">
+        <div className="card-head"><span className="kicker">Calorie ultimi 14 giorni</span><span className="mini">{fmt(calorieChart.daysWithData)}/14 giorni con pasti</span></div>
+        <div className="diary-cal-chart">
+          {calorieChart.targetPercent != null && <span className="diary-cal-target" aria-hidden="true" style={{ bottom: `${14 + Math.round((calorieChart.targetPercent / 100) * 64)}px` }} />}
+          <ol className="diary-cal-bars" role="list" aria-label={`Calorie degli ultimi 14 giorni: ${fmt(calorieChart.daysWithData)} giorni con pasti registrati${calorieChart.targetKcal != null ? `, target ${fmt(calorieChart.targetKcal)} kcal al giorno` : ''}`}>
+            {calorieChart.days.map((d: Any) => (
+              <li className={`diary-cal-day${d.date === day ? ' today' : ''}${d.logged ? '' : ' empty'}`} key={d.date} role="listitem" aria-label={`${dateIt(d.date)}: ${d.logged ? `${fmt(d.kcal)} kcal` : 'nessun pasto registrato'}`} title={`${d.date}: ${d.logged ? `${fmt(d.kcal)} kcal` : 'nessun pasto registrato'}`}>
+                <span className="diary-cal-value" aria-hidden="true">{d.logged ? fmt(d.kcal) : ''}</span>
+                <span className="diary-cal-track" aria-hidden="true"><span style={{ height: `${d.heightPercent}%` }} /></span>
+                <span className="diary-cal-label" aria-hidden="true">{d.date.slice(8)}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
+        <p className="hint">Solo i pasti registrati nel diario; i giorni senza pasti restano vuoti e non sono stimati.{calorieChart.targetKcal != null ? ` Linea tratteggiata: target ${fmt(calorieChart.targetKcal)} kcal al giorno.` : ''}</p>
       </article>
       <div className="grid two">
         <article className="card">
