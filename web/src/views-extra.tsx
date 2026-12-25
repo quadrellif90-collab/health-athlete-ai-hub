@@ -12,7 +12,7 @@ import { WEEK_TAGS, weekTag, weekTagLabel } from './week-tags.mjs';
 import { filterWeekArchive, retainVisibleArchiveSelections } from './week-archive-search.mjs';
 import { alignedWeekStart, weekAlignment } from './week-alignment.mjs';
 import { filterWeekSessions, weekSportOptions } from './week-session-filters.mjs';
-import { monthReportCsv } from './month-report.mjs';
+import { monthReportCsv, monthComparisonCsv } from './month-report.mjs';
 import { monthTitle, shiftMonth } from './month-navigation.mjs';
 import { monthComparison, monthSportComparison } from './month-comparison.mjs';
 import { monthWeightTrend, monthWeightDayLabel } from './month-weight-trend.mjs';
@@ -1598,6 +1598,7 @@ export function MonthReviewPage({ onBack, state, save, toast }: { onBack: () => 
   const [error, setError] = useState('');
   const [failedMonth, setFailedMonth] = useState('');
   const [exporting, setExporting] = useState(false);
+  const [compareExporting, setCompareExporting] = useState(false);
 
   async function load(targetMonth: string) {
     setLoading(true);
@@ -1634,6 +1635,16 @@ export function MonthReviewPage({ onBack, state, save, toast }: { onBack: () => 
     } catch (e: any) {
       toast(e?.message || 'Export del mese non riuscito: riprova.');
     } finally { setExporting(false); }
+  }
+  function exportComparisonCsv() {
+    if (!data || compareExporting) return;
+    setCompareExporting(true);
+    try {
+      downloadCsv(`confronto-mesi-${data.month}.csv`, monthComparisonCsv(data, data.previous ?? null));
+      toast('Confronto tra mesi esportato in CSV.');
+    } catch (e: any) {
+      toast(e?.message || 'Export del confronto non riuscito: riprova.');
+    } finally { setCompareExporting(false); }
   }
 
   const summary = data?.summary || {};
@@ -1818,7 +1829,10 @@ export function MonthReviewPage({ onBack, state, save, toast }: { onBack: () => 
         </article>
 
         <article className="card month-compare">
-          <div className="card-head"><span className="kicker">Confronto con il mese precedente</span><span className="mini">Solo lettura</span></div>
+          <div className="card-head">
+            <span className="kicker">Confronto con il mese precedente</span>
+            <button className="btn small" type="button" onClick={exportComparisonCsv} disabled={compareExporting || loading} aria-label="Esporta il confronto tra mesi in CSV">{compareExporting ? 'Preparo…' : 'Esporta confronto CSV'}</button>
+          </div>
           {previousMonthData?.month
             ? <p className="mini month-compare-head">{monthTitle(previousMonthData.month)} → {monthTitle(data.month)}</p>
             : <p className="mini month-compare-head">Mese precedente non disponibile</p>}

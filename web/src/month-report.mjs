@@ -1,5 +1,6 @@
 // Esporta il riepilogo mensile già mostrato nella pagina Mese: stessi valori,
 // con escaping CSV e protezione dalle formule come gli altri report.
+import { monthComparison } from './month-comparison.mjs';
 
 const SUMMARY_COLUMNS = [
   'record_type', 'month', 'period_start', 'period_end', 'planned_load', 'actual_load',
@@ -10,6 +11,10 @@ const SUMMARY_COLUMNS = [
 const WEEK_COLUMNS = ['record_type', 'week_start', 'week_end', 'planned_load', 'actual_load', 'load_compliance_percent', 'planned_sessions', 'completed_sessions'];
 const SESSION_COLUMNS = ['record_type', 'date', 'name', 'sport', 'load', 'duration_min'];
 const NOTE_COLUMNS = ['record_type', 'date', 'kind', 'label', 'note'];
+const COMPARISON_COLUMNS = [
+  'month', 'previous_month', 'metric', 'unit',
+  'current_value', 'previous_value', 'delta', 'percent_change'
+];
 
 function numberOrNull(value) {
   return value == null || value === '' || !Number.isFinite(Number(value)) ? null : Number(value);
@@ -30,6 +35,13 @@ function csvRow(values) {
 function percentOrNull(value) {
   const amount = numberOrNull(value);
   return amount == null ? null : amount * 100;
+}
+
+function roundTo(value, digits) {
+  if (value == null || value === '' || !Number.isFinite(Number(value))) return null;
+  const factor = 10 ** Math.max(0, digits);
+  const rounded = Math.round(Number(value) * factor) / factor;
+  return Object.is(rounded, -0) ? 0 : rounded;
 }
 
 export function monthReportCsv(data) {
@@ -110,5 +122,24 @@ export function monthReportCsv(data) {
     }
   }
 
+  return lines.join('\n');
+}
+
+/** Esporta le righe già mostrate nel confronto con il mese precedente. */
+export function monthComparisonCsv(data, previous) {
+  const comparison = monthComparison(data, previous);
+  const lines = [COMPARISON_COLUMNS.join(',')];
+  for (const row of comparison.rows) {
+    lines.push(csvRow([
+      data?.month ?? '',
+      previous?.month ?? '',
+      row.label,
+      row.unit,
+      roundTo(row.currentValue, row.digits),
+      roundTo(row.previousValue, row.digits),
+      roundTo(row.delta, row.digits),
+      roundTo(row.percentChange, 1)
+    ]));
+  }
   return lines.join('\n');
 }

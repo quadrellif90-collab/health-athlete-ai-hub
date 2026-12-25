@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { monthReportCsv } from '../web/src/month-report.mjs';
+import { monthReportCsv, monthComparisonCsv } from '../web/src/month-report.mjs';
 
 const report = {
   month: '2026-12',
@@ -58,4 +58,57 @@ test('CSV del mese senza dati resta un riepilogo con celle vuote', () => {
   assert.equal(lines[1].split(',').length, 23);
   assert.equal((lines[1].match(/""/g) || []).length, 19);
   assert.ok(!lines.join('\n').includes('record_type,week_start'));
+});
+
+test('CSV del confronto tra mesi: righe già mostrate, valori arrotondati e percentuali solo se calcolabili', () => {
+  const current = {
+    month: '2026-12',
+    summary: { actualLoad: 1529, completedSessions: 13, compliance: 0.75 },
+    recovery: { sleepHours: { average: 7.4, days: 24 }, hrv: { average: 59.3, days: 22 } },
+    weight: { averageKg: 74.6, days: 4 },
+    nutrition: { loggedDays: 18, of: 24 }
+  };
+  const previous = {
+    month: '2026-11',
+    summary: { actualLoad: 1037, completedSessions: 6, compliance: 0.5 },
+    recovery: { sleepHours: { average: 6.9, days: 10 }, hrv: { average: 55, days: 9 } },
+    weight: { averageKg: 75.2, days: 6 },
+    nutrition: { loggedDays: 12, of: 30 }
+  };
+  const lines = monthComparisonCsv(current, previous).split('\n');
+  assert.equal(lines[0], 'month,previous_month,metric,unit,current_value,previous_value,delta,percent_change');
+  assert.equal(lines.length, 8);
+  assert.equal(lines[1], '"2026-12","2026-11","Carico svolto","",1529,1037,492,47.4');
+  assert.equal(lines[2], '"2026-12","2026-11","Sessioni completate","",13,6,7,116.7');
+  assert.equal(lines[3], '"2026-12","2026-11","Aderenza","%",75,50,25,50');
+  assert.equal(lines[4], '"2026-12","2026-11","Sonno medio","h",7.4,6.9,0.5,7.2');
+  assert.equal(lines[5], '"2026-12","2026-11","HRV media","ms",59.3,55,4.3,7.8');
+  assert.equal(lines[6], '"2026-12","2026-11","Peso medio","kg",74.6,75.2,-0.6,-0.8');
+  assert.equal(lines[7], '"2026-12","2026-11","Giorni di diario","",18,12,6,50');
+});
+
+test('CSV del confronto tra mesi: celle vuote, percentuale omessa e protezione formule', () => {
+  const current = {
+    month: '=2026-12',
+    summary: { actualLoad: 100, completedSessions: null, compliance: null },
+    recovery: { sleepHours: { average: 7 }, hrv: { average: 60 } },
+    weight: { averageKg: null },
+    nutrition: { loggedDays: 0, of: 0 }
+  };
+  const previous = {
+    month: '@2026-11',
+    summary: { actualLoad: 0, completedSessions: 2, compliance: null },
+    recovery: { sleepHours: { average: 6.5 }, hrv: { average: 55 } },
+    weight: { averageKg: 75 },
+    nutrition: { loggedDays: 4, of: 30 }
+  };
+  const lines = monthComparisonCsv(current, previous).split('\n');
+  assert.equal(lines[1], '"\'=2026-12","\'@2026-11","Carico svolto","",100,0,100,""');
+  assert.equal(lines[2], '"\'=2026-12","\'@2026-11","Sessioni completate","","",2,"",""');
+  assert.equal(lines[3], '"\'=2026-12","\'@2026-11","Aderenza","%","","","",""');
+  assert.equal(lines[4], '"\'=2026-12","\'@2026-11","Sonno medio","h",7,6.5,0.5,7.7');
+  assert.equal(lines[6], '"\'=2026-12","\'@2026-11","Peso medio","kg","",75,"",""');
+  assert.equal(lines[7], '"\'=2026-12","\'@2026-11","Giorni di diario","","",4,"",""');
+  const none = monthComparisonCsv(current, null).split('\n');
+  assert.equal(none[1], '"\'=2026-12","","Carico svolto","",100,"","",""');
 });

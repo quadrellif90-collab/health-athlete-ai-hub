@@ -741,6 +741,8 @@ tr.beaten td { background: rgba(var(--moss-rgb), 0.06); }
 .month-detail-sub { display: block; margin-top: 2px; font-size: 11px; color: var(--muted); }
 .month-notes .meal span { white-space: pre-wrap; }
 .month-compare-head { margin: 0 0 6px; }
+.month-compare .card-head { flex-wrap: wrap; }
+.month-compare .card-head .btn { margin-left: auto; }
 .month-compare-list { display: flex; flex-direction: column; gap: 10px; margin: 0; }
 .month-compare-list > div { min-width: 0; padding-top: 8px; border-top: 1px solid var(--line); }
 .month-compare-list > div:first-child { border-top: 0; padding-top: 0; }
