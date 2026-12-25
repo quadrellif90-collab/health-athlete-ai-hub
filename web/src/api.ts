@@ -9,9 +9,29 @@ export type Config = {
   encryption?: { ephemeral: boolean; configured: boolean };
 };
 export type ApiError = { code?: string; message: string };
+export type NetworkEvent = 'ok' | 'network-error';
 
 const PKCE_VERIFIER_KEY = 'hah_nhost_pkce_verifier';
 let demoToken: string | null = null;
+const networkListeners = new Set<(event: NetworkEvent) => void>();
+
+/** Ascolta gli esiti di rete delle richieste API per l'indicatore in intestazione. */
+export function subscribeNetwork(listener: (event: NetworkEvent) => void) {
+  networkListeners.add(listener);
+  return () => { networkListeners.delete(listener); };
+}
+function emitNetwork(event: NetworkEvent) {
+  for (const listener of networkListeners) {
+    try { listener(event); } catch { /* un listener non blocca gli altri */ }
+  }
+}
+type NetworkFailure = Error & { network?: boolean; status?: number };
+function networkFailure(message: string): NetworkFailure {
+  const error = new Error(message) as NetworkFailure;
+  error.network = true;
+  error.status = 0;
+  return error;
+}
 
 export function getToken(): string | null {
   return demoToken;
@@ -50,7 +70,7 @@ async function fetchWithTimeout(path: string, options: RequestInit = {}): Promis
     return await fetch(path, { ...options, signal: controller.signal });
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
-      throw new Error('La richiesta sta impiegando troppo tempo: controlla la connessione e riprova.');
+      throw networkFailure('La richiesta sta impiegando troppo tempo: controlla la connessione e riprova.');
     }
     throw err;
   } finally {
@@ -67,9 +87,12 @@ export async function api<T = any>(path: string, options: RequestInit = {}): Pro
   try {
     res = await fetchWithTimeout(path, { credentials: 'same-origin', ...options, headers });
   } catch (err) {
-    if (err instanceof Error && err.message.includes('troppo tempo')) throw err;
-    throw new Error('Connessione non disponibile: controlla la rete e riprova.');
+    emitNetwork('network-error');
+    if (err && typeof err === 'object' && (err as NetworkFailure).network === true) throw err;
+    if (err instanceof Error && err.message.includes('troppo tempo')) throw networkFailure(err.message);
+    throw networkFailure('Connessione non disponibile: controlla la rete e riprova.');
   }
+  emitNetwork('ok');
   const data = await res.json().catch(() => null);
   if (data && typeof data.stateVersion === 'number') setStateVersion(data.stateVersion);
   if (!res.ok || (data && data.ok === false)) {
@@ -87,9 +110,12 @@ export async function loadConfig(): Promise<Config> {
   try {
     res = await fetchWithTimeout('/api/config');
   } catch (err) {
-    if (err instanceof Error && err.message.includes('troppo tempo')) throw err;
-    throw new Error('Connessione non disponibile: controlla la rete e riprova.');
+    emitNetwork('network-error');
+    if (err && typeof err === 'object' && (err as NetworkFailure).network === true) throw err;
+    if (err instanceof Error && err.message.includes('troppo tempo')) throw networkFailure(err.message);
+    throw networkFailure('Connessione non disponibile: controlla la rete e riprova.');
   }
+  emitNetwork('ok');
   if (!res.ok) throw new Error('Configurazione non disponibile');
   return res.json();
 }

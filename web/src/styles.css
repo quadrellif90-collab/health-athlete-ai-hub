@@ -1536,3 +1536,46 @@ body {
 :root[data-density="compact"] .onboarding-step { padding: 9px 0; }
 :root[data-density="compact"] .empty-state { margin-bottom: 12px; }
 :root[data-density="compact"] .empty-state-inline { margin-bottom: 0; }
+
+
+/* Stato di rete, aggiornamento manuale e gesto pull-to-refresh */
+.network-bar {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px;
+  width: 100%; max-width: 1180px; margin: 0 auto; padding: 4px 20px 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.10); color: #f7fafb; font-size: 11px;
+}
+.network-bar-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: #ffd27a; }
+.network-bar.offline .network-bar-dot { background: #ff9d8f; }
+.network-bar-text { flex: 1 1 170px; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.network-bar-text strong { font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #ffffff; }
+.network-bar-text span { color: rgba(247, 250, 251, 0.78); font-weight: 500; overflow-wrap: anywhere; }
+.network-bar .btn.network-retry {
+  flex: none; min-height: 44px; padding: 6px 12px; font-size: 11px;
+  background: rgba(255, 255, 255, 0.10); color: #f7fafb; border: 1px solid rgba(255, 255, 255, 0.28); box-shadow: none;
+}
+.network-bar .btn.network-retry:hover { background: var(--pb-cyan); border-color: var(--pb-cyan); color: #001319; }
+.refresh-trigger { flex: none; gap: 6px; min-width: 44px; min-height: 44px; }
+.refresh-trigger svg { width: 16px; height: 16px; flex: none; }
+.pull-indicator {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  height: 0; opacity: 0; overflow: hidden; color: var(--muted); font-size: 12px; font-weight: 600;
+  transition: height 0.18s ease, opacity 0.18s ease;
+}
+.pull-indicator.ready { color: var(--azure); }
+.pull-indicator-icon { display: inline-flex; flex: none; }
+.pull-indicator.refreshing .pull-indicator-icon { animation: pull-refresh-spin 0.9s linear infinite; }
+@keyframes pull-refresh-spin { to { transform: rotate(360deg); } }
+@media (min-width: 701px) {
+  .pull-indicator { display: none; }
+}
+@media (max-width: 700px) {
+  .refresh-trigger { display: none; }
+}
+@media (max-width: 430px) {
+  .network-bar { padding-left: 12px; padding-right: 12px; }
+  .network-bar .btn.network-retry { padding: 6px 10px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .network-bar, .refresh-trigger, .pull-indicator { transition: none !important; }
+  .pull-indicator.refreshing .pull-indicator-icon { animation: none !important; }
+}

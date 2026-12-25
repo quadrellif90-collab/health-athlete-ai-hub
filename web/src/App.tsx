@@ -13,7 +13,8 @@ import { EmptyState, FirstStepsCard } from './onboarding-ui';
 import { BottomNav, ProfileBack, ProfileHub } from './nav-bar';
 import { DENSITY_CHOICES, THEME_CHOICES, normalizeAppearance, writeAppearance } from './appearance.mjs';
 import { applyAppearanceToDocument, storedAppearance } from './appearance-dom';
-import { api, loadConfig, demoLogin, exchangeNhostCallback, getToken, setToken, getStateVersion, setStateVersion, googleLoginUrl, type Config } from './api';
+import { api, loadConfig, demoLogin, exchangeNhostCallback, getToken, setToken, getStateVersion, setStateVersion, googleLoginUrl, subscribeNetwork, type Config } from './api';
+import { isNetworkError, isOffline, isPullViewport, networkNotice, pullDistance, pullMessage, pullPhase, shouldPullRefresh } from './network.mjs';
 // Viste pesanti caricate a richiesta: login e shell restano leggeri,
 // i chunk arrivano quando apri la sezione (cache immutabile sugli asset).
 const loadExtra = () => import('./views-extra');
@@ -455,6 +456,15 @@ function Login({ config, onDemo, onGoogle, error, busy }: { config: Config; onDe
         </div>
       </main>
     </div>
+  );
+}
+
+function RefreshIcon({ size = 18 }: { size?: number }) {
+  return (
+    <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+      <path d="M20 12a8 8 0 1 1-2.34-5.66" />
+      <path d="M20 4.5V9h-4.5" />
+    </svg>
   );
 }
 
@@ -1987,9 +1997,20 @@ export default function App() {
   const [searchFocus, setSearchFocus] = useState<{ nonce: number; key: string } | null>(null);
   const [trainingRequest, setTrainingRequest] = useState<{ nonce: number; subtab: string } | null>(null);
   const [nutritionRequest, setNutritionRequest] = useState<{ nonce: number; subtab: string } | null>(null);
+  const [online, setOnline] = useState(() => !isOffline(typeof navigator === 'undefined' ? null : navigator));
+  const [networkFailed, setNetworkFailed] = useState(false);
+  const [lastRefreshAt, setLastRefreshAt] = useState<number | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [pullStage, setPullStage] = useState<'idle' | 'pulling' | 'ready'>('idle');
   const navNonce = useRef(0);
   const autoSyncDone = useRef(false);
   const shellTopRef = useRef<HTMLDivElement | null>(null);
+  const mainRef = useRef<HTMLElement | null>(null);
+  const pullIndicatorRef = useRef<HTMLDivElement | null>(null);
+  const refreshBusyRef = useRef(false);
+  const retryPendingRef = useRef(false);
+  const signedInRef = useRef(false);
+  const refreshHandlerRef = useRef<(announce?: boolean) => Promise<void>>(async () => {});
   const tab = route.tab;
   const profileSection = route.profileSection;
   const trainingSection = route.trainingSection;
@@ -2021,6 +2042,128 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [me]);
+
+  // Stato di rete: le richieste API segnalano successo o errore di rete.
+  useEffect(() => {
+    return subscribeNetwork((event) => {
+      if (event === 'network-error') {
+        setOnline(!isOffline(typeof navigator === 'undefined' ? null : navigator));
+        setNetworkFailed(true);
+        retryPendingRef.current = true;
+        return;
+      }
+      setOnline(true);
+      setNetworkFailed(false);
+      if (retryPendingRef.current && signedInRef.current && !refreshBusyRef.current) {
+        void refreshHandlerRef.current(false);
+      }
+    });
+  }, []);
+
+  // Eventi online/offline del browser: al ritorno della rete riprova da solo.
+  useEffect(() => {
+    const syncOnline = () => {
+      const nextOnline = !isOffline(typeof navigator === 'undefined' ? null : navigator);
+      setOnline(nextOnline);
+      if (nextOnline) {
+        if (retryPendingRef.current && signedInRef.current && !refreshBusyRef.current) {
+          void refreshHandlerRef.current(false);
+        }
+      } else {
+        retryPendingRef.current = true;
+      }
+    };
+    window.addEventListener('online', syncOnline);
+    window.addEventListener('offline', syncOnline);
+    return () => {
+      window.removeEventListener('online', syncOnline);
+      window.removeEventListener('offline', syncOnline);
+    };
+  }, []);
+
+  // Gesto pull-to-refresh dentro l'area scorrevole del guscio mobile.
+  useEffect(() => {
+    const main = mainRef.current;
+    if (!main || !me) return;
+    let active = false;
+    let startY = 0;
+    let startScrollTop = 0;
+    let distance = 0;
+    const apply = (value: number) => {
+      const indicator = pullIndicatorRef.current;
+      if (!indicator) return;
+      indicator.style.height = value > 0 ? `${value}px` : '0px';
+      indicator.style.opacity = value > 0 ? '1' : '0';
+    };
+    const onStart = (event: TouchEvent) => {
+      if (event.touches.length !== 1 || refreshBusyRef.current) return;
+      if (!isPullViewport(typeof window === 'undefined' ? 0 : window.innerWidth)) return;
+      if (main.scrollTop > 0) return;
+      active = true;
+      startY = event.touches[0].clientY;
+      startScrollTop = main.scrollTop;
+      distance = 0;
+    };
+    const onMove = (event: TouchEvent) => {
+      if (!active) return;
+      const touch = event.touches[0];
+      if (!touch) return;
+      if (touch.clientY < startY && main.scrollTop > startScrollTop) {
+        active = false;
+        distance = 0;
+        apply(0);
+        setPullStage('idle');
+        return;
+      }
+      const next = pullDistance({ startY, currentY: touch.clientY, startScrollTop });
+      if (next > 0) {
+        if (event.cancelable) event.preventDefault();
+        distance = next;
+        apply(next);
+        const phase = pullPhase(next);
+        setPullStage((previous) => (previous === phase ? previous : phase));
+      } else {
+        distance = 0;
+        apply(0);
+        setPullStage((previous) => (previous === 'idle' ? previous : 'idle'));
+      }
+    };
+    const onEnd = () => {
+      if (!active) return;
+      active = false;
+      const refreshNow = shouldPullRefresh(distance);
+      distance = 0;
+      apply(0);
+      setPullStage('idle');
+      if (refreshNow) void refreshHandlerRef.current(true);
+    };
+    const onCancel = () => {
+      if (!active) return;
+      active = false;
+      distance = 0;
+      apply(0);
+      setPullStage('idle');
+    };
+    main.addEventListener('touchstart', onStart, { passive: true });
+    main.addEventListener('touchmove', onMove, { passive: false });
+    main.addEventListener('touchend', onEnd, { passive: true });
+    main.addEventListener('touchcancel', onCancel, { passive: true });
+    return () => {
+      main.removeEventListener('touchstart', onStart);
+      main.removeEventListener('touchmove', onMove);
+      main.removeEventListener('touchend', onEnd);
+      main.removeEventListener('touchcancel', onCancel);
+    };
+  }, [me?.user?.id]);
+
+  // L'indicatore resta visibile per l'intera durata dell'aggiornamento manuale.
+  useEffect(() => {
+    const indicator = pullIndicatorRef.current;
+    if (!indicator) return;
+    const height = refreshing ? 44 : 0;
+    indicator.style.height = `${height}px`;
+    indicator.style.opacity = height > 0 ? '1' : '0';
+  }, [refreshing]);
 
   // Evidenzia e porta in vista l'elemento scelto dalla ricerca, anche dopo il caricamento lazy.
   useEffect(() => {
@@ -2229,6 +2372,10 @@ export default function App() {
     setThreads(m.threads || []);
     const s = await api('/api/state');
     setState(s.state || {});
+    setLastRefreshAt(Date.now());
+    setNetworkFailed(false);
+    setOnline(true);
+    retryPendingRef.current = false;
   }
   useEffect(() => {
     (async () => {
@@ -2277,6 +2424,9 @@ export default function App() {
     setState(s);
     try {
       await api('/api/state', { method: 'PUT', body: JSON.stringify({ state: s, stateVersion: getStateVersion() }) });
+      setLastRefreshAt(Date.now());
+      setNetworkFailed(false);
+      retryPendingRef.current = false;
     } catch (e: any) {
       if (e.status === 409) {
         // CAS: un'altra tab/dispositivo ha salvato prima. Ricarica lo stato
@@ -2290,7 +2440,26 @@ export default function App() {
       throw e;
     }
   }
-  async function refresh() { try { await loadMe(); } catch (e: any) { notify(e?.message || 'Aggiornamento non riuscito: riprova.'); } }
+  async function refresh() {
+    try { await loadMe(); }
+    catch (e: any) {
+      if (isNetworkError(e)) retryPendingRef.current = true;
+      notify(e?.message || 'Aggiornamento non riuscito: riprova.');
+    }
+  }
+  async function manualRefresh(announce = true) {
+    if (refreshBusyRef.current) return;
+    refreshBusyRef.current = true;
+    setRefreshing(true);
+    try { await loadMe(); }
+    catch (e: any) {
+      if (isNetworkError(e)) retryPendingRef.current = true;
+      if (announce) notify(e?.message || 'Aggiornamento non riuscito: riprova.');
+    } finally {
+      refreshBusyRef.current = false;
+      setRefreshing(false);
+    }
+  }
   // Sync invisibile all'apertura: connessioni stantie (>6h) si aggiornano in
   // background senza bloccare la UI; indicatore discreto in header.
   useEffect(() => {
@@ -2304,22 +2473,37 @@ export default function App() {
       .finally(() => { if (alive) setAutoSyncing(false); });
     return () => { alive = false; };
   }, [me?.user?.id]);
+  useEffect(() => {
+    signedInRef.current = !!me;
+    refreshHandlerRef.current = manualRefresh;
+  });
 
   if (loading) return <div className="boot">Carico Health Athlete AI Hub…</div>;
   if (error || !config) return <div className="boot error">{error || 'Configurazione non disponibile'}</div>;
   if (!me) return <Login config={config} onDemo={loginDemo} onGoogle={loginGoogle} error={authError} busy={busy} />;
 
   const mode = me.profile?.mode || 'solo';
+  const notice = networkNotice({ online, failed: networkFailed, lastUpdateAt: lastRefreshAt });
   return (
     <div className="app">
       <div className="shell-top" ref={shellTopRef}>
         <header className="topbar">
           <div className="brand"><span className="mark">HAH</span><div><strong>Health Athlete</strong><span>AI HUB</span></div></div>
-          <div className="top-right"><button type="button" className="btn small search-trigger" onClick={() => setSearchOpen(true)} aria-label="Apri ricerca globale (Ctrl/Cmd+K)" aria-haspopup="dialog" aria-expanded={searchOpen}><SearchIcon /><span className="search-trigger-label">Cerca</span><kbd>Ctrl K</kbd></button><span className="pill">{modeLabel(mode)}</span><span className="pill">{me.demo ? 'Demo' : 'Account'}</span>{autoSyncing && <span className="pill" role="status">Aggiorno i dati…</span>}<button className="btn small" onClick={logout} disabled={loggingOut}>{loggingOut ? 'Esco…' : 'Esci'}</button></div>
+          <div className="top-right"><button type="button" className="btn small search-trigger" onClick={() => setSearchOpen(true)} aria-label="Apri ricerca globale (Ctrl/Cmd+K)" aria-haspopup="dialog" aria-expanded={searchOpen}><SearchIcon /><span className="search-trigger-label">Cerca</span><kbd>Ctrl K</kbd></button><button type="button" className="btn small refresh-trigger" onClick={() => void manualRefresh()} disabled={refreshing} aria-label={refreshing ? 'Aggiornamento in corso' : 'Aggiorna i dati'}><RefreshIcon size={16} /><span>{refreshing ? 'Aggiorno…' : 'Aggiorna'}</span></button><span className="pill">{modeLabel(mode)}</span><span className="pill">{me.demo ? 'Demo' : 'Account'}</span>{autoSyncing && <span className="pill" role="status">Aggiorno i dati…</span>}<button className="btn small" onClick={logout} disabled={loggingOut}>{loggingOut ? 'Esco…' : 'Esci'}</button></div>
         </header>
+        {notice && (
+          <div className={`network-bar ${notice.status}`} role="status" aria-live="polite">
+            <span className="network-bar-dot" aria-hidden="true" />
+            <span className="network-bar-text"><strong>{notice.title}</strong><span>{notice.detail}</span></span>
+            <button type="button" className="btn small network-retry" onClick={() => void manualRefresh()} disabled={refreshing}>{refreshing ? 'Riprovo…' : 'Riprova'}</button>
+          </div>
+        )}
       </div>
       <InstallBanner />
-      <main className="main">
+      <main className="main" ref={mainRef}>
+        <div ref={pullIndicatorRef} className={`pull-indicator${pullStage === 'ready' ? ' ready' : ''}${refreshing ? ' refreshing' : ''}`} role="status" aria-live="polite">
+          {refreshing || pullStage !== 'idle' ? <><span className="pull-indicator-icon"><RefreshIcon size={18} /></span><span>{pullMessage(pullStage, refreshing)}</span></> : null}
+        </div>
         <Suspense fallback={<ViewSkeleton tab={tab} profileSection={profileSection} trainingSection={trainingSection} />}>
         {tab === 'today' && <div role="tabpanel" id="panel-today" aria-labelledby="tab-today"><TodayView state={state} me={me} save={saveState} toast={notify} onAction={openOnboardingAction} /></div>}
         {tab === 'training' && <div role="tabpanel" id="panel-training" aria-labelledby="tab-training"><TrainingView state={state} save={saveState} toast={notify} refresh={refresh} routeSection={trainingSection} routeMonth={monthRoute} onRouteChange={updateTrainingRoute} request={trainingRequest} onRequestHandled={consumeViewRequest} searchFocusKey={searchFocus?.key || ''} onGoConnect={() => openProfileSection('connect')} /></div>}
