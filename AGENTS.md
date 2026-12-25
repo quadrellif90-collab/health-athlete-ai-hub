@@ -45,7 +45,7 @@ La produzione richiede `TOKEN_ENCRYPTION_KEY` (32 byte hex/base64 oppure segreto
 
 ## Cosa resta da fare
 
-Roadmap: **114 di 118 fatte**; nella roadmap dell’app restano quattro voci (raggruppa i pasti del diario con subtotali, grafico delle calorie degli ultimi 14 giorni nel Diario, promemoria per il diario alimentare, mostra fibre/zuccheri/sodio nel diario). Versione **1.2.0** deployata su Render e verificata dall'esterno (`/api/health`, `/api/config`); CI GitHub verde sul commit allineato `0316e69`. Restano gli step che richiedono un account reale o una decisione (prove OAuth/cancellazione/isolamento, migrazione CAS su Nhost, merge di `main`, VAPID push): elenco preciso in [docs/HANDOFF.md](docs/HANDOFF.md) §8. Piano a wave P0–P3: [docs/ROADMAP.md](docs/ROADMAP.md).
+Roadmap: **115 di 118 fatte**; nella roadmap dell’app restano tre voci (grafico delle calorie degli ultimi 14 giorni nel Diario, promemoria per il diario alimentare, mostra fibre/zuccheri/sodio nel diario). Versione **1.2.0** deployata su Render e verificata dall'esterno (`/api/health`, `/api/config`); CI GitHub verde sul commit allineato `4c0c4d5`. Restano gli step che richiedono un account reale o una decisione (prove OAuth/cancellazione/isolamento, migrazione CAS su Nhost, merge di `main`, VAPID push): elenco preciso in [docs/HANDOFF.md](docs/HANDOFF.md) §8. Piano a wave P0–P3: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Allineamento servizi (regola di Filippo, 2026-12-22)
 
