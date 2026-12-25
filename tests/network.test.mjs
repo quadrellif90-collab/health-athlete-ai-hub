@@ -118,6 +118,7 @@ test('intestazione, retry, ritorno online e pull-to-refresh collegati in App', (
   assert.match(app, /touchend/);
   assert.match(app, /touchcancel/);
   assert.match(app, /\{ passive: false \}/);
+  assert.match(app, /\}, \[me\?\.user\?\.id, loading\]\);/);
   assert.match(app, /void refreshHandlerRef\.current\(false\)/);
   assert.match(app, /void refreshHandlerRef\.current\(true\)/);
   assert.match(app, /async function manualRefresh\(announce = true\)/);

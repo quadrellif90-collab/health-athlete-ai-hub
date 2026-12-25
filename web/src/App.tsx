@@ -2154,7 +2154,7 @@ export default function App() {
       main.removeEventListener('touchend', onEnd);
       main.removeEventListener('touchcancel', onCancel);
     };
-  }, [me?.user?.id]);
+  }, [me?.user?.id, loading]);
 
   // L'indicatore resta visibile per l'intera durata dell'aggiornamento manuale.
   useEffect(() => {
