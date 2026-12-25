@@ -9,6 +9,7 @@ import { isValidMonth, normalizeRoute, parseHash, routeToHash } from './hash-rou
 import { activityTargetId, searchKey } from './global-search.mjs';
 import { SearchIcon, SearchPalette } from './search-palette';
 import { SkeletonRows, ViewSkeleton } from './skeletons';
+import { EmptyState, FirstStepsCard } from './onboarding-ui';
 import { BottomNav, ProfileBack, ProfileHub } from './nav-bar';
 import { DENSITY_CHOICES, THEME_CHOICES, normalizeAppearance, writeAppearance } from './appearance.mjs';
 import { applyAppearanceToDocument, storedAppearance } from './appearance-dom';
@@ -474,7 +475,7 @@ function WeekBars({ state }: { state: Any }) {
   );
 }
 
-function TodayView({ state, save, toast, onGoConnect }: { state: Any; save: (s: Any) => Promise<void>; toast: (s: string) => void; onGoConnect: () => void }) {
+function TodayView({ state, me, save, toast, onAction }: { state: Any; me: Any; save: (s: Any) => Promise<void>; toast: (s: string) => void; onAction: (target: string) => void }) {
   const w = latest(state);
   const r = checks(state);
   const acts = [...activities(state)].sort((a, b) => String(b.date).localeCompare(String(a.date)));
@@ -489,13 +490,15 @@ function TodayView({ state, save, toast, onGoConnect }: { state: Any; save: (s: 
     return (
       <section>
         <div className="view-head"><p className="kicker">OGGI · {dateIt(todayStr())}</p><h1>La tua plancia è vuota.</h1><p>Collega Intervals.icu o usa diario e coach locale.</p></div>
-        <article className="card empty"><strong>Collega i tuoi servizi</strong><p>Intervals.icu, Open Food Facts e Open-Meteo sono gratuiti. MCP opzionali.</p><button className="btn primary" onClick={onGoConnect}>Vai a Integrazioni</button></article>
+        <FirstStepsCard state={state} me={me} onAction={onAction} />
+        <EmptyState title="Collega i tuoi servizi" description="Intervals.icu, Open Food Facts e Open-Meteo sono gratuiti. MCP opzionali." actionLabel="Apri Integrazioni" onAction={() => onAction('integrations')} />
       </section>
     );
   }
   return (
     <section>
       <div className="view-head"><p className="kicker">OGGI · {dateIt(todayStr())}</p><h1>Come stai oggi.</h1>{!!Object.keys(state.syncMeta || {}).length && <p className="mini">Dati {Object.entries(state.syncMeta).map(([provider, meta]: [string, Any]) => `${provider === 'intervals' ? 'Intervals.icu' : provider.replace(/^mcp:/, '')}: ${freshnessText({ syncMeta: meta })}`).join(' · ')}</p>}<p>{r.score === null ? 'Readiness non disponibile: registra recupero o collega una sorgente.' : r.score >= 80 ? 'Pronto a spingere' : r.score >= 65 ? 'Giorno buono per lavorare' : r.score >= 50 ? 'Tieni la seduta controllata' : 'Meglio scaricare o Z2'}.</p></div>
+      <FirstStepsCard state={state} me={me} onAction={onAction} />
       <div className="grid two">
         <article className="card ink">
           <div className="card-head"><span className="kicker">Pronto</span><span className="pill light">{r.source}</span></div>
@@ -537,7 +540,7 @@ function TodayView({ state, save, toast, onGoConnect }: { state: Any; save: (s: 
   );
 }
 
-function TrainingView({ state, save, toast, refresh, routeSection, routeMonth, onRouteChange, request, onRequestHandled, searchFocusKey }: { state: Any; save: (s: Any) => Promise<void>; toast: (s: string) => void; refresh: () => Promise<void>; routeSection: string; routeMonth: string; onRouteChange: (section: string, month?: string, options?: { scroll?: boolean }) => void; request?: { nonce: number; subtab: string } | null; onRequestHandled?: (nonce: number) => void; searchFocusKey?: string }) {
+function TrainingView({ state, save, toast, refresh, routeSection, routeMonth, onRouteChange, request, onRequestHandled, searchFocusKey, onGoConnect }: { state: Any; save: (s: Any) => Promise<void>; toast: (s: string) => void; refresh: () => Promise<void>; routeSection: string; routeMonth: string; onRouteChange: (section: string, month?: string, options?: { scroll?: boolean }) => void; request?: { nonce: number; subtab: string } | null; onRequestHandled?: (nonce: number) => void; searchFocusKey?: string; onGoConnect: () => void }) {
   const [sub, setSub] = useState(() => (request && TRAINING_LOCAL_SUBTABS.includes(request.subtab) ? request.subtab : 'settimana'));
   const [reviewFrom, setReviewFrom] = useState('');
   const [reviewCurrentFrom, setReviewCurrentFrom] = useState('');
@@ -578,6 +581,7 @@ function TrainingView({ state, save, toast, refresh, routeSection, routeMonth, o
         {[['settimana', 'Settimana'], ['revisione', 'Revisione'], ['archivio', 'Archivio'], ['builder', 'Builder'], ['analisi', 'Analisi'], ['forza', 'Forza'], ['board', 'Gare e gear']].map(([id, label]) => <button key={id} role="tab" aria-selected={activeSub === id} tabIndex={activeSub === id ? 0 : -1} className={activeSub === id ? 'active' : ''} onPointerEnter={() => { void preloadExtra(); }} onPointerDown={() => { void preloadExtra(); }} onFocus={() => { void preloadExtra(); }} onClick={() => selectSub(id)}>{label}</button>)}
       </div>
       {activeSub === 'settimana' && <div>
+        {!acts.length && !evs.length && <EmptyState title="Ancora nessun allenamento" description="Collega Intervals.icu o una sorgente per importare attività e calendario." actionLabel="Apri Integrazioni" onAction={onGoConnect} />}
         <div className="grid two">
           <article className="card">
             <div className="card-head"><span className="kicker">Carico per sport</span><span className="mini">ultime attività</span></div>
@@ -730,6 +734,7 @@ function NutritionView({ state, save, toast, refresh, request, onRequestHandled,
   const [results, setResults] = useState<Any[]>([]);
   const [busy, setBusy] = useState('');
   const [grams, setGrams] = useState('100');
+  const foodSearchRef = useRef<HTMLInputElement | null>(null);
   const diet = state?.diet || {};
   const [goal, setGoal] = useState(diet.goal || 'performance');
   const [ppk, setPpk] = useState(String(diet.proteinPerKg ?? 1.8));
@@ -814,6 +819,12 @@ function NutritionView({ state, save, toast, refresh, request, onRequestHandled,
     catch (e: any) { toast(e.message || 'Pasto non eliminato: riprova.'); }
     finally { setBusy(''); }
   }
+  function focusFoodSearch() {
+    const input = foodSearchRef.current;
+    if (!input) return;
+    try { input.scrollIntoView({ block: 'center' }); } catch { /* scroll non disponibile */ }
+    input.focus();
+  }
   return (
     <section>
       <div className="view-head"><p className="kicker">CARBURANTE E DIETE</p><h1>Nutrizione.</h1>{tg.available ? <p>Target {fmt(tg.kcal)} kcal · P {fmt(tg.protein)} g · C {fmt(tg.carbs)} g · G {fmt(tg.fat)} g{tg.load >= 60 ? ' · giorno duro' : ''}.</p> : <p>Target non disponibile: completa il profilo in Corpo ({tg.missing.join(', ')}).</p>}</div>
@@ -834,7 +845,7 @@ function NutritionView({ state, save, toast, refresh, request, onRequestHandled,
         </article>
         <article className="card">
           <div className="card-head"><span className="kicker">Aggiungi cibo</span><span className="mini">Open Food Facts gratuito</span></div>
-          <div className="form-row"><input aria-label="Cerca alimento" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cerca alimento (es. yogurt greco)" /><input aria-label="Barcode" value={barcode} onChange={(e) => setBarcode(e.target.value)} placeholder="Barcode" inputMode="numeric" /></div>
+          <div className="form-row"><input ref={foodSearchRef} aria-label="Cerca alimento" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cerca alimento (es. yogurt greco)" /><input aria-label="Barcode" value={barcode} onChange={(e) => setBarcode(e.target.value)} placeholder="Barcode" inputMode="numeric" /></div>
           <div className="row"><select aria-label="Pasto" value={mealType} onChange={(e) => setMealType(e.target.value)}><option value="colazione">Colazione</option><option value="pranzo">Pranzo</option><option value="cena">Cena</option><option value="spuntino">Spuntino</option></select><input aria-label="Porzione in grammi" value={grams} onChange={(e) => setGrams(e.target.value)} placeholder="Porzione g" inputMode="numeric" style={{ maxWidth: 110 }} /><button className="btn primary" onClick={search} disabled={!!busy}>{busy === 'search' ? 'Cerco…' : 'Cerca'}</button></div>
           <BarcodeScanner onDetected={(code) => { setBarcode(code); void search(code); }} toast={toast} />
           {results.length > 0 && <div className="search-results">{results.slice(0, 8).map((f, i) => <button className="food-result" key={`${f.barcode || f.name}-${i}`} onClick={() => addFood(f)} disabled={!!busy} aria-busy={busy === `food:${f.name}`}><strong>{f.name}</strong><span>{f.brand || 'Open Food Facts'} · {fmt(f.kcal)} kcal · P {fmt(f.protein)} C {fmt(f.carbs)} G {fmt(f.fat)}{f.fiber != null ? ` · fibre ${fmt(f.fiber, 1)}` : ''}{f.sodium != null ? ` · sodio ${fmt(f.sodium, 2)}` : ''}{busy === `food:${f.name}` ? ' · aggiungo…' : ''}</span></button>)}</div>}
@@ -843,7 +854,7 @@ function NutritionView({ state, save, toast, refresh, request, onRequestHandled,
       </div>
       <article className="card">
         <div className="card-head"><span className="kicker">Pasti di oggi</span><span className="mini">{nut.meals.length}</span></div>
-        {nut.meals.length ? nut.meals.map((m: Any) => <div className="meal" key={m.id}><div><strong>{m.name}</strong><span>{m.meal} · {fmt(m.kcal)} kcal · P {fmt(m.protein)} · C {fmt(m.carbs)} · G {fmt(m.fat)}</span></div><button className="x" onClick={() => removeMeal(m.id)} disabled={!!busy} aria-busy={busy === `meal:${m.id}`} aria-label={`Elimina ${m.name}`}>{busy === `meal:${m.id}` ? '…' : '×'}</button></div>) : <p className="empty-mini">Nessun pasto registrato oggi.</p>}
+        {nut.meals.length ? nut.meals.map((m: Any) => <div className="meal" key={m.id}><div><strong>{m.name}</strong><span>{m.meal} · {fmt(m.kcal)} kcal · P {fmt(m.protein)} · C {fmt(m.carbs)} · G {fmt(m.fat)}</span></div><button className="x" onClick={() => removeMeal(m.id)} disabled={!!busy} aria-busy={busy === `meal:${m.id}`} aria-label={`Elimina ${m.name}`}>{busy === `meal:${m.id}` ? '…' : '×'}</button></div>) : <EmptyState className="empty-state-inline" title="Nessun pasto registrato oggi" description="Cerca un alimento o aggiungi una ricetta per iniziare il diario." actionLabel="Cerca un alimento" onAction={focusFoodSearch} />}
       </article>
       <div className="grid two">
         <article className="card">
@@ -877,6 +888,7 @@ function BodyView({ state, save, toast }: { state: Any; save: (s: Any) => Promis
   const hrv = hrvStatus(state);
   const sl = sleepStatus(state);
   const [busy, setBusy] = useState('');
+  const measureWeightRef = useRef<HTMLInputElement | null>(null);
   async function add(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (busy) return;
@@ -903,6 +915,12 @@ function BodyView({ state, save, toast }: { state: Any; save: (s: Any) => Promis
     catch (err: any) { toast(err?.message || 'Misura non eliminata: riprova.'); }
     finally { setBusy(''); }
   }
+  function focusMeasureForm() {
+    const input = measureWeightRef.current;
+    if (!input) return;
+    try { input.scrollIntoView({ block: 'center' }); } catch { /* scroll non disponibile */ }
+    input.focus();
+  }
   return (
     <section>
       <div className="view-head"><p className="kicker">PESO, MISURE, PROFILO</p><h1>Corpo.</h1><p>La tendenza conta più del singolo numero.</p></div>
@@ -911,7 +929,7 @@ function BodyView({ state, save, toast }: { state: Any; save: (s: Any) => Promis
         <article className="card" data-search-key={searchKey('action', 'add-weight')}>
           <div className="card-head"><span className="kicker">Aggiungi misura</span></div>
           <form onSubmit={add} className="form">
-            <div className="form-row"><label>Data<input type="date" name="date" defaultValue={todayStr()} /></label><label>Peso kg<input type="number" step="0.1" name="weightKg" placeholder="75.0" /></label></div>
+            <div className="form-row"><label>Data<input type="date" name="date" defaultValue={todayStr()} /></label><label>Peso kg<input ref={measureWeightRef} type="number" step="0.1" name="weightKg" placeholder="75.0" /></label></div>
             <div className="form-row"><label>Vita cm<input type="number" step="0.5" name="waistCm" placeholder="82" /></label><label>Torace cm<input type="number" step="0.5" name="chestCm" placeholder="98" /></label></div>
             <label>Note<input name="notes" placeholder="Mattino, a digiuno" /></label>
             <button className="btn primary" type="submit" disabled={!!busy}>{busy === 'add' ? 'Salvo…' : 'Salva misura'}</button>
@@ -927,7 +945,7 @@ function BodyView({ state, save, toast }: { state: Any; save: (s: Any) => Promis
       </article>
       <article className="card">
         <div className="card-head"><span className="kicker">Misure recenti</span><span className="mini">{rows.length}</span></div>
-        {rows.length ? rows.slice(0, 12).map((m: Any) => <div className="meal" key={m.id}><div><strong>{dateIt(m.date)}</strong><span>{[m.weightKg != null ? `${fmt(m.weightKg, 1)} kg` : '', m.waistCm != null ? `vita ${fmt(m.waistCm, 1)} cm` : '', m.chestCm != null ? `torace ${fmt(m.chestCm, 1)} cm` : '', m.notes].filter(Boolean).join(' · ')}</span></div><button className="x" onClick={() => del(m.id)} disabled={!!busy} aria-busy={busy === `del:${m.id}`} aria-label="Elimina misura">{busy === `del:${m.id}` ? '…' : '×'}</button></div>) : <p className="empty-mini">Nessuna misura manuale.</p>}
+        {rows.length ? rows.slice(0, 12).map((m: Any) => <div className="meal" key={m.id}><div><strong>{dateIt(m.date)}</strong><span>{[m.weightKg != null ? `${fmt(m.weightKg, 1)} kg` : '', m.waistCm != null ? `vita ${fmt(m.waistCm, 1)} cm` : '', m.chestCm != null ? `torace ${fmt(m.chestCm, 1)} cm` : '', m.notes].filter(Boolean).join(' · ')}</span></div><button className="x" onClick={() => del(m.id)} disabled={!!busy} aria-busy={busy === `del:${m.id}`} aria-label="Elimina misura">{busy === `del:${m.id}` ? '…' : '×'}</button></div>) : <EmptyState className="empty-state-inline" title="Nessuna misura manuale" description="Aggiungi peso, vita o torace: la tendenza compare qui." actionLabel="Aggiungi misura" onAction={focusMeasureForm} />}
       </article>
     </section>
   );
@@ -2168,6 +2186,17 @@ export default function App() {
     const nextMonth = nextSection === 'mese' ? (month && isValidMonth(month) ? month : monthNow()) : '';
     navigateRoute({ tab: 'training', profileSection: 'hub', trainingSection: nextSection, month: nextMonth }, options);
   }
+  function openOnboardingAction(target: string) {
+    if (target === 'integrations') { openProfileSection('connect'); return; }
+    if (target === 'sessionGoal') { navigateRoute({ tab: 'training', profileSection: 'hub', trainingSection: 'revisione', month: '' }); return; }
+    if (target === 'firstLog') {
+      selectTab('body');
+      navNonce.current += 1;
+      setSearchFocus({ nonce: navNonce.current, key: searchKey('action', 'add-weight') });
+      return;
+    }
+    if (target === 'profile') selectTab('body');
+  }
   function consumeViewRequest(nonce: number) {
     setTrainingRequest((current) => (current?.nonce === nonce ? null : current));
     setNutritionRequest((current) => (current?.nonce === nonce ? null : current));
@@ -2292,8 +2321,8 @@ export default function App() {
       <InstallBanner />
       <main className="main">
         <Suspense fallback={<ViewSkeleton tab={tab} profileSection={profileSection} trainingSection={trainingSection} />}>
-        {tab === 'today' && <div role="tabpanel" id="panel-today" aria-labelledby="tab-today"><TodayView state={state} save={saveState} toast={notify} onGoConnect={() => openProfileSection('connect')} /></div>}
-        {tab === 'training' && <div role="tabpanel" id="panel-training" aria-labelledby="tab-training"><TrainingView state={state} save={saveState} toast={notify} refresh={refresh} routeSection={trainingSection} routeMonth={monthRoute} onRouteChange={updateTrainingRoute} request={trainingRequest} onRequestHandled={consumeViewRequest} searchFocusKey={searchFocus?.key || ''} /></div>}
+        {tab === 'today' && <div role="tabpanel" id="panel-today" aria-labelledby="tab-today"><TodayView state={state} me={me} save={saveState} toast={notify} onAction={openOnboardingAction} /></div>}
+        {tab === 'training' && <div role="tabpanel" id="panel-training" aria-labelledby="tab-training"><TrainingView state={state} save={saveState} toast={notify} refresh={refresh} routeSection={trainingSection} routeMonth={monthRoute} onRouteChange={updateTrainingRoute} request={trainingRequest} onRequestHandled={consumeViewRequest} searchFocusKey={searchFocus?.key || ''} onGoConnect={() => openProfileSection('connect')} /></div>}
         {tab === 'nutrition' && <div role="tabpanel" id="panel-nutrition" aria-labelledby="tab-nutrition"><NutritionView state={state} save={saveState} toast={notify} refresh={refresh} request={nutritionRequest} onRequestHandled={consumeViewRequest} searchFocusKey={searchFocus?.key || ''} /></div>}
         {tab === 'body' && <div role="tabpanel" id="panel-body" aria-labelledby="tab-body"><BodyView state={state} save={saveState} toast={notify} /></div>}
         {tab === 'profile' && <div role="tabpanel" id="panel-profile" aria-labelledby="tab-profile">
