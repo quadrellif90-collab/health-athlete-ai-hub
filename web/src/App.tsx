@@ -17,6 +17,7 @@ import { api, loadConfig, demoLogin, exchangeNhostCallback, getToken, setToken, 
 import { isNetworkError, isOffline, isPullViewport, networkNotice, pullDistance, pullMessage, pullPhase, shouldPullRefresh } from './network.mjs';
 import { TODAY_CARDS, accountTodayCards, defaultTodayCards, moveTodayCard, normalizeTodayCards, readTodayCards, serializeTodayCards, toggleTodayCard, visibleTodayCards, withAccountTodayCards, writeTodayCards } from './today-cards.mjs';
 import { DAY_NOTE_MAX_CHARS, dayNoteForDate, dayNoteSavedLabel, dayNoteTextError, normalizeDayNoteText, withDayNote } from './day-note.mjs';
+import { diaryCsv, diaryRows } from './diary-report.mjs';
 // Viste pesanti caricate a richiesta: login e shell restano leggeri,
 // i chunk arrivano quando apri la sezione (cache immutabile sugli asset).
 const loadExtra = () => import('./views-extra');
@@ -61,6 +62,14 @@ const pad = (n: number) => String(n).padStart(2, '0');
 const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 function localStorageOrNull() {
   try { return typeof window === 'undefined' ? null : window.localStorage; } catch { return null; }
+}
+function downloadCsv(filename: string, text: string) {
+  const blob = new Blob([text], { type: 'text/csv;charset=utf-8' });
+  const href = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = href; link.download = filename;
+  document.body.appendChild(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(href), 1000);
 }
 const TRAINING_LOCAL_SUBTABS = ['settimana', 'archivio', 'builder', 'analisi', 'forza', 'board'];
 const NUTRITION_SUBTABS = ['piano', 'diario', 'ricette'];
@@ -978,6 +987,12 @@ function NutritionView({ state, save, toast, refresh, request, onRequestHandled,
     catch (e: any) { toast(e.message || 'Pasto non eliminato: riprova.'); }
     finally { setBusy(''); }
   }
+  function exportDiaryCsv() {
+    const rows = diaryRows(state);
+    if (!rows.length) { toast('Diario alimentare vuoto: nessun pasto da esportare.'); return; }
+    downloadCsv('diario-alimentare.csv', diaryCsv(state));
+    toast('Diario alimentare esportato in CSV.');
+  }
   function focusFoodSearch() {
     const input = foodSearchRef.current;
     if (!input) return;
@@ -1012,7 +1027,7 @@ function NutritionView({ state, save, toast, refresh, request, onRequestHandled,
         </article>
       </div>
       <article className="card">
-        <div className="card-head"><span className="kicker">Pasti di oggi</span><span className="mini">{nut.meals.length}</span></div>
+        <div className="card-head"><span className="kicker">Pasti di oggi</span><span className="row"><span className="mini">{nut.meals.length}</span><button className="btn small" type="button" onClick={exportDiaryCsv} aria-label="Esporta il diario alimentare in CSV">Esporta diario CSV</button></span></div>
         {nut.meals.length ? nut.meals.map((m: Any) => <div className="meal" key={m.id}><div><strong>{m.name}</strong><span>{m.meal} · {fmt(m.kcal)} kcal · P {fmt(m.protein)} · C {fmt(m.carbs)} · G {fmt(m.fat)}</span></div><button className="x" onClick={() => removeMeal(m.id)} disabled={!!busy} aria-busy={busy === `meal:${m.id}`} aria-label={`Elimina ${m.name}`}>{busy === `meal:${m.id}` ? '…' : '×'}</button></div>) : <EmptyState className="empty-state-inline" title="Nessun pasto registrato oggi" description="Cerca un alimento o aggiungi una ricetta per iniziare il diario." actionLabel="Cerca un alimento" onAction={focusFoodSearch} />}
       </article>
       <div className="grid two">
