@@ -45,7 +45,7 @@ La produzione richiede `TOKEN_ENCRYPTION_KEY` (32 byte hex/base64 oppure segreto
 
 ## Cosa resta da fare
 
-Roadmap: **109 di 110 fatte**; nella roadmap dell’app resta una voce (personalizzazione di Oggi). Versione **1.2.0** deployata su Render e verificata dall'esterno (`/api/health`, `/api/config`); CI GitHub verde sul commit allineato `6fcc8c3`. Restano gli step che richiedono un account reale o una decisione (prove OAuth/cancellazione/isolamento, migrazione CAS su Nhost, merge di `main`, VAPID push): elenco preciso in [docs/HANDOFF.md](docs/HANDOFF.md) §8. Piano a wave P0–P3: [docs/ROADMAP.md](docs/ROADMAP.md).
+Roadmap: **110 di 114 fatte**; nella roadmap dell’app restano quattro voci (sincronizzazione delle card di Oggi sull’account, nota giornaliera in Oggi, meteo dei prossimi tre giorni, export del diario alimentare in CSV). Versione **1.2.0** deployata su Render e verificata dall'esterno (`/api/health`, `/api/config`); CI GitHub verde sul commit allineato `14e8de4`. Restano gli step che richiedono un account reale o una decisione (prove OAuth/cancellazione/isolamento, migrazione CAS su Nhost, merge di `main`, VAPID push): elenco preciso in [docs/HANDOFF.md](docs/HANDOFF.md) §8. Piano a wave P0–P3: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Allineamento servizi (regola di Filippo, 2026-12-22)
 
