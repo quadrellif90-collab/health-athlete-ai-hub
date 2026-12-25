@@ -6,6 +6,8 @@ import { parseBackupJson, validateBackupState, validateBackupNotes, backupSummar
 import { scrollShellToTop, viewportAppHeight } from './shell-scroll.mjs';
 import { tabKeyTarget } from './nav.mjs';
 import { isValidMonth, normalizeRoute, parseHash, routeToHash } from './hash-route.mjs';
+import { activityTargetId, searchKey } from './global-search.mjs';
+import { SearchIcon, SearchPalette } from './search-palette';
 import { BottomNav, ProfileBack, ProfileHub } from './nav-bar';
 import { DENSITY_CHOICES, THEME_CHOICES, normalizeAppearance, writeAppearance } from './appearance.mjs';
 import { applyAppearanceToDocument, storedAppearance } from './appearance-dom';
@@ -29,6 +31,8 @@ const RecoveryPanel = lazyView(() => import('./recovery'), 'RecoveryPanel');
 type Any = Record<string, any>;
 const pad = (n: number) => String(n).padStart(2, '0');
 const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const TRAINING_LOCAL_SUBTABS = ['settimana', 'archivio', 'builder', 'analisi', 'forza', 'board'];
+const NUTRITION_SUBTABS = ['piano', 'diario', 'ricette'];
 type HashRoute = { tab: string; profileSection: string; trainingSection: string; month: string };
 const monthNow = () => todayStr().slice(0, 7);
 function readHashRoute(hash: string): HashRoute {
@@ -508,15 +512,21 @@ function TodayView({ state, save, toast, onGoConnect }: { state: Any; save: (s: 
   );
 }
 
-function TrainingView({ state, save, toast, refresh, routeSection, routeMonth, onRouteChange }: { state: Any; save: (s: Any) => Promise<void>; toast: (s: string) => void; refresh: () => Promise<void>; routeSection: string; routeMonth: string; onRouteChange: (section: string, month?: string, options?: { scroll?: boolean }) => void }) {
-  const [sub, setSub] = useState('settimana');
+function TrainingView({ state, save, toast, refresh, routeSection, routeMonth, onRouteChange, request, onRequestHandled, searchFocusKey }: { state: Any; save: (s: Any) => Promise<void>; toast: (s: string) => void; refresh: () => Promise<void>; routeSection: string; routeMonth: string; onRouteChange: (section: string, month?: string, options?: { scroll?: boolean }) => void; request?: { nonce: number; subtab: string } | null; onRequestHandled?: (nonce: number) => void; searchFocusKey?: string }) {
+  const [sub, setSub] = useState(() => (request && TRAINING_LOCAL_SUBTABS.includes(request.subtab) ? request.subtab : 'settimana'));
   const [reviewFrom, setReviewFrom] = useState('');
   const [reviewCurrentFrom, setReviewCurrentFrom] = useState('');
   const [reviewCompareFrom, setReviewCompareFrom] = useState('');
   const [focusActivity, setFocusActivity] = useState<string | null>(null);
   const routeSub = routeSection === 'revisione' || routeSection === 'mese' ? 'revisione' : '';
-  const activeSub = routeSub || sub;
+  const requestedSub = request && TRAINING_LOCAL_SUBTABS.includes(request.subtab) ? request.subtab : '';
+  const activeSub = routeSub || requestedSub || sub;
   const monthValue = isValidMonth(routeMonth) ? routeMonth : monthNow();
+  useEffect(() => {
+    if (!request) return;
+    if (TRAINING_LOCAL_SUBTABS.includes(request.subtab)) setSub(request.subtab);
+    onRequestHandled?.(request.nonce);
+  }, [request?.nonce]);
   function openAnalysis(activityId: string) {
     setFocusActivity(activityId);
     setSub('analisi');
@@ -557,7 +567,7 @@ function TrainingView({ state, save, toast, refresh, routeSection, routeMonth, o
         <WeekPlanPanel state={state} toast={toast} refresh={refresh} defaultFrom={reviewFrom || undefined} currentPeriodStart={reviewCurrentFrom || todayStr()} onFromChange={setReviewFrom} onOpenAnalysis={openAnalysis} />
         <article className="card">
           <div className="card-head"><span className="kicker">Attività recenti</span><span className="mini">{acts.length}</span></div>
-          {acts.length ? acts.map((a) => <div className="activity" key={a.id || `${a.date}-${a.name}`}><span className="sport">{sportOf(a).slice(0, 2).toUpperCase()}</span><div><strong>{a.name}</strong><p>{dateIt(a.date)} · {fmt(a.movingMin)} min · {fmt(a.distanceKm, 1)} km · {fmt(a.avgHr)} bpm · carico {fmt(a.load)}</p></div></div>) : <p className="empty-mini">Nessuna attività recente.</p>}
+          {acts.length ? acts.map((a) => <div className="activity" key={a.id || `${a.date}-${a.name}`} data-search-key={searchKey('activity', activityTargetId(a))}><span className="sport">{sportOf(a).slice(0, 2).toUpperCase()}</span><div><strong>{a.name}</strong><p>{dateIt(a.date)} · {fmt(a.movingMin)} min · {fmt(a.distanceKm, 1)} km · {fmt(a.avgHr)} bpm · carico {fmt(a.load)}</p></div></div>) : <p className="empty-mini">Nessuna attività recente.</p>}
         </article>
       </div>}
       {activeSub === 'revisione' && (routeSection === 'mese'
@@ -568,7 +578,7 @@ function TrainingView({ state, save, toast, refresh, routeSection, routeMonth, o
         onOpenPeriod={(from, currentFrom) => { setReviewFrom(from); setReviewCompareFrom(''); setReviewCurrentFrom(currentFrom); onRouteChange('revisione'); }}
         onComparePeriods={(from, compareFrom, currentFrom) => { setReviewFrom(from); setReviewCompareFrom(compareFrom); setReviewCurrentFrom(currentFrom); onRouteChange('revisione'); }}
       />}
-      {activeSub === 'builder' && <WorkoutBuilder state={state} toast={toast} refresh={refresh} />}
+      {activeSub === 'builder' && <WorkoutBuilder state={state} toast={toast} refresh={refresh} searchFocusKey={searchFocusKey} />}
       {activeSub === 'analisi' && <AnalysisPanel state={state} toast={toast} refresh={refresh} focus={focusActivity} onFocusHandled={() => setFocusActivity(null)} />}
       {activeSub === 'forza' && <StrengthPanel state={state} toast={toast} refresh={refresh} />}
       {activeSub === 'board' && <CoachBoard state={state} save={save} toast={toast} refresh={refresh} />}
@@ -687,8 +697,8 @@ function BarcodeScanner({ onDetected, toast }: { onDetected: (code: string) => v
   );
 }
 
-function NutritionView({ state, save, toast, refresh }: { state: Any; save: (s: Any) => Promise<void>; toast: (s: string) => void; refresh: () => Promise<void> }) {
-  const [sub, setSub] = useState('piano');
+function NutritionView({ state, save, toast, refresh, request, onRequestHandled, searchFocusKey }: { state: Any; save: (s: Any) => Promise<void>; toast: (s: string) => void; refresh: () => Promise<void>; request?: { nonce: number; subtab: string } | null; onRequestHandled?: (nonce: number) => void; searchFocusKey?: string }) {
+  const [sub, setSub] = useState(() => (request && NUTRITION_SUBTABS.includes(request.subtab) ? request.subtab : 'piano'));
   const [q, setQ] = useState('');
   const [barcode, setBarcode] = useState('');
   const [mealType, setMealType] = useState('colazione');
@@ -701,6 +711,12 @@ function NutritionView({ state, save, toast, refresh }: { state: Any; save: (s: 
   const [fpk, setFpk] = useState(String(diet.fatPerKg ?? 0.9));
   const [waterMl, setWaterMl] = useState(String(diet.waterTargetMl ?? 2500));
   const [ck, setCk] = useState('');
+  useEffect(() => {
+    if (!request) return;
+    if (NUTRITION_SUBTABS.includes(request.subtab)) setSub(request.subtab);
+    onRequestHandled?.(request.nonce);
+  }, [request?.nonce]);
+  const activeSub = request && NUTRITION_SUBTABS.includes(request.subtab) ? request.subtab : sub;
   const day = todayStr();
   const nut = todayMeals(state);
   const tg = targets(state);
@@ -777,11 +793,11 @@ function NutritionView({ state, save, toast, refresh }: { state: Any; save: (s: 
     <section>
       <div className="view-head"><p className="kicker">CARBURANTE E DIETE</p><h1>Nutrizione.</h1>{tg.available ? <p>Target {fmt(tg.kcal)} kcal · P {fmt(tg.protein)} g · C {fmt(tg.carbs)} g · G {fmt(tg.fat)} g{tg.load >= 60 ? ' · giorno duro' : ''}.</p> : <p>Target non disponibile: completa il profilo in Corpo ({tg.missing.join(', ')}).</p>}</div>
       <div className="subtabs" role="tablist" aria-label="Sezioni nutrizione" onKeyDown={tabKeyNav}>
-        {[['piano', 'Piano e gara'], ['diario', 'Diario'], ['ricette', 'Ricette e pasti']].map(([id, label]) => <button key={id} role="tab" aria-selected={sub === id} tabIndex={sub === id ? 0 : -1} className={sub === id ? 'active' : ''} onClick={() => { setSub(id); scrollShellToTop(document, window); }}>{label}</button>)}
+        {[['piano', 'Piano e gara'], ['diario', 'Diario'], ['ricette', 'Ricette e pasti']].map(([id, label]) => <button key={id} role="tab" aria-selected={activeSub === id} tabIndex={activeSub === id ? 0 : -1} className={activeSub === id ? 'active' : ''} onClick={() => { setSub(id); scrollShellToTop(document, window); }}>{label}</button>)}
       </div>
-      {sub === 'piano' && <NutritionPlanPanel state={state} save={save} toast={toast} />}
-      {sub === 'ricette' && <RecipesPanel state={state} toast={toast} refresh={refresh} />}
-      {sub === 'diario' && <div>
+      {activeSub === 'piano' && <NutritionPlanPanel state={state} save={save} toast={toast} />}
+      {activeSub === 'ricette' && <RecipesPanel state={state} toast={toast} refresh={refresh} searchFocusKey={searchFocusKey} />}
+      {activeSub === 'diario' && <div>
       <div className="grid two">
         <article className="card">
           <div className="card-head"><span className="kicker">Oggi</span><span className="pill">{fmt(nut.kcal)} kcal</span></div>
@@ -867,7 +883,7 @@ function BodyView({ state, save, toast }: { state: Any; save: (s: Any) => Promis
       <div className="view-head"><p className="kicker">PESO, MISURE, PROFILO</p><h1>Corpo.</h1><p>La tendenza conta più del singolo numero.</p></div>
       <div className="grid two">
         <article className="card"><div className="card-head"><span className="kicker">Peso</span><span className="pill">{wt ? `${fmt(wt.kg, 1)} kg` : '—'}</span></div><div className="display">{wt ? fmt(wt.kg, 1) : '—'}<span className="unit">kg</span></div><p className="hint">{wt ? `Ultima misura ${dateIt(wt.date)}.` : 'Aggiungi una misura o sincronizza Intervals.'}</p></article>
-        <article className="card">
+        <article className="card" data-search-key={searchKey('action', 'add-weight')}>
           <div className="card-head"><span className="kicker">Aggiungi misura</span></div>
           <form onSubmit={add} className="form">
             <div className="form-row"><label>Data<input type="date" name="date" defaultValue={todayStr()} /></label><label>Peso kg<input type="number" step="0.1" name="weightKg" placeholder="75.0" /></label></div>
@@ -1727,7 +1743,7 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
     <section>
       <div className="view-head"><p className="kicker">COLLEGAMENTI E DATI</p><h1>Integrazioni.</h1><p>Collega i tuoi servizi. Token cifrati sul server, mai nel browser.</p></div>
       <div className="grid two">
-        <article className="card">
+        <article className="card" data-search-key={searchKey('action', 'sync')}>
           <div className="card-head"><span className="kicker">Intervals.icu</span><span className={`pill${intervals ? ' good' : ''}`}>{intervals ? 'Collegato' : 'Da collegare'}</span></div>
           {intervals?.demo ? <p className="hint">Connessione demo: dati di esempio. Con la tua API key arrivano wellness, attività e calendario.</p> : <form onSubmit={connect} className="form"><label>Athlete ID<input value={athleteId} onChange={(e) => setAthleteId(e.target.value)} placeholder="i123456" autoComplete="off" /></label><label>API key<input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="La tua API key personale" autoComplete="off" /></label><div className="row"><button className="btn primary" type="submit" disabled={!!busy}>{busy === 'connect' ? 'Sincronizzo…' : 'Collega e sincronizza'}</button>{intervals && <button type="button" className="btn" onClick={() => sync(false)} disabled={!!busy}>{busy === 'sync' ? 'Sincronizzo…' : 'Sync ora'}</button>}{intervals && <button type="button" className="btn small" onClick={() => sync(true)} disabled={!!busy}>{busy === 'full' ? 'Sincronizzo…' : 'Sync completo'}</button>}</div></form>}
           {intervals && <div className="row" style={{ marginTop: 12 }}><span className="mini">Dati {freshnessText({ ...intervals, syncMeta: state.syncMeta?.intervals })}</span><button className="btn small" onClick={disconnect} disabled={!!busy}>{busy === 'disconnect' ? 'Scollego…' : 'Scollega'}</button></div>}
@@ -1774,7 +1790,7 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
         </div>
         <div className="alert-status" role="status"><strong>Ultimo recap settimanale</strong><span>{recapAttempt ? `${recapStatus[recapAttempt.status] || 'Stato non disponibile'}${recapWhen ? ` · ${recapWhen}` : ''}` : 'Nessun recap inviato finora.'}</span></div>
         <div className="alert-status" role="status"><strong>Ultimo recap mensile</strong><span>{monthlyRecapAttempt ? `${recapStatus[monthlyRecapAttempt.status] || 'Stato non disponibile'}${monthlyRecapWhen ? ` · ${monthlyRecapWhen}` : ''}` : 'Nessun recap mensile inviato finora.'}</span></div>
-        <div className="push-block alert-test">
+        <div className="push-block alert-test" data-search-key={searchKey('action', 'test-email')}>
           <div className="row">
             <button className="btn small" type="button" onClick={() => { void sendTestEmail(); }} disabled={testEmailBusy || alertBusy} aria-busy={testEmailBusy}>{testEmailBusy ? 'Invio…' : 'Invia email di prova'}</button>
             <span className="mini">All’indirizzo dell’account; non cambia consensi né stato dei recap.</span>
@@ -1924,6 +1940,11 @@ export default function App() {
   const [autoSyncing, setAutoSyncing] = useState(false);
   const [appearance, setAppearance] = useState<Any>(() => storedAppearance());
   const [loggingOut, setLoggingOut] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchFocus, setSearchFocus] = useState<{ nonce: number; key: string } | null>(null);
+  const [trainingRequest, setTrainingRequest] = useState<{ nonce: number; subtab: string } | null>(null);
+  const [nutritionRequest, setNutritionRequest] = useState<{ nonce: number; subtab: string } | null>(null);
+  const navNonce = useRef(0);
   const autoSyncDone = useRef(false);
   const shellTopRef = useRef<HTMLDivElement | null>(null);
   const tab = route.tab;
@@ -1945,6 +1966,68 @@ export default function App() {
     return () => { observer.disconnect(); document.documentElement.style.removeProperty('--shell-top-h'); };
   }, [me, loading, tab]);
 
+  // Scorciatoia Ctrl/Cmd+K: apre la ricerca globale quando c'è una sessione.
+  useEffect(() => {
+    if (!me) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
+      if (String(event.key).toLowerCase() !== 'k') return;
+      event.preventDefault();
+      setSearchOpen(true);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [me]);
+
+  // Evidenzia e porta in vista l'elemento scelto dalla ricerca, anche dopo il caricamento lazy.
+  useEffect(() => {
+    if (!searchFocus) return;
+    let cancelled = false;
+    let target: HTMLElement | null = null;
+    let pulseTimer = 0;
+    let fallbackTimer = 0;
+    let observer: MutationObserver | null = null;
+    const prefersReduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const findTarget = () => {
+      if (!searchFocus.key) return document.querySelector<HTMLElement>('.main .view-head');
+      const nodes = Array.from(document.querySelectorAll<HTMLElement>('[data-search-key]'));
+      return nodes.find((node) => node.getAttribute('data-search-key') === searchFocus.key) || null;
+    };
+    const reveal = (element: HTMLElement) => {
+      target = element;
+      element.classList.add('search-hit');
+      try { element.scrollIntoView({ block: 'center', behavior: prefersReduced ? 'auto' : 'smooth' }); } catch { /* scroll non disponibile */ }
+      pulseTimer = window.setTimeout(() => { target?.classList.remove('search-hit'); }, 2800);
+    };
+    const found = findTarget();
+    if (found) reveal(found);
+    else {
+      observer = new MutationObserver(() => {
+        if (cancelled) return;
+        const element = findTarget();
+        if (!element) return;
+        observer?.disconnect();
+        observer = null;
+        reveal(element);
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+      fallbackTimer = window.setTimeout(() => {
+        if (cancelled || target) return;
+        observer?.disconnect();
+        observer = null;
+        const heading = document.querySelector<HTMLElement>('.main .view-head');
+        if (heading) reveal(heading);
+      }, 4000);
+    }
+    return () => {
+      cancelled = true;
+      observer?.disconnect();
+      window.clearTimeout(pulseTimer);
+      window.clearTimeout(fallbackTimer);
+      target?.classList.remove('search-hit');
+    };
+  }, [searchFocus]);
+
   // Indirizzo canonico: hash vuoto o non riconosciuto diventa #/oggi (o il mese corrente).
   useEffect(() => {
     if (loading) return;
@@ -1961,6 +2044,10 @@ export default function App() {
       if (window.location.hash !== hash) {
         try { window.history.replaceState(null, '', hash); } catch { /* indirizzo non scrivibile */ }
       }
+      setSearchOpen(false);
+      setSearchFocus(null);
+      setTrainingRequest(null);
+      setNutritionRequest(null);
       setRoute((current) => (routeToHash(current) === hash ? current : next));
       scrollShellToTop(document, window);
     };
@@ -2026,6 +2113,9 @@ export default function App() {
   function navigateRoute(next: HashRoute, options: { replace?: boolean; scroll?: boolean } = {}) {
     const target = normalizeRoute(next, monthNow());
     const hash = routeToHash(target);
+    setSearchFocus(null);
+    setTrainingRequest(null);
+    setNutritionRequest(null);
     setRoute(target);
     if (window.location.hash !== hash) {
       try {
@@ -2051,6 +2141,25 @@ export default function App() {
     const nextSection = section === 'revisione' || section === 'mese' ? section : '';
     const nextMonth = nextSection === 'mese' ? (month && isValidMonth(month) ? month : monthNow()) : '';
     navigateRoute({ tab: 'training', profileSection: 'hub', trainingSection: nextSection, month: nextMonth }, options);
+  }
+  function consumeViewRequest(nonce: number) {
+    setTrainingRequest((current) => (current?.nonce === nonce ? null : current));
+    setNutritionRequest((current) => (current?.nonce === nonce ? null : current));
+  }
+  function openSearchResult(result: Any) {
+    if (!result) return;
+    setSearchOpen(false);
+    navNonce.current += 1;
+    const nonce = navNonce.current;
+    navigateRoute({
+      tab: result.tab || 'today',
+      profileSection: result.profileSection || 'hub',
+      trainingSection: result.trainingSection || '',
+      month: result.month || ''
+    }, { scroll: !result.highlightKey });
+    if (result.tab === 'training' && result.trainingSubtab) setTrainingRequest({ nonce, subtab: result.trainingSubtab });
+    if (result.tab === 'nutrition' && result.nutritionSubtab) setNutritionRequest({ nonce, subtab: result.nutritionSubtab });
+    setSearchFocus({ nonce, key: result.highlightKey || '' });
   }
   function changeAppearance(next: Any) {
     const clean = normalizeAppearance(next);
@@ -2097,7 +2206,7 @@ export default function App() {
     catch (e: any) { setAuthError(e.message || 'Login Google non riuscito'); setBusy(false); }
   }
   function resetSession() {
-    setToken(null); setStateVersion(null); setMe(null); setState({}); setThreads([]); setThreadId(null); setMessages([]); setCoachAthlete(null);
+    setToken(null); setStateVersion(null); setMe(null); setState({}); setThreads([]); setThreadId(null); setMessages([]); setCoachAthlete(null); setSearchOpen(false);
     navigateRoute({ tab: 'today', profileSection: 'hub', trainingSection: '', month: '' }, { replace: true, scroll: false });
   }
   async function logout() {
@@ -2150,15 +2259,15 @@ export default function App() {
       <div className="shell-top" ref={shellTopRef}>
         <header className="topbar">
           <div className="brand"><span className="mark">HAH</span><div><strong>Health Athlete</strong><span>AI HUB</span></div></div>
-          <div className="top-right"><span className="pill">{modeLabel(mode)}</span><span className="pill">{me.demo ? 'Demo' : 'Account'}</span>{autoSyncing && <span className="pill" role="status">Aggiorno i dati…</span>}<button className="btn small" onClick={logout} disabled={loggingOut}>{loggingOut ? 'Esco…' : 'Esci'}</button></div>
+          <div className="top-right"><button type="button" className="btn small search-trigger" onClick={() => setSearchOpen(true)} aria-label="Apri ricerca globale (Ctrl/Cmd+K)" aria-haspopup="dialog" aria-expanded={searchOpen}><SearchIcon /><span className="search-trigger-label">Cerca</span><kbd>Ctrl K</kbd></button><span className="pill">{modeLabel(mode)}</span><span className="pill">{me.demo ? 'Demo' : 'Account'}</span>{autoSyncing && <span className="pill" role="status">Aggiorno i dati…</span>}<button className="btn small" onClick={logout} disabled={loggingOut}>{loggingOut ? 'Esco…' : 'Esci'}</button></div>
         </header>
       </div>
       <InstallBanner />
       <main className="main">
         <Suspense fallback={<p className="hint" role="status">Carico la sezione…</p>}>
         {tab === 'today' && <div role="tabpanel" id="panel-today" aria-labelledby="tab-today"><TodayView state={state} save={saveState} toast={notify} onGoConnect={() => openProfileSection('connect')} /></div>}
-        {tab === 'training' && <div role="tabpanel" id="panel-training" aria-labelledby="tab-training"><TrainingView state={state} save={saveState} toast={notify} refresh={refresh} routeSection={trainingSection} routeMonth={monthRoute} onRouteChange={updateTrainingRoute} /></div>}
-        {tab === 'nutrition' && <div role="tabpanel" id="panel-nutrition" aria-labelledby="tab-nutrition"><NutritionView state={state} save={saveState} toast={notify} refresh={refresh} /></div>}
+        {tab === 'training' && <div role="tabpanel" id="panel-training" aria-labelledby="tab-training"><TrainingView state={state} save={saveState} toast={notify} refresh={refresh} routeSection={trainingSection} routeMonth={monthRoute} onRouteChange={updateTrainingRoute} request={trainingRequest} onRequestHandled={consumeViewRequest} searchFocusKey={searchFocus?.key || ''} /></div>}
+        {tab === 'nutrition' && <div role="tabpanel" id="panel-nutrition" aria-labelledby="tab-nutrition"><NutritionView state={state} save={saveState} toast={notify} refresh={refresh} request={nutritionRequest} onRequestHandled={consumeViewRequest} searchFocusKey={searchFocus?.key || ''} /></div>}
         {tab === 'body' && <div role="tabpanel" id="panel-body" aria-labelledby="tab-body"><BodyView state={state} save={saveState} toast={notify} /></div>}
         {tab === 'profile' && <div role="tabpanel" id="panel-profile" aria-labelledby="tab-profile">
           {profileSection === 'hub' && <ProfileHub onOpen={openProfileSection} />}
@@ -2170,6 +2279,7 @@ export default function App() {
         </Suspense>
       </main>
       <BottomNav tab={tab} onSelect={selectTab} onKeyNav={tabKeyNav} />
+      {searchOpen && <SearchPalette state={state} onClose={() => setSearchOpen(false)} onSelect={openSearchResult} />}
       {toast && <div className="toast" role="status">{toast}</div>}
     </div>
   );

@@ -16,6 +16,7 @@ import { monthReportCsv, monthComparisonCsv } from './month-report.mjs';
 import { monthTitle, shiftMonth } from './month-navigation.mjs';
 import { monthComparison, monthSportComparison } from './month-comparison.mjs';
 import { monthWeightTrend, monthWeightDayLabel } from './month-weight-trend.mjs';
+import { searchKey, workoutTargetId } from './global-search.mjs';
 import { pad, todayStr, fmt, dateIt, fullDateIt, archivePeriodLabel, clock, categoryLabel, sportTypeLabel, workoutTargetText, comparisonMeasure, comparisonPace, comparisonOptional, csvCell, comparisonCsv } from './views-format.mjs';
 
 type Any = Record<string, any>;
@@ -2229,11 +2230,16 @@ export function WeekArchivePanel({ onOpenPeriod, onComparePeriods, toast }: { on
 
 type Step = { kind: string; label: string; durationMin: number; repeat: number; target: { kind: string; from: number | null; to: number | null }; note: string };
 
-export function WorkoutBuilder({ state, toast, refresh }: { state: Any; toast: (s: string) => void; refresh: () => Promise<void> }) {
+export function WorkoutBuilder({ state, toast, refresh, searchFocusKey }: { state: Any; toast: (s: string) => void; refresh: () => Promise<void>; searchFocusKey?: string }) {
   const [library, setLibrary] = useState<Any[]>([]);
   const [saved, setSaved] = useState<Any[]>([]);
   const [savedSearch, setSavedSearch] = useState('');
   const [savedSport, setSavedSport] = useState('');
+  useEffect(() => {
+    if (!searchFocusKey?.startsWith('workout:')) return;
+    setSavedSearch('');
+    setSavedSport('');
+  }, [searchFocusKey]);
   const [name, setName] = useState('');
   const [type, setType] = useState('Ride');
   const [steps, setSteps] = useState<Step[]>([
@@ -2329,7 +2335,7 @@ export function WorkoutBuilder({ state, toast, refresh }: { state: Any; toast: (
   return (
     <div>
       <div className="grid two">
-        <article className="card">
+        <article className="card" data-search-key={searchKey('action', 'new-workout')}>
           <div className="card-head"><span className="kicker">Builder seduta</span><span className="pill">{estimate ? `carico ${estimate.load ?? 'n/d'} · ${estimate.minutes}′` : 'stima al salvataggio'}</span></div>
           <div className="form">
             <div className="form-row"><label>Nome<input value={name} onChange={(e) => { setName(e.target.value); setEstimate(null); setPreview(null); }} placeholder="Es. Soglia 4 × 8" /></label><label>Sport<select value={type} onChange={(e) => { setType(e.target.value); setEstimate(null); setPreview(null); }}><option value="Ride">Bici</option><option value="Run">Corsa</option><option value="Swim">Nuoto</option><option value="WeightTraining">Forza</option></select></label></div>
@@ -2377,7 +2383,7 @@ export function WorkoutBuilder({ state, toast, refresh }: { state: Any; toast: (
               const originLabel = fromMeasuredSession
                 ? `Da sessione misurata${provenance.date ? ` · ${fullDateIt(provenance.date)}` : ''}`
                 : 'Origine non registrata';
-              return <div className="link-row" key={w.id}>
+              return <div className="link-row" key={w.id} data-search-key={searchKey('workout', workoutTargetId(w))}>
                 <div>
                   <strong>{w.name}</strong>
                   <span>{w.type} · {w.minutes}′ · carico {w.load ?? 'n/d'} · IF {fmt(w.intensity, 2)}{w.requires?.length ? ` · richiede ${w.requires.join('/')}` : ''}</span>
@@ -2387,7 +2393,7 @@ export function WorkoutBuilder({ state, toast, refresh }: { state: Any; toast: (
               </div>;
             }) : <p className="empty-mini" role="status">Nessuna seduta corrisponde ai filtri.</p>}
           </> : <p className="empty-mini">Nessuna seduta personale salvata.</p>}
-          {library.map((w: Any) => <div className="link-row" key={w.id}><div><strong>{w.name}</strong><span>{w.type} · {w.minutes}′ · carico {w.load ?? 'n/d'} · IF {fmt(w.intensity, 2)}{w.requires?.length ? ` · richiede ${w.requires.join('/')}` : ''}</span></div><button className="btn small" onClick={() => loadTemplate(w)} disabled={!!busy}>Usa</button></div>)}
+          {library.map((w: Any) => <div className="link-row" key={w.id} data-search-key={searchKey('workout', workoutTargetId(w))}><div><strong>{w.name}</strong><span>{w.type} · {w.minutes}′ · carico {w.load ?? 'n/d'} · IF {fmt(w.intensity, 2)}{w.requires?.length ? ` · richiede ${w.requires.join('/')}` : ''}</span></div><button className="btn small" onClick={() => loadTemplate(w)} disabled={!!busy}>Usa</button></div>)}
         </article>
       </div>
     </div>

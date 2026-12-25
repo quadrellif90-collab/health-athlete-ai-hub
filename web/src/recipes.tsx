@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api } from './api';
+import { foodTargetId, recipeTargetId, searchKey } from './global-search.mjs';
 import { scrollShellToTop } from './shell-scroll.mjs';
 
 type Any = Record<string, any>;
@@ -9,7 +10,7 @@ const fmt = (v: any, digits = 0) => v === null || v === undefined || v === '' ||
 const MEALS = [['colazione', 'Colazione'], ['spuntino', 'Spuntino'], ['pranzo', 'Pranzo'], ['merenda', 'Merenda'], ['cena', 'Cena']];
 
 /** Ricette con ingredienti e porzioni, pasti salvati e aggiunta al diario. */
-export function RecipesPanel({ state, toast, refresh }: { state: Any; toast: (s: string) => void; refresh: () => Promise<void> }) {
+export function RecipesPanel({ state, toast, refresh, searchFocusKey }: { state: Any; toast: (s: string) => void; refresh: () => Promise<void>; searchFocusKey?: string }) {
   const [recipes, setRecipes] = useState<Any[]>([]);
   const [savedMeals, setSavedMeals] = useState<Any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -168,6 +169,13 @@ export function RecipesPanel({ state, toast, refresh }: { state: Any; toast: (s:
     const key = String((m as Any)?.meal || '');
     if (key && !dayOptions.includes(key)) dayOptions.push(key);
   }
+  const foodLibrary: Any[] = Array.isArray(state?.foods) ? state.foods : [];
+  const focusedFoodIndex = searchFocusKey?.startsWith('food:')
+    ? foodLibrary.findIndex((food) => searchKey('food', foodTargetId(food)) === searchFocusKey)
+    : -1;
+  const visibleFoods = focusedFoodIndex >= 6
+    ? [...foodLibrary.slice(0, 6), foodLibrary[focusedFoodIndex]]
+    : foodLibrary.slice(0, 6);
 
   return (
     <div>
@@ -189,8 +197,8 @@ export function RecipesPanel({ state, toast, refresh }: { state: Any; toast: (s:
             </button>
           ))}</div>}
           <div className="row"><span className="mini">Oppure dalla libreria interna:</span>
-            {(state?.foods || []).length ? (state.foods as Any[]).slice(0, 6).map((f: Any, i: number) => (
-              <button type="button" className="chip" key={`${f.name}-${i}`} onClick={() => addIngredient({ ...f, source: f.source || 'libreria' })}>{f.name}</button>
+            {visibleFoods.length ? visibleFoods.map((f: Any, i: number) => (
+              <button type="button" className="chip" key={`${f.name}-${i}`} data-search-key={searchKey('food', foodTargetId(f))} onClick={() => addIngredient({ ...f, source: f.source || 'libreria' })}>{f.name}</button>
             )) : <span className="mini">nessun cibo personale</span>}
           </div>
           {draft.ingredients.length > 0 && (
@@ -222,7 +230,7 @@ export function RecipesPanel({ state, toast, refresh }: { state: Any; toast: (s:
       <article className="card">
         <div className="card-head"><span className="kicker">Le tue ricette</span><span className="mini">{recipes.length}</span></div>
         {loading ? <p className="empty-mini">Carico…</p> : recipes.length ? recipes.map((r: Any) => (
-          <div className="link-row" key={r.id}>
+          <div className="link-row" key={r.id} data-search-key={searchKey('recipe', recipeTargetId(r))}>
             <div>
               <strong>{r.name}</strong>
               <span>{r.ingredients?.length || 0} ingredienti · {r.servings} {r.servings === 1 ? 'porzione' : 'porzioni'} · {fmt(r.perServing?.kcal)} kcal a porzione</span>
