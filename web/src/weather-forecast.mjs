@@ -54,7 +54,11 @@ export function weatherTempLabel(min, max) {
   const low = toNumber(min);
   const high = toNumber(max);
   if (low === null || high === null) return 'non disponibile';
-  return `${TEMP_FORMAT.format(low)}–${TEMP_FORMAT.format(high)}°`;
+  const format = (value) => {
+    const rounded = Math.round(value);
+    return TEMP_FORMAT.format(rounded === 0 ? 0 : rounded);
+  };
+  return `${format(low)}–${format(high)}°`;
 }
 
 function dayLabel(date, today) {

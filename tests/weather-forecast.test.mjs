@@ -33,6 +33,7 @@ test('meteo: etichette delle condizioni e temperature min–max', () => {
   assert.equal(weatherConditionLabel(''), '');
   assert.equal(weatherConditionLabel('x'), '');
   assert.equal(weatherTempLabel(3.2, 12.4), '3–12°');
+  assert.equal(weatherTempLabel(-0.1, 10), '0–10°');
   assert.equal(weatherTempLabel(null, 12), 'non disponibile');
   assert.equal(weatherTempLabel(3, undefined), 'non disponibile');
 });
