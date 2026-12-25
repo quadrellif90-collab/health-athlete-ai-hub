@@ -22,7 +22,10 @@ const validEntry = { text: 'Giornata tranquilla', savedAt: '2026-12-25T10:00:00.
 
 test('nota giornaliera: data, testo e validazione italiana', () => {
   assert.equal(isDayNoteDate('2026-12-25'), true);
+  assert.equal(isDayNoteDate('2024-02-29'), true);
   assert.equal(isDayNoteDate('2026-13-01'), false);
+  assert.equal(isDayNoteDate('2026-02-29'), false);
+  assert.equal(isDayNoteDate('2026-02-30'), false);
   assert.equal(isDayNoteDate('25-12-2026'), false);
   assert.equal(isDayNoteDate(null), false);
   assert.equal(normalizeDayNoteText('  Buona giornata  '), 'Buona giornata');
@@ -91,6 +94,8 @@ test('validazione server e backup allineate per dayNotes', () => {
     { dayNotes: [] },
     { dayNotes: 'x' },
     { dayNotes: { '25-12-2026': validEntry } },
+    { dayNotes: { '2026-13-01': validEntry } },
+    { dayNotes: { '2026-02-30': validEntry } },
     { dayNotes: { '2026-12-25': 'nota' } },
     { dayNotes: { '2026-12-25': { text: '   ', savedAt: validEntry.savedAt } } },
     { dayNotes: { '2026-12-25': { text: 'x'.repeat(DAY_NOTE_MAX_CHARS + 1), savedAt: validEntry.savedAt } } },

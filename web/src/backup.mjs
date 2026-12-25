@@ -46,6 +46,14 @@ function fail(error) {
   return { ok: false, error };
 }
 
+function isValidDayNoteDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split('-').map(Number);
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day);
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
 /**
  * Contenuto del file scelto → { ok, state, backup } oppure { ok:false, error }.
  * Accetta l'export completo (con `state`) e anche un semplice stato salvato.
@@ -168,7 +176,7 @@ export function validateBackupState(input, current) {
       return fail(`Stato non valido: dayNotes supera il limite di ${MAX_DAY_NOTES} giorni.`);
     }
     for (const [date, entry] of notes) {
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return fail('Stato non valido: dayNotes deve usare date AAAA-MM-GG.');
+      if (!isValidDayNoteDate(date)) return fail('Stato non valido: dayNotes deve usare date AAAA-MM-GG.');
       if (!isPlainObject(entry)) return fail('Stato non valido: ogni nota giornaliera deve essere un oggetto.');
       if (typeof entry.text !== 'string' || entry.text.trim().length < 1 || entry.text.trim().length > MAX_DAY_NOTE_CHARS) {
         return fail(`Stato non valido: la nota giornaliera deve contenere da 1 a ${MAX_DAY_NOTE_CHARS} caratteri.`);
