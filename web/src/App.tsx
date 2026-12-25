@@ -5,6 +5,7 @@ import { barcodeEnvironment, barcodeSupportMessage, cameraErrorMessage, createBa
 import { parseBackupJson, validateBackupState, validateBackupNotes, backupSummary } from './backup.mjs';
 import { scrollShellToTop, viewportAppHeight } from './shell-scroll.mjs';
 import { tabKeyTarget } from './nav.mjs';
+import { isValidMonth, normalizeRoute, parseHash, routeToHash } from './hash-route.mjs';
 import { BottomNav, ProfileBack, ProfileHub } from './nav-bar';
 import { DENSITY_CHOICES, THEME_CHOICES, normalizeAppearance, writeAppearance } from './appearance.mjs';
 import { applyAppearanceToDocument, storedAppearance } from './appearance-dom';
@@ -28,6 +29,11 @@ const RecoveryPanel = lazyView(() => import('./recovery'), 'RecoveryPanel');
 type Any = Record<string, any>;
 const pad = (n: number) => String(n).padStart(2, '0');
 const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+type HashRoute = { tab: string; profileSection: string; trainingSection: string; month: string };
+const monthNow = () => todayStr().slice(0, 7);
+function readHashRoute(hash: string): HashRoute {
+  return normalizeRoute(parseHash(hash), monthNow());
+}
 const addDays = (s: string, n: number) => { const d = new Date(s + 'T12:00:00'); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 const fmt = (v: any, digits = 0) => v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? '—' : new Intl.NumberFormat('it-IT', { maximumFractionDigits: digits }).format(Number(v));
 const dateIt = (s: string) => { try { return new Intl.DateTimeFormat('it-IT', { weekday: 'short', day: 'numeric', month: 'short' }).format(new Date(s + 'T12:00:00')); } catch { return s; } };
@@ -502,16 +508,29 @@ function TodayView({ state, save, toast, onGoConnect }: { state: Any; save: (s: 
   );
 }
 
-function TrainingView({ state, save, toast, refresh }: { state: Any; save: (s: Any) => Promise<void>; toast: (s: string) => void; refresh: () => Promise<void> }) {
+function TrainingView({ state, save, toast, refresh, routeSection, routeMonth, onRouteChange }: { state: Any; save: (s: Any) => Promise<void>; toast: (s: string) => void; refresh: () => Promise<void>; routeSection: string; routeMonth: string; onRouteChange: (section: string, month?: string, options?: { scroll?: boolean }) => void }) {
   const [sub, setSub] = useState('settimana');
   const [reviewFrom, setReviewFrom] = useState('');
   const [reviewCurrentFrom, setReviewCurrentFrom] = useState('');
   const [reviewCompareFrom, setReviewCompareFrom] = useState('');
-  const [reviewMonthOpen, setReviewMonthOpen] = useState(false);
   const [focusActivity, setFocusActivity] = useState<string | null>(null);
+  const routeSub = routeSection === 'revisione' || routeSection === 'mese' ? 'revisione' : '';
+  const activeSub = routeSub || sub;
+  const monthValue = isValidMonth(routeMonth) ? routeMonth : monthNow();
   function openAnalysis(activityId: string) {
     setFocusActivity(activityId);
     setSub('analisi');
+    if (routeSub) onRouteChange('');
+  }
+  function selectSub(id: string) {
+    if (id === 'revisione') {
+      if (routeSection === 'revisione') scrollShellToTop(document, window);
+      else onRouteChange('revisione');
+      return;
+    }
+    setSub(id);
+    if (routeSub) onRouteChange('');
+    else scrollShellToTop(document, window);
   }
   const acts = [...activities(state)].sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 12);
   const evs = events(state).filter((e) => e.date >= todayStr()).sort((a, b) => (a.date + (a.startTime || '')).localeCompare(b.date + (b.startTime || ''))).slice(0, 8);
@@ -521,9 +540,9 @@ function TrainingView({ state, save, toast, refresh }: { state: Any; save: (s: A
     <section>
       <div className="view-head"><p className="kicker">CARICO, CALENDARIO, ANALISI</p><h1>Allenamento.</h1><p>Tutte le discipline, non solo bici.</p></div>
       <div className="subtabs" role="tablist" aria-label="Sezioni allenamento" onKeyDown={tabKeyNav}>
-        {[['settimana', 'Settimana'], ['revisione', 'Revisione'], ['archivio', 'Archivio'], ['builder', 'Builder'], ['analisi', 'Analisi'], ['forza', 'Forza'], ['board', 'Gare e gear']].map(([id, label]) => <button key={id} role="tab" aria-selected={sub === id} tabIndex={sub === id ? 0 : -1} className={sub === id ? 'active' : ''} onClick={() => { setSub(id); if (id === 'revisione') setReviewMonthOpen(false); scrollShellToTop(document, window); }}>{label}</button>)}
+        {[['settimana', 'Settimana'], ['revisione', 'Revisione'], ['archivio', 'Archivio'], ['builder', 'Builder'], ['analisi', 'Analisi'], ['forza', 'Forza'], ['board', 'Gare e gear']].map(([id, label]) => <button key={id} role="tab" aria-selected={activeSub === id} tabIndex={activeSub === id ? 0 : -1} className={activeSub === id ? 'active' : ''} onClick={() => selectSub(id)}>{label}</button>)}
       </div>
-      {sub === 'settimana' && <div>
+      {activeSub === 'settimana' && <div>
         <div className="grid two">
           <article className="card">
             <div className="card-head"><span className="kicker">Carico per sport</span><span className="mini">ultime attività</span></div>
@@ -541,18 +560,18 @@ function TrainingView({ state, save, toast, refresh }: { state: Any; save: (s: A
           {acts.length ? acts.map((a) => <div className="activity" key={a.id || `${a.date}-${a.name}`}><span className="sport">{sportOf(a).slice(0, 2).toUpperCase()}</span><div><strong>{a.name}</strong><p>{dateIt(a.date)} · {fmt(a.movingMin)} min · {fmt(a.distanceKm, 1)} km · {fmt(a.avgHr)} bpm · carico {fmt(a.load)}</p></div></div>) : <p className="empty-mini">Nessuna attività recente.</p>}
         </article>
       </div>}
-      {sub === 'revisione' && (reviewMonthOpen
-        ? <MonthReviewPage state={state} save={save} onBack={() => { setReviewMonthOpen(false); scrollShellToTop(document, window); }} toast={toast} />
-        : <WeekReviewPage state={state} save={save} toast={toast} defaultFrom={reviewFrom || undefined} compareFrom={reviewCompareFrom || undefined} currentPeriodStart={reviewCurrentFrom || todayStr()} onFromChange={setReviewFrom} onOpenAnalysis={openAnalysis} onOpenMonth={() => { setReviewMonthOpen(true); scrollShellToTop(document, window); }} />)}
-      {sub === 'archivio' && <WeekArchivePanel
+      {activeSub === 'revisione' && (routeSection === 'mese'
+        ? <MonthReviewPage key={monthValue} month={monthValue} onMonthChange={(next: string) => onRouteChange('mese', next, { scroll: false })} onBack={() => onRouteChange('revisione')} state={state} save={save} toast={toast} />
+        : <WeekReviewPage state={state} save={save} toast={toast} defaultFrom={reviewFrom || undefined} compareFrom={reviewCompareFrom || undefined} currentPeriodStart={reviewCurrentFrom || todayStr()} onFromChange={setReviewFrom} onOpenAnalysis={openAnalysis} onOpenMonth={() => onRouteChange('mese')} />)}
+      {activeSub === 'archivio' && <WeekArchivePanel
         toast={toast}
-        onOpenPeriod={(from, currentFrom) => { setReviewFrom(from); setReviewCompareFrom(''); setReviewCurrentFrom(currentFrom); setReviewMonthOpen(false); setSub('revisione'); scrollShellToTop(document, window); }}
-        onComparePeriods={(from, compareFrom, currentFrom) => { setReviewFrom(from); setReviewCompareFrom(compareFrom); setReviewCurrentFrom(currentFrom); setReviewMonthOpen(false); setSub('revisione'); scrollShellToTop(document, window); }}
+        onOpenPeriod={(from, currentFrom) => { setReviewFrom(from); setReviewCompareFrom(''); setReviewCurrentFrom(currentFrom); onRouteChange('revisione'); }}
+        onComparePeriods={(from, compareFrom, currentFrom) => { setReviewFrom(from); setReviewCompareFrom(compareFrom); setReviewCurrentFrom(currentFrom); onRouteChange('revisione'); }}
       />}
-      {sub === 'builder' && <WorkoutBuilder state={state} toast={toast} refresh={refresh} />}
-      {sub === 'analisi' && <AnalysisPanel state={state} toast={toast} refresh={refresh} focus={focusActivity} onFocusHandled={() => setFocusActivity(null)} />}
-      {sub === 'forza' && <StrengthPanel state={state} toast={toast} refresh={refresh} />}
-      {sub === 'board' && <CoachBoard state={state} save={save} toast={toast} refresh={refresh} />}
+      {activeSub === 'builder' && <WorkoutBuilder state={state} toast={toast} refresh={refresh} />}
+      {activeSub === 'analisi' && <AnalysisPanel state={state} toast={toast} refresh={refresh} focus={focusActivity} onFocusHandled={() => setFocusActivity(null)} />}
+      {activeSub === 'forza' && <StrengthPanel state={state} toast={toast} refresh={refresh} />}
+      {activeSub === 'board' && <CoachBoard state={state} save={save} toast={toast} refresh={refresh} />}
     </section>
   );
 }
@@ -1896,8 +1915,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [authError, setAuthError] = useState('');
-  const [tab, setTab] = useState('today');
-  const [profileSection, setProfileSection] = useState('hub');
+  const [route, setRoute] = useState<HashRoute>(() => readHashRoute(window.location.hash));
   const [toast, setToast] = useState('');
   const [threads, setThreads] = useState<Any[]>([]);
   const [threadId, setThreadId] = useState<string | null>(null);
@@ -1908,6 +1926,10 @@ export default function App() {
   const [loggingOut, setLoggingOut] = useState(false);
   const autoSyncDone = useRef(false);
   const shellTopRef = useRef<HTMLDivElement | null>(null);
+  const tab = route.tab;
+  const profileSection = route.profileSection;
+  const trainingSection = route.trainingSection;
+  const monthRoute = route.month;
 
   useEffect(() => {
     const node = shellTopRef.current;
@@ -1922,6 +1944,33 @@ export default function App() {
     observer.observe(node);
     return () => { observer.disconnect(); document.documentElement.style.removeProperty('--shell-top-h'); };
   }, [me, loading, tab]);
+
+  // Indirizzo canonico: hash vuoto o non riconosciuto diventa #/oggi (o il mese corrente).
+  useEffect(() => {
+    if (loading) return;
+    const hash = routeToHash(route);
+    if (window.location.hash === hash) return;
+    try { window.history.replaceState(null, '', hash); } catch { /* indirizzo non scrivibile */ }
+  }, [loading, route]);
+
+  // Indietro/Avanti del browser e modifiche manuali all'hash riportano la stessa vista.
+  useEffect(() => {
+    const syncFromLocation = () => {
+      const next = readHashRoute(window.location.hash);
+      const hash = routeToHash(next);
+      if (window.location.hash !== hash) {
+        try { window.history.replaceState(null, '', hash); } catch { /* indirizzo non scrivibile */ }
+      }
+      setRoute((current) => (routeToHash(current) === hash ? current : next));
+      scrollShellToTop(document, window);
+    };
+    window.addEventListener('popstate', syncFromLocation);
+    window.addEventListener('hashchange', syncFromLocation);
+    return () => {
+      window.removeEventListener('popstate', syncFromLocation);
+      window.removeEventListener('hashchange', syncFromLocation);
+    };
+  }, []);
 
   useEffect(() => {
     applyAppearanceToDocument(appearance);
@@ -1974,20 +2023,34 @@ export default function App() {
   }, []);
 
   function notify(msg: string) { setToast(msg); window.setTimeout(() => setToast(''), 3200); }
+  function navigateRoute(next: HashRoute, options: { replace?: boolean; scroll?: boolean } = {}) {
+    const target = normalizeRoute(next, monthNow());
+    const hash = routeToHash(target);
+    setRoute(target);
+    if (window.location.hash !== hash) {
+      try {
+        if (options.replace) window.history.replaceState(null, '', hash);
+        else window.history.pushState(null, '', hash);
+      } catch {
+        window.location.hash = hash;
+      }
+    }
+    if (options.scroll !== false) scrollShellToTop(document, window);
+  }
   function selectTab(id: string) {
-    setTab(id);
     // Profilo riapre sempre l'hub, anche se eri dentro Coach, Integrazioni o Squadra.
-    if (id === 'profile') setProfileSection('hub');
-    scrollShellToTop(document, window);
+    navigateRoute({ tab: id, profileSection: 'hub', trainingSection: '', month: '' });
   }
   function openProfileSection(section: string) {
-    setProfileSection(section);
-    setTab('profile');
-    scrollShellToTop(document, window);
+    navigateRoute({ tab: 'profile', profileSection: section, trainingSection: '', month: '' });
   }
   function backToProfileHub() {
-    setProfileSection('hub');
-    scrollShellToTop(document, window);
+    navigateRoute({ tab: 'profile', profileSection: 'hub', trainingSection: '', month: '' });
+  }
+  function updateTrainingRoute(section: string, month?: string, options: { scroll?: boolean } = {}) {
+    const nextSection = section === 'revisione' || section === 'mese' ? section : '';
+    const nextMonth = nextSection === 'mese' ? (month && isValidMonth(month) ? month : monthNow()) : '';
+    navigateRoute({ tab: 'training', profileSection: 'hub', trainingSection: nextSection, month: nextMonth }, options);
   }
   function changeAppearance(next: Any) {
     const clean = normalizeAppearance(next);
@@ -2034,7 +2097,8 @@ export default function App() {
     catch (e: any) { setAuthError(e.message || 'Login Google non riuscito'); setBusy(false); }
   }
   function resetSession() {
-    setToken(null); setStateVersion(null); setMe(null); setState({}); setThreads([]); setThreadId(null); setMessages([]); setCoachAthlete(null); setTab('today'); setProfileSection('hub');
+    setToken(null); setStateVersion(null); setMe(null); setState({}); setThreads([]); setThreadId(null); setMessages([]); setCoachAthlete(null);
+    navigateRoute({ tab: 'today', profileSection: 'hub', trainingSection: '', month: '' }, { replace: true, scroll: false });
   }
   async function logout() {
     if (loggingOut) return;
@@ -2093,7 +2157,7 @@ export default function App() {
       <main className="main">
         <Suspense fallback={<p className="hint" role="status">Carico la sezione…</p>}>
         {tab === 'today' && <div role="tabpanel" id="panel-today" aria-labelledby="tab-today"><TodayView state={state} save={saveState} toast={notify} onGoConnect={() => openProfileSection('connect')} /></div>}
-        {tab === 'training' && <div role="tabpanel" id="panel-training" aria-labelledby="tab-training"><TrainingView state={state} save={saveState} toast={notify} refresh={refresh} /></div>}
+        {tab === 'training' && <div role="tabpanel" id="panel-training" aria-labelledby="tab-training"><TrainingView state={state} save={saveState} toast={notify} refresh={refresh} routeSection={trainingSection} routeMonth={monthRoute} onRouteChange={updateTrainingRoute} /></div>}
         {tab === 'nutrition' && <div role="tabpanel" id="panel-nutrition" aria-labelledby="tab-nutrition"><NutritionView state={state} save={saveState} toast={notify} refresh={refresh} /></div>}
         {tab === 'body' && <div role="tabpanel" id="panel-body" aria-labelledby="tab-body"><BodyView state={state} save={saveState} toast={notify} /></div>}
         {tab === 'profile' && <div role="tabpanel" id="panel-profile" aria-labelledby="tab-profile">

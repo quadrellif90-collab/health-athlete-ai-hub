@@ -1590,9 +1590,8 @@ function MonthNoteEditor({ month, note, state, save, onSaved, toast }: { month: 
 }
 
 /** Riepilogo del mese: stessi dati e logica della revisione settimanale. */
-export function MonthReviewPage({ onBack, state, save, toast }: { onBack: () => void; state: Any; save: (s: Any) => Promise<void>; toast: (message: string) => void }) {
+export function MonthReviewPage({ month, onMonthChange, onBack, state, save, toast }: { month: string; onMonthChange: (month: string) => void; onBack: () => void; state: Any; save: (s: Any) => Promise<void>; toast: (message: string) => void }) {
   const currentMonth = todayStr().slice(0, 7);
-  const [month, setMonth] = useState(currentMonth);
   const [data, setData] = useState<Any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -1616,14 +1615,13 @@ export function MonthReviewPage({ onBack, state, save, toast }: { onBack: () => 
     } finally { setLoading(false); }
   }
 
-  useEffect(() => { void load(currentMonth); }, []);
+  useEffect(() => { void load(month); }, [month]);
 
   function go(delta: number) {
     if (loading) return;
     const next = shiftMonth(month, delta);
     if (!next || next > currentMonth) return;
-    setMonth(next);
-    void load(next);
+    onMonthChange(next);
   }
 
   function exportCsv() {
