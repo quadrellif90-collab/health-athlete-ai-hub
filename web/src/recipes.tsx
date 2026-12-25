@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api } from './api';
 import { foodTargetId, recipeTargetId, searchKey } from './global-search.mjs';
+import { SkeletonRows } from './skeletons';
 import { scrollShellToTop } from './shell-scroll.mjs';
 
 type Any = Record<string, any>;
@@ -229,7 +230,7 @@ export function RecipesPanel({ state, toast, refresh, searchFocusKey }: { state:
 
       <article className="card">
         <div className="card-head"><span className="kicker">Le tue ricette</span><span className="mini">{recipes.length}</span></div>
-        {loading ? <p className="empty-mini">Carico…</p> : recipes.length ? recipes.map((r: Any) => (
+        {loading ? <SkeletonRows label="Caricamento delle ricette" rows={3} variant="row" action /> : recipes.length ? recipes.map((r: Any) => (
           <div className="link-row" key={r.id} data-search-key={searchKey('recipe', recipeTargetId(r))}>
             <div>
               <strong>{r.name}</strong>
@@ -258,7 +259,7 @@ export function RecipesPanel({ state, toast, refresh, searchFocusKey }: { state:
           <label>Nome del pasto<input value={dayMealName} onChange={(e) => setDayMealName(e.target.value)} placeholder="Pranzo tipo" maxLength={80} /></label>
         </div>
         <button className="btn" onClick={saveDayMeal} disabled={!!busy}>{busy === 'dayMeal' ? 'Salvo…' : 'Salva il pasto di oggi'}</button>
-        {savedMeals.length ? savedMeals.map((m: Any) => (
+        {loading ? <SkeletonRows label="Caricamento dei pasti salvati" rows={2} variant="row" action /> : savedMeals.length ? savedMeals.map((m: Any) => (
           <div className="link-row" key={m.id}>
             <div>
               <strong>{m.name}</strong>

@@ -8,25 +8,49 @@ import { tabKeyTarget } from './nav.mjs';
 import { isValidMonth, normalizeRoute, parseHash, routeToHash } from './hash-route.mjs';
 import { activityTargetId, searchKey } from './global-search.mjs';
 import { SearchIcon, SearchPalette } from './search-palette';
+import { SkeletonRows, ViewSkeleton } from './skeletons';
 import { BottomNav, ProfileBack, ProfileHub } from './nav-bar';
 import { DENSITY_CHOICES, THEME_CHOICES, normalizeAppearance, writeAppearance } from './appearance.mjs';
 import { applyAppearanceToDocument, storedAppearance } from './appearance-dom';
 import { api, loadConfig, demoLogin, exchangeNhostCallback, getToken, setToken, getStateVersion, setStateVersion, googleLoginUrl, type Config } from './api';
 // Viste pesanti caricate a richiesta: login e shell restano leggeri,
 // i chunk arrivano quando apri la sezione (cache immutabile sugli asset).
+const loadExtra = () => import('./views-extra');
+const loadRecipes = () => import('./recipes');
+const loadRecovery = () => import('./recovery');
 const lazyView = (load: () => Promise<any>, name: string): ComponentType<any> => lazy(() => load().then((m) => ({ default: m[name] })));
-const WeekPlanPanel = lazyView(() => import('./views-extra'), 'WeekPlanPanel');
-const WeekReviewPage = lazyView(() => import('./views-extra'), 'WeekReviewPage');
-const MonthReviewPage = lazyView(() => import('./views-extra'), 'MonthReviewPage');
-const WeekArchivePanel = lazyView(() => import('./views-extra'), 'WeekArchivePanel');
-const WorkoutBuilder = lazyView(() => import('./views-extra'), 'WorkoutBuilder');
-const AnalysisPanel = lazyView(() => import('./views-extra'), 'AnalysisPanel');
-const StrengthPanel = lazyView(() => import('./views-extra'), 'StrengthPanel');
-const NutritionPlanPanel = lazyView(() => import('./views-extra'), 'NutritionPlanPanel');
-const CoachBoard = lazyView(() => import('./views-extra'), 'CoachBoard');
-const WeatherCard = lazyView(() => import('./views-extra'), 'WeatherCard');
-const RecipesPanel = lazyView(() => import('./recipes'), 'RecipesPanel');
-const RecoveryPanel = lazyView(() => import('./recovery'), 'RecoveryPanel');
+const preloadChunk = (load: () => Promise<any>) => {
+  let pending: Promise<any> | null = null;
+  return () => {
+    if (!pending) pending = load().catch(() => { pending = null; return null; });
+    return pending;
+  };
+};
+const preloadExtra = preloadChunk(loadExtra);
+const preloadRecipes = preloadChunk(loadRecipes);
+const preloadRecovery = preloadChunk(loadRecovery);
+/** Precarica i blocchi lazy della scheda quando il puntatore si avvicina o il tocco parte. */
+function preloadTab(tabId: string) {
+  if (tabId === 'today' || tabId === 'training') { void preloadExtra(); return; }
+  if (tabId === 'nutrition') { void preloadExtra(); void preloadRecipes(); return; }
+  if (tabId === 'body') { void preloadRecovery(); }
+}
+function preloadNutritionSubtab(subtab: string) {
+  if (subtab === 'ricette') { void preloadRecipes(); return; }
+  if (subtab === 'piano') void preloadExtra();
+}
+const WeekPlanPanel = lazyView(loadExtra, 'WeekPlanPanel');
+const WeekReviewPage = lazyView(loadExtra, 'WeekReviewPage');
+const MonthReviewPage = lazyView(loadExtra, 'MonthReviewPage');
+const WeekArchivePanel = lazyView(loadExtra, 'WeekArchivePanel');
+const WorkoutBuilder = lazyView(loadExtra, 'WorkoutBuilder');
+const AnalysisPanel = lazyView(loadExtra, 'AnalysisPanel');
+const StrengthPanel = lazyView(loadExtra, 'StrengthPanel');
+const NutritionPlanPanel = lazyView(loadExtra, 'NutritionPlanPanel');
+const CoachBoard = lazyView(loadExtra, 'CoachBoard');
+const WeatherCard = lazyView(loadExtra, 'WeatherCard');
+const RecipesPanel = lazyView(loadRecipes, 'RecipesPanel');
+const RecoveryPanel = lazyView(loadRecovery, 'RecoveryPanel');
 
 type Any = Record<string, any>;
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -551,7 +575,7 @@ function TrainingView({ state, save, toast, refresh, routeSection, routeMonth, o
     <section>
       <div className="view-head"><p className="kicker">CARICO, CALENDARIO, ANALISI</p><h1>Allenamento.</h1><p>Tutte le discipline, non solo bici.</p></div>
       <div className="subtabs" role="tablist" aria-label="Sezioni allenamento" onKeyDown={tabKeyNav}>
-        {[['settimana', 'Settimana'], ['revisione', 'Revisione'], ['archivio', 'Archivio'], ['builder', 'Builder'], ['analisi', 'Analisi'], ['forza', 'Forza'], ['board', 'Gare e gear']].map(([id, label]) => <button key={id} role="tab" aria-selected={activeSub === id} tabIndex={activeSub === id ? 0 : -1} className={activeSub === id ? 'active' : ''} onClick={() => selectSub(id)}>{label}</button>)}
+        {[['settimana', 'Settimana'], ['revisione', 'Revisione'], ['archivio', 'Archivio'], ['builder', 'Builder'], ['analisi', 'Analisi'], ['forza', 'Forza'], ['board', 'Gare e gear']].map(([id, label]) => <button key={id} role="tab" aria-selected={activeSub === id} tabIndex={activeSub === id ? 0 : -1} className={activeSub === id ? 'active' : ''} onPointerEnter={() => { void preloadExtra(); }} onPointerDown={() => { void preloadExtra(); }} onFocus={() => { void preloadExtra(); }} onClick={() => selectSub(id)}>{label}</button>)}
       </div>
       {activeSub === 'settimana' && <div>
         <div className="grid two">
@@ -794,7 +818,7 @@ function NutritionView({ state, save, toast, refresh, request, onRequestHandled,
     <section>
       <div className="view-head"><p className="kicker">CARBURANTE E DIETE</p><h1>Nutrizione.</h1>{tg.available ? <p>Target {fmt(tg.kcal)} kcal · P {fmt(tg.protein)} g · C {fmt(tg.carbs)} g · G {fmt(tg.fat)} g{tg.load >= 60 ? ' · giorno duro' : ''}.</p> : <p>Target non disponibile: completa il profilo in Corpo ({tg.missing.join(', ')}).</p>}</div>
       <div className="subtabs" role="tablist" aria-label="Sezioni nutrizione" onKeyDown={tabKeyNav}>
-        {[['piano', 'Piano e gara'], ['diario', 'Diario'], ['ricette', 'Ricette e pasti']].map(([id, label]) => <button key={id} role="tab" aria-selected={activeSub === id} tabIndex={activeSub === id ? 0 : -1} className={activeSub === id ? 'active' : ''} onClick={() => { setSub(id); scrollShellToTop(document, window); }}>{label}</button>)}
+        {[['piano', 'Piano e gara'], ['diario', 'Diario'], ['ricette', 'Ricette e pasti']].map(([id, label]) => <button key={id} role="tab" aria-selected={activeSub === id} tabIndex={activeSub === id ? 0 : -1} className={activeSub === id ? 'active' : ''} onPointerEnter={() => preloadNutritionSubtab(id)} onPointerDown={() => preloadNutritionSubtab(id)} onFocus={() => preloadNutritionSubtab(id)} onClick={() => { setSub(id); scrollShellToTop(document, window); }}>{label}</button>)}
       </div>
       {activeSub === 'piano' && <NutritionPlanPanel state={state} save={save} toast={toast} />}
       {activeSub === 'ricette' && <RecipesPanel state={state} toast={toast} refresh={refresh} searchFocusKey={searchFocusKey} />}
@@ -1235,7 +1259,7 @@ function SyncRunsPanel({ toast, onRefresh }: { toast: (s: string) => void; onRef
   return (
     <article className="card">
       <div className="card-head"><span className="kicker">Esecuzioni sync</span><span className="mini">{runs.length ? `${runs.length} recenti` : '—'}</span></div>
-      {loading ? <p className="empty-mini" role="status">Carico la cronologia…</p>
+      {loading ? <SkeletonRows label="Caricamento della cronologia sync" rows={3} variant="row" action />
         : loadError ? <div className="week-archive-error" role="alert"><span>{loadError}</span><button className="btn small" type="button" onClick={() => { setLoading(true); void load(); }}>Riprova</button></div>
         : runs.length ? runs.map((r: Any) => {
           const when = r.startedAt ? new Date(r.startedAt) : null;
@@ -1411,7 +1435,7 @@ function McpSourcesCard({ toast, onRefresh, onHistory }: { toast: (s: string) =>
       <p className="hint">Server con sonno, HRV, FC o readiness: il sync usa gli strumenti di benessere e fonde i giorni per data. I valori Intervals.icu restano.</p>
       <p className="hint">Serve un server https. Con OAuth 2.1 scegli «Accedi con OAuth»; altrimenti usa token o API key.</p>
       {loadError ? <div className="week-archive-error" role="alert"><span>{loadError}</span><button className="btn small" type="button" onClick={() => { setLoading(true); setReload((n) => n + 1); }}>Riprova</button></div> : null}
-      {loading ? <p className="empty-mini">Carico le sorgenti…</p> : sources.length ? sources.map((s: Any) => (
+      {loading ? <SkeletonRows label="Caricamento dei server MCP" rows={2} variant="row" action /> : sources.length ? sources.map((s: Any) => (
         <div key={s.provider}>
           <div className="link-row mcp-source-row">
             <div>
@@ -2130,6 +2154,7 @@ export default function App() {
   }
   function selectTab(id: string) {
     // Profilo riapre sempre l'hub, anche se eri dentro Coach, Integrazioni o Squadra.
+    preloadTab(id);
     navigateRoute({ tab: id, profileSection: 'hub', trainingSection: '', month: '' });
   }
   function openProfileSection(section: string) {
@@ -2150,6 +2175,7 @@ export default function App() {
   function openSearchResult(result: Any) {
     if (!result) return;
     setSearchOpen(false);
+    preloadTab(result.tab || 'today');
     navNonce.current += 1;
     const nonce = navNonce.current;
     navigateRoute({
@@ -2265,7 +2291,7 @@ export default function App() {
       </div>
       <InstallBanner />
       <main className="main">
-        <Suspense fallback={<p className="hint" role="status">Carico la sezione…</p>}>
+        <Suspense fallback={<ViewSkeleton tab={tab} profileSection={profileSection} trainingSection={trainingSection} />}>
         {tab === 'today' && <div role="tabpanel" id="panel-today" aria-labelledby="tab-today"><TodayView state={state} save={saveState} toast={notify} onGoConnect={() => openProfileSection('connect')} /></div>}
         {tab === 'training' && <div role="tabpanel" id="panel-training" aria-labelledby="tab-training"><TrainingView state={state} save={saveState} toast={notify} refresh={refresh} routeSection={trainingSection} routeMonth={monthRoute} onRouteChange={updateTrainingRoute} request={trainingRequest} onRequestHandled={consumeViewRequest} searchFocusKey={searchFocus?.key || ''} /></div>}
         {tab === 'nutrition' && <div role="tabpanel" id="panel-nutrition" aria-labelledby="tab-nutrition"><NutritionView state={state} save={saveState} toast={notify} refresh={refresh} request={nutritionRequest} onRequestHandled={consumeViewRequest} searchFocusKey={searchFocus?.key || ''} /></div>}
@@ -2279,7 +2305,7 @@ export default function App() {
         </div>}
         </Suspense>
       </main>
-      <BottomNav tab={tab} onSelect={selectTab} onKeyNav={tabKeyNav} />
+      <BottomNav tab={tab} onSelect={selectTab} onKeyNav={tabKeyNav} onPreload={preloadTab} />
       {searchOpen && <SearchPalette state={state} onClose={() => setSearchOpen(false)} onSelect={openSearchResult} />}
       {toast && <div className="toast" role="status">{toast}</div>}
     </div>

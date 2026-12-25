@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api } from './api';
 import { analysisDatePreset } from './analysis-date-presets.mjs';
 import { workoutProvenance } from './workout-provenance.mjs';
@@ -17,6 +17,7 @@ import { monthTitle, shiftMonth } from './month-navigation.mjs';
 import { monthComparison, monthSportComparison } from './month-comparison.mjs';
 import { monthWeightTrend, monthWeightDayLabel } from './month-weight-trend.mjs';
 import { searchKey, workoutTargetId } from './global-search.mjs';
+import { AdherenceSkeleton, AnalysisSkeleton, FuelingSkeleton, MonthContentSkeleton, PlanMealsSkeleton, SkeletonChart, SkeletonInline, SkeletonKeyValue, SkeletonRows } from './skeletons';
 import { pad, todayStr, fmt, dateIt, fullDateIt, archivePeriodLabel, clock, categoryLabel, sportTypeLabel, workoutTargetText, comparisonMeasure, comparisonPace, comparisonOptional, csvCell, comparisonCsv } from './views-format.mjs';
 
 type Any = Record<string, any>;
@@ -713,7 +714,7 @@ function WeekLoadTrend({ trend, loading, alignment, onAlignment, alignmentBusy, 
         >{label}</button>)}
         {alignmentBusy ? <span className="mini" role="status">Aggiorno…</span> : null}
       </div> : null}
-      {loading && !hasData ? <p className="empty-mini" role="status">Carico le settimane precedenti…</p>
+      {loading && !hasData ? <SkeletonChart label="Caricamento del carico delle quattro settimane" height={92} bars={4} />
         : !hasData ? <p className="empty-mini">Nessun dato di carico per il periodo selezionato e le tre settimane precedenti.</p>
           : <>
             <ol className="week-load-trend-bars">
@@ -751,7 +752,7 @@ function WeekLoadTrend({ trend, loading, alignment, onAlignment, alignmentBusy, 
           </>}
       <div className="week-session-trend">
         <div className="card-head"><span className="kicker">Sessioni · quattro settimane</span><span className="mini">Pianificate vs completate</span></div>
-        {loading && !hasSessionData ? <p className="empty-mini" role="status">Carico le sessioni delle settimane…</p>
+        {loading && !hasSessionData ? <SkeletonChart label="Caricamento delle sessioni delle quattro settimane" height={74} bars={4} />
           : !hasSessionData ? <p className="empty-mini">Dati delle sessioni non disponibili nei quattro periodi.</p>
             : !hasSessions && !hasSessionGaps ? <p className="empty-mini">Nessuna sessione pianificata o completata nei quattro periodi.</p>
               : <>
@@ -990,7 +991,7 @@ export function WeekPlanPanel({ state, toast, refresh, defaultFrom, currentPerio
       <div className="week-navigation" role="group" aria-label="Navigazione delle settimane">
         <button className="btn small" type="button" onClick={() => navigateWeek(-1)} disabled={!week || weekLoading || !!busy} aria-label="Settimana precedente">← Precedente</button>
         <div className="week-period" aria-live="polite">
-          <strong>{week?.from && week?.to ? `${fullDateIt(week.from)} – ${fullDateIt(week.to)}` : weekLoading ? 'Carico la settimana…' : 'Settimana non disponibile'}</strong>
+          <strong>{week?.from && week?.to ? `${fullDateIt(week.from)} – ${fullDateIt(week.to)}` : weekLoading ? <SkeletonInline label="Caricamento della settimana" width={150} height={12} /> : 'Settimana non disponibile'}</strong>
           <span>{isHistorical ? 'Archivio · sola lettura' : 'Settimana corrente'}{weekTagValue ? ` · ${weekTagLabel(weekTagValue)}` : ''}</span>
           {week?.from ? <WeekTagControl periodStart={week.from} tag={weekTagValue} onSaved={setWeekTagValue} toast={toast} /> : null}
         </div>
@@ -1012,7 +1013,7 @@ export function WeekPlanPanel({ state, toast, refresh, defaultFrom, currentPerio
             {weekSports.map((sport) => <option key={sport} value={sport}>{sport}</option>)}
           </select></label>
         </div>
-        {weekLoading && !week ? <p className="empty-mini" role="status">Carico le sessioni…</p> : filteredSessions.rows.length ? filteredSessions.rows.map((r: Any) => {
+        {weekLoading && !week ? <SkeletonRows label="Caricamento delle sessioni della settimana" rows={3} variant="meal" /> : filteredSessions.rows.length ? filteredSessions.rows.map((r: Any) => {
           const linkId = sessionAnalysisTarget(r, onOpenAnalysis);
           const row = <div>
             <strong>{dateIt(r.date)} · {r.planned?.name}</strong>
@@ -1063,7 +1064,7 @@ export function WeekPlanPanel({ state, toast, refresh, defaultFrom, currentPerio
                 <div><dt>Carico pianificato</dt><dd>{fmt(summary.plannedLoad)}</dd></div>
                 <div><dt>Carico svolto</dt><dd>{fmt(summary.actualLoad)}</dd></div>
                 <div><dt>Compliance carico</dt><dd>{summary.compliance == null ? '—' : `${fmt(summary.compliance * 100)}%`}</dd></div>
-              </dl> : <p className="empty-mini" role={weekLoading ? 'status' : undefined}>{weekLoading ? 'Carico il periodo…' : 'Dati non disponibili.'}</p>}
+              </dl> : weekLoading ? <SkeletonKeyValue label={`Caricamento di ${title}`} rows={5} /> : <p className="empty-mini">Dati non disponibili.</p>}
             </section>
           ))}
         </div>
@@ -1141,7 +1142,7 @@ function WeekSportLoad({ week, loading }: { week: Any; loading: boolean }) {
   return (
     <article className="card">
       <div className="card-head"><span className="kicker">Carico settimanale per sport</span><span className="mini">Pianificato vs svolto</span></div>
-      {loading && !week ? <p className="empty-mini" role="status">Carico il riepilogo per sport…</p>
+      {loading && !week ? <SkeletonRows label="Caricamento del carico per sport" rows={3} variant="compact" />
         : !groups.length ? <p className="empty-mini">Nessuna sessione pianificata o svolta nel periodo: carico per sport non disponibile.</p>
           : <ul className="week-sport-load">
             {groups.map((group: Any) => (
@@ -1323,7 +1324,7 @@ export function WeekReviewPage({ state, save, toast, defaultFrom, compareFrom, c
       <header className="week-page-head" role="group" aria-label="Navigazione delle settimane">
         <button className="btn small" type="button" onClick={() => go(-1)} disabled={!week || loading} aria-label="Settimana precedente">←</button>
         <div className="week-page-dates" aria-live="polite">
-          <strong>{week?.from && week?.to ? `${fullDateIt(week.from)} – ${fullDateIt(week.to)}` : loading ? 'Carico la settimana…' : 'Settimana non disponibile'}</strong>
+          <strong>{week?.from && week?.to ? `${fullDateIt(week.from)} – ${fullDateIt(week.to)}` : loading ? <SkeletonInline label="Caricamento della settimana" width={150} height={12} /> : 'Settimana non disponibile'}</strong>
           <span>{isHistorical ? 'Archivio · sola lettura' : 'Settimana corrente'}{weekTagValue ? ` · ${weekTagLabel(weekTagValue)}` : ''}</span>
         </div>
         <button className="btn small" type="button" onClick={() => go(1)} disabled={!week || loading || !currentFrom || week?.from >= currentFrom} aria-label="Settimana successiva">→</button>
@@ -1361,7 +1362,7 @@ export function WeekReviewPage({ state, save, toast, defaultFrom, compareFrom, c
             <section className="week-comparison-period" key={key} aria-label={title}>
               <h3>{title}</h3>
               {data?.from && data?.to ? <p className="mini">{fullDateIt(data.from)} – {fullDateIt(data.to)}</p> : null}
-              {error ? <p className="empty-mini" role="alert">{error}</p> : isLoading ? <p className="empty-mini" role="status">Carico il periodo…</p> : data ? <>
+              {error ? <p className="empty-mini" role="alert">{error}</p> : isLoading ? <SkeletonKeyValue label={`Caricamento di ${title}`} rows={7} /> : data ? <>
                 <dl>
                   <div><dt>Sessioni pianificate</dt><dd>{fmt(summary.plannedSessions)}</dd></div>
                   <div><dt>Sessioni svolte</dt><dd>{fmt(summary.completedSessions)}</dd></div>
@@ -1467,7 +1468,7 @@ export function WeekReviewPage({ state, save, toast, defaultFrom, compareFrom, c
             {weekSports.map((sport) => <option key={sport} value={sport}>{sport}</option>)}
           </select></label>
         </div>
-        {loading && !week ? <p className="empty-mini" role="status">Carico le sessioni…</p> : filtered.rows.length ? filtered.rows.map((r: Any) => {
+        {loading && !week ? <SkeletonRows label="Caricamento delle sessioni della settimana" rows={3} variant="meal" /> : filtered.rows.length ? filtered.rows.map((r: Any) => {
           const linkId = sessionAnalysisTarget(r, onOpenAnalysis);
           return <div className="meal" key={`${r.date}-${r.planned?.name}`}>
             <div>
@@ -1747,7 +1748,7 @@ export function MonthReviewPage({ month, onMonthChange, onBack, state, save, toa
         <button className="btn small" type="button" onClick={() => go(1)} disabled={loading || month >= currentMonth} aria-label="Mese successivo">→</button>
       </header>
       {error ? <div className="week-archive-error" role="alert"><span>{error}</span><button className="btn small" type="button" onClick={() => void load(failedMonth || month)}>Riprova</button></div> : null}
-      {loading ? <article className="card"><p className="empty-mini" role="status">Carico il riepilogo del mese…</p></article> : data ? <>
+      {loading ? <MonthContentSkeleton label="Caricamento del riepilogo del mese" /> : data ? <>
         <div className="month-kpi-grid" aria-label="Numeri principali del mese">
           {kpis.map((item) => (
             <article className="month-kpi" role="group" key={item.key} aria-label={item.aria}>
@@ -2079,7 +2080,7 @@ export function WeekArchivePanel({ onOpenPeriod, onComparePeriods, toast }: { on
     <section className="week-archive" aria-labelledby="week-archive-title">
       <header className="week-archive-heading">
         <h2 id="week-archive-title">Archivio</h2>
-        <span className="week-archive-count" aria-live="polite">{error ? 'Conteggio non disponibile' : loading ? 'Caricamento…' : `${filteredWeeks.length} ${filteredWeeks.length === 1 ? 'settimana' : 'settimane'}`}</span>
+        <span className="week-archive-count" aria-live="polite">{error ? 'Conteggio non disponibile' : loading ? <SkeletonInline label="Caricamento delle settimane" width={72} height={10} /> : `${filteredWeeks.length} ${filteredWeeks.length === 1 ? 'settimana' : 'settimane'}`}</span>
         <div className="row week-archive-export-actions">
           <button
             className="btn small"
@@ -2218,7 +2219,7 @@ export function WeekArchivePanel({ onOpenPeriod, onComparePeriods, toast }: { on
         {hasMore ? <div className="week-archive-more" aria-live="polite">
           {moreError ? <p className="week-archive-more-error" role="alert">{moreError}</p> : null}
           <button className="btn small" type="button" disabled={loadingMore} aria-busy={loadingMore} onClick={() => void loadOlder()}>
-            {loadingMore ? 'Caricamento…' : moreError ? 'Riprova' : 'Carica 12 settimane precedenti'}
+            {loadingMore ? 'Aggiungo…' : moreError ? 'Riprova' : 'Carica 12 settimane precedenti'}
           </button>
         </div> : null}
       </div> : <p className="empty-mini" role="status">Nessuna settimana disponibile.</p>}
@@ -2468,7 +2469,8 @@ export function AnalysisPanel({ state, toast, refresh, focus, onFocusHandled }: 
   const [records, setRecords] = useState<Any[]>([]);
   const [busy, setBusy] = useState('');
   const [loadError, setLoadError] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const loadingRef = useRef(false);
   const [open, setOpen] = useState<string | null>(null);
   const [completedBestsOpen, setCompletedBestsOpen] = useState<string | null>(null);
   const [view, setView] = useState<Record<string, string>>({});
@@ -2532,13 +2534,14 @@ export function AnalysisPanel({ state, toast, refresh, focus, onFocusHandled }: 
     } catch (e: any) { toast(e.message || 'Record non rimosso: riprova.'); } finally { setRecordBusy(''); }
   }
   async function load(from = rangeFrom, to = rangeTo) {
-    if (loading) return;
+    if (loadingRef.current) return;
+    loadingRef.current = true;
     const query = from || to ? `?${from ? `from=${encodeURIComponent(from)}` : ''}${from && to ? '&' : ''}${to ? `to=${encodeURIComponent(to)}` : ''}` : '';
     setLoadError('');
     setLoading(true);
     try { const d = await api(`/api/analysis${query}`); setSummary(d.summary); setSessions(d.sessions || []); setRecords(d.records || []); }
     catch (e: any) { const message = e.message || 'Analisi non disponibili.'; setLoadError(message); toast(message); }
-    finally { setLoading(false); }
+    finally { loadingRef.current = false; setLoading(false); }
   }
   function applyDatePreset(preset: 30 | 90 | 'year') {
     const range = analysisDatePreset(preset);
@@ -2569,6 +2572,7 @@ export function AnalysisPanel({ state, toast, refresh, focus, onFocusHandled }: 
   const analyzed = new Set(sessions.map((s) => s.activityId));
   const bests = summary?.criticalPower;
   const comparisonStatus: Record<string, string> = { completed: 'Completato', partial: 'Parziale', missed: 'Mancato' };
+  if (loading && !summary && !loadError) return <AnalysisSkeleton label="Caricamento delle analisi" />;
   return (
     <div>
       {loadError ? <div className="week-archive-error" role="alert"><span>{loadError}</span><button className="btn small" type="button" onClick={() => void load()}>Riprova</button></div> : null}
@@ -2612,10 +2616,10 @@ export function AnalysisPanel({ state, toast, refresh, focus, onFocusHandled }: 
         <div className="form-row three range-row">
           <label>Dal<input type="date" value={rangeFrom} onChange={(e) => setDateRange((current) => ({ ...current, from: e.target.value }))} /></label>
           <label>Al<input type="date" value={rangeTo} onChange={(e) => setDateRange((current) => ({ ...current, to: e.target.value }))} /></label>
-          <div className="row"><button className="btn small" onClick={() => load()} disabled={recordBusy !== '' || loading}>{loading ? 'Carico…' : 'Applica'}</button><button className="btn small" onClick={() => { setDateRange({ from: '', to: '' }); load('', ''); }} disabled={recordBusy !== '' || loading}>Azzera date</button></div>
+          <div className="row"><button className="btn small" onClick={() => load()} disabled={recordBusy !== '' || loading}>{loading ? 'Aggiorno…' : 'Applica'}</button><button className="btn small" onClick={() => { setDateRange({ from: '', to: '' }); load('', ''); }} disabled={recordBusy !== '' || loading}>Azzera date</button></div>
         </div>
         {rangeFrom || rangeTo ? <p className="hint">Intervallo: {rangeFrom ? dateIt(rangeFrom) : 'inizio'} → {rangeTo ? dateIt(rangeTo) : 'oggi'}. Record e confronti solo qui.</p> : null}
-        {loading ? <p className="hint" role="status">Carico le analisi…</p> : null}
+        {loading ? <SkeletonInline label="Aggiornamento delle analisi" width={150} height={10} /> : null}
         {recordBusy ? <p className="hint" role="status">Aggiorno il record personale…</p> : null}
         {summary?.powerBests?.length ? <div className="table-scroll wide"><table className="data"><thead><tr><th>Durata</th><th>Potenza</th><th>Attività</th><th>Data</th><th /></tr></thead><tbody>{summary.powerBests.map((b: Any) => <tr key={`p-${b.seconds}`} className={recordState(b)}><td>{b.seconds >= 3600 ? `${b.seconds / 3600} h` : `${b.seconds / 60}′`}</td><td>{fmt(b.value)} W{b.pr?.isRecord ? <span className="pr-badge">PR</span> : b.pr?.beaten ? <span className="pr-badge new">PR!</span> : null}</td><td>{b.name || '—'}</td><td>{b.date ? dateIt(b.date) : '—'}</td><td>{b.pr?.isRecord ? <button className="btn small" onClick={() => removeRecord({ ...b, metric: 'power', key: b.seconds })} disabled={recordBusy === `power-${b.seconds}`}>{recordBusy === `power-${b.seconds}` ? 'Elimino…' : 'Rimuovi'}</button> : <button className="btn small" onClick={() => markRecord({ ...b, metric: 'power', key: b.seconds })} disabled={recordBusy === `power-${b.seconds}`}>{recordBusy === `power-${b.seconds}` ? 'Salvo…' : 'Segna PR'}</button>}</td></tr>)}</tbody></table></div> : <p className="empty-mini">Nessun best effort di potenza: analizza un’attività con lo stream potenza.</p>}
         {summary?.paceBests?.length ? <div className="table-scroll wide"><table className="data"><thead><tr><th>Distanza</th><th>Tempo</th><th>Passo</th><th>Attività</th><th>Data</th><th /></tr></thead><tbody>{summary.paceBests.map((b: Any) => <tr key={`d-${b.distance}`} className={recordState(b)}><td>{b.distance >= 1000 ? `${(b.distance / 1000).toFixed(b.distance % 1000 === 0 ? 0 : 1)} km` : `${b.distance} m`}</td><td>{clock(b.seconds)}</td><td>{clock(Math.round(b.seconds / (b.distance / 1000)))} /km{b.pr?.isRecord ? <span className="pr-badge">PR</span> : b.pr?.beaten ? <span className="pr-badge new">PR!</span> : null}</td><td>{b.name || '—'}</td><td>{b.date ? dateIt(b.date) : '—'}</td><td>{b.pr?.isRecord ? <button className="btn small" onClick={() => removeRecord({ ...b, metric: 'pace', key: b.distance })} disabled={recordBusy === `pace-${b.distance}`}>{recordBusy === `pace-${b.distance}` ? 'Elimino…' : 'Rimuovi'}</button> : <button className="btn small" onClick={() => markRecord({ ...b, metric: 'pace', key: b.distance })} disabled={recordBusy === `pace-${b.distance}`}>{recordBusy === `pace-${b.distance}` ? 'Salvo…' : 'Segna PR'}</button>}</td></tr>)}</tbody></table></div> : null}
@@ -2812,13 +2816,16 @@ export function NutritionPlanPanel({ state, save, toast }: { state: Any; save: (
   const [loadError, setLoadError] = useState('');
   const [race, setRace] = useState<any>({ raceDate: todayStr(), distanceKm: '100', durationMin: '', startTime: '08:00' });
   const [strategy, setStrategy] = useState<Any>(null);
+  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState('');
   async function load() {
     setLoadError('');
+    setLoading(true);
     try {
       const [p, a, f] = await Promise.all([api('/api/nutrition/plan'), api('/api/nutrition/adherence'), api('/api/focus')]);
       setPlan(p.plan); setPlanTargets(p.targets || null); setInsights(p.insights || []); setAdherence(a.adherence); setFocus(f.plans || []);
     } catch (e: any) { const message = e.message || 'Piano nutrizionale non disponibile.'; setLoadError(message); toast(message); }
+    finally { setLoading(false); }
   }
   useEffect(() => { load(); }, []);
   async function computeRace(e: FormEvent) {
@@ -2862,7 +2869,7 @@ export function NutritionPlanPanel({ state, save, toast }: { state: Any; save: (
             <p className="hint">P {fmt(plan.daily.protein)} g · C {fmt(plan.daily.carbs)} g · G {fmt(plan.daily.fat)} g · consumato {fmt(plan.consumed?.kcal)} kcal, restano {fmt(plan.remaining?.kcal)} kcal, {fmt(plan.remaining?.protein)} g proteine.</p>
             {plan.notes?.map((n: string) => <p className="hint" key={n}>• {n}</p>)}
             {plan.meals?.map((m: Any) => <div className="plan-meal" key={m.meal}><strong>{m.meal}{m.adjusted ? ' · ricalcolato' : ''}</strong><span>{fmt(m.kcal)} kcal · P {fmt(m.protein)} · C {fmt(m.carbs)} · G {fmt(m.fat)}</span>{m.items?.map((it: Any) => <span className="plan-item" key={it.id}>{it.name} {it.grams} g</span>)}</div>)}
-          </div> : planTargets && planTargets.available === false ? <p className="empty-mini">Piano non disponibile: completa il profilo atleta in Corpo ({(planTargets.missing || []).join(', ')}).</p> : <p className="empty-mini">Carico il piano…</p>}
+          </div> : planTargets && planTargets.available === false ? <p className="empty-mini">Piano non disponibile: completa il profilo atleta in Corpo ({(planTargets.missing || []).join(', ')}).</p> : loading ? <PlanMealsSkeleton /> : <p className="empty-mini">Piano non disponibile.</p>}
           <p className="hint">Il piano ricalcola i pasti non registrati sui macro rimasti. Stima.</p>
         </article>
         <article className="card">
@@ -2870,7 +2877,7 @@ export function NutritionPlanPanel({ state, save, toast }: { state: Any; save: (
           {plan?.training ? <div>
             <div className="metrics"><div><strong>{plan.training.pre.carbs} g</strong><span>Prima · {plan.training.pre.when}</span></div><div><strong>{plan.training.during.carbsPerHour} g/h</strong><span>Durante · {plan.training.during.fluidMlPerHour} ml/h</span></div><div><strong>{plan.training.post.carbs} g</strong><span>Dopo · {plan.training.post.when}</span></div></div>
             <p className="hint">Durante: {plan.training.during.totalCarbs} g di carboidrati ({plan.training.during.sodiumMgPerHour} mg/h di sodio){plan.training.gels ? ` ≈ ${plan.training.gels} gel` : ''}. Proteine dopo: {plan.training.post.protein} g.</p>
-          </div> : <p className="empty-mini">Nessuna seduta in calendario oggi: il piano usa i macro standard.</p>}
+          </div> : loading && !plan ? <FuelingSkeleton /> : <p className="empty-mini">Nessuna seduta in calendario oggi: il piano usa i macro standard.</p>}
           {insights.length > 0 && <div className="card-head" style={{ marginTop: 14 }}><span className="kicker">Consigli dai tuoi dati</span></div>}
           {insights.map((i) => <p className="hint" key={i}>• {i}</p>)}
         </article>
@@ -2897,7 +2904,7 @@ export function NutritionPlanPanel({ state, save, toast }: { state: Any; save: (
           {adherence ? <div>
             <div className="metrics"><div><strong>{fmt(adherence.avgKcal)}</strong><span>Media kcal</span></div><div><strong>{adherence.proteinDaysHit != null ? `${adherence.proteinDaysHit}/${adherence.loggedDays}` : '—'}</strong><span>Proteine a target</span></div><div><strong>{fmt(adherence.avgWaterMl)}</strong><span>Acqua media ml</span></div></div>
             <div className="bars small">{adherence.days.map((d: Any) => <div className={`bar-day${d.date === todayStr() ? ' today' : ''}`} key={d.date} title={`${dateIt(d.date)}: ${d.kcal} kcal`}><span className="bar-val">{d.kcal ? fmt(d.kcal) : ''}</span><div className="bar-track"><span style={{ height: `${d.logged ? Math.max(8, Math.min(100, (d.kcal / Math.max(1, adherence.avgKcal || 1)) * 100)) : 0}%` }} /></div><span className="bar-label">{d.date.slice(8)}</span></div>)}</div>
-          </div> : <p className="empty-mini">Il diario registra i giorni: l’aderenza compare con almeno un pasto.</p>}
+          </div> : loading && !plan ? <AdherenceSkeleton /> : <p className="empty-mini">Il diario registra i giorni: l’aderenza compare con almeno un pasto.</p>}
           <div className="card-head" style={{ marginTop: 14 }}><span className="kicker">Filtri dieta</span>{busy === 'diet' ? <span className="mini" role="status">Salvo il filtro…</span> : null}</div>
           <div className="row">{[['onnivoro', 'Onnivoro'], ['vegetariano', 'Vegetariano'], ['vegano', 'Vegano'], ['senza_glutine', 'Senza glutine']].map(([id, l]) => <button key={id} className={`chip${(state?.diet?.dietStyle || 'onnivoro') === id ? ' active' : ''}`} onClick={() => void saveDietStyle(id, l)} disabled={!!busy}>{l}</button>)}</div>
           <p className="hint">Il filtro limita i suggerimenti di cibo; il diario accetta qualsiasi alimento.</p>

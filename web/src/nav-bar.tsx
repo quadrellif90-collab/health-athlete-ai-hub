@@ -27,14 +27,29 @@ export function NavIcon({ name }: { name: string }) {
 }
 
 /** Barra in basso fissa: Oggi, Allenamento, Nutrizione, Corpo e Profilo. */
-export function BottomNav({ tab, onSelect, onKeyNav }: { tab: string; onSelect: (id: string) => void; onKeyNav: (event: KeyboardEvent<HTMLDivElement>) => void }) {
+export function BottomNav({ tab, onSelect, onKeyNav, onPreload }: { tab: string; onSelect: (id: string) => void; onKeyNav: (event: KeyboardEvent<HTMLDivElement>) => void; onPreload?: (id: string) => void }) {
   return (
     <nav className="bottom-nav" aria-label="Sezioni">
       <div className="nav-inner" role="tablist" aria-label="Sezioni" onKeyDown={onKeyNav}>
         {NAV_ITEMS.map((item: Any) => {
           const active = tab === item.id;
+          const prime = () => onPreload?.(item.id);
           return (
-            <button key={item.id} id={`tab-${item.id}`} type="button" role="tab" aria-selected={active} aria-controls={`panel-${item.id}`} tabIndex={active ? 0 : -1} className={active ? 'active' : ''} onClick={() => onSelect(item.id)}>
+            <button
+              key={item.id}
+              id={`tab-${item.id}`}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              aria-controls={`panel-${item.id}`}
+              tabIndex={active ? 0 : -1}
+              className={active ? 'active' : ''}
+              onPointerEnter={prime}
+              onPointerDown={prime}
+              onTouchStart={prime}
+              onFocus={prime}
+              onClick={() => onSelect(item.id)}
+            >
               <NavIcon name={item.id} />
               <span>{item.label}</span>
             </button>
