@@ -221,7 +221,7 @@ h1, h2, h3, p { margin: 0; }
 .brand .mark { width: 42px; height: 42px; font-size: 16px; margin: 0; border-radius: 10px; color: var(--on-accent); letter-spacing: 0.04em; }
 .brand div { display: flex; flex-direction: column; line-height: 1.05; }
 .brand strong { font-family: var(--font-display); font-weight: 700; font-size: 18px; letter-spacing: -0.02em; }
-.brand span { font-size: 8px; letter-spacing: 0.18em; font-weight: 700; color: var(--muted); margin-top: 3px; }
+.brand div span { font-size: 8px; letter-spacing: 0.18em; font-weight: 700; color: var(--muted); margin-top: 3px; }
 .top-right { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .pill { display: inline-flex; align-items: center; padding: 4px 9px; border-radius: 999px; font-size: 11px; font-weight: 600; background: rgba(var(--moss-rgb), 0.1); color: var(--moss); white-space: nowrap; }
 .pill.light { background: rgba(var(--chalk-rgb), 0.14); color: #edf0e8; }
@@ -1082,7 +1082,7 @@ body {
 .topbar { padding: 16px 20px 12px; max-width: 1180px; margin: 0 auto; width: 100%; }
 .topbar::before { height: 2px; background: linear-gradient(90deg, var(--pb-cyan) 0 62%, var(--pb-mint) 62% 100%); }
 .topbar .brand strong, .brand strong { color: #ffffff; font-style: normal; text-transform: uppercase; font-weight: 800; letter-spacing: -0.01em; }
-.topbar .brand span, .brand span { color: var(--pb-cyan); letter-spacing: 0.2em; font-weight: 700; }
+.topbar .brand div span, .brand div span { color: var(--pb-cyan); letter-spacing: 0.2em; font-weight: 700; }
 .mark, .brand .mark, .login-card > .mark {
   background: linear-gradient(135deg, var(--pb-mint), var(--pb-cyan));
   color: #001319; border-radius: 12px; font-style: normal; font-weight: 800;
@@ -1698,12 +1698,14 @@ body {
 .view-head p.mini { font-size: 12px; margin: 8px 0; overflow-wrap: anywhere; }
 .card-head { flex-wrap: wrap; }
 .card-head > .kicker { font: 700 21px/1.1 var(--font-display); letter-spacing: 0; color: var(--ink); text-transform: uppercase; }
+.topbar .brand .mark, .login-hero-brand .mark { color: var(--pb-ink); }
 .grid > *, .card-head > *, .row > * { min-width: 0; max-width: 100%; }
 .metrics span, .form label, .plan-meal > span, .plan-item, .meal span, .activity p { font-size: 12px; }
 .metrics strong { font: 700 23px/1.2 var(--font-display); }
 .subtabs { flex-wrap: wrap; overflow: visible; margin-bottom: 16px; }
 .subtabs button { flex: 0 0 auto; padding-inline: 13px; text-transform: none; font-size: 12px; letter-spacing: 0; }
 .btn.primary { background-image: linear-gradient(rgba(255, 255, 255, 0.14), transparent); }
+.display .unit { text-transform: none; letter-spacing: 0; margin-left: 6px; }
 .card.ink { border-radius: var(--radius); }
 .rail-brand { display: none; }
 @media (max-width: 700px) {
