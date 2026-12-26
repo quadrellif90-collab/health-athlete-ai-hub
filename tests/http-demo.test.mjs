@@ -759,3 +759,23 @@ test('HTTP demo: Garmin — chiave mancante o non valida e sync senza connession
   assert.equal(del.status, 200);
   assert.equal((await del.json()).ok, true);
 });
+
+
+test('HTTP demo: Oura — token mancante o non valido e sync senza connessione in italiano', async () => {
+  const auth = { Authorization: 'Bearer demo:athlete' };
+  const post = (path, body) => fetch(`${base}${path}`, { method: 'POST', headers: mutatingHeaders(auth), body: JSON.stringify(body) });
+  const missing = await post('/api/connections/oura', {});
+  assert.equal(missing.status, 400);
+  assert.equal((await missing.json()).error.message, 'Inserisci il token personale Oura.');
+  const spaced = await post('/api/connections/oura', { token: 'token con spazi' });
+  assert.equal(spaced.status, 400);
+  assert.match((await spaced.json()).error.message, /senza spazi né a capo/);
+  const sync = await post('/api/connections/oura/sync', {});
+  assert.equal(sync.status, 404);
+  const syncBody = await sync.json();
+  assert.equal(syncBody.error.code, 'not_found');
+  assert.equal(syncBody.error.message, 'Collega prima Oura.');
+  const del = await fetch(`${base}/api/connections/oura`, { method: 'DELETE', headers: mutatingHeaders(auth) });
+  assert.equal(del.status, 200);
+  assert.equal((await del.json()).ok, true);
+});

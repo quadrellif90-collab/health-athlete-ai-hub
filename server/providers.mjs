@@ -209,18 +209,20 @@ export async function intervalsDeleteEvent(athleteId, apiKey, eventId) {
   return { ok: true };
 }
 
-const WELLNESS_FIELDS = ['sleepHours', 'sleepQuality', 'sleepScore', 'hrv', 'restingHr', 'weightKg', 'steps', 'stress', 'bodyBattery', 'respiration', 'spo2', 'mood', 'fatigue', 'soreness', 'readiness', 'ctl', 'atl', 'notes'];
+const WELLNESS_FIELDS = ['sleepHours', 'sleepQuality', 'sleepScore', 'hrv', 'restingHr', 'weightKg', 'steps', 'stress', 'bodyBattery', 'respiration', 'spo2', 'mood', 'fatigue', 'soreness', 'readiness', 'resilience', 'stressSummary', 'ctl', 'atl', 'notes'];
 
 /**
  * Priorità di fonte dichiarata per i campi wellness (P1-04): Intervals.icu è
- * la fonte primaria, Garmin Connect (Personal API ufficiale) aggiorna i propri
- * campi e riempie i vuoti, i server MCP completano senza sovrascrivere; a parità
- * di priorità vince chi ha scritto per primo (documentato, non implicito).
+ * la fonte primaria, Garmin Connect (Personal API ufficiale) e Oura (API v2)
+ * aggiornano i propri campi e riempiono i vuoti, i server MCP completano senza
+ * sovrascrivere; a parità di priorità vince chi ha scritto per primo
+ * (documentato, non implicito).
  */
 export function sourcePriority(source) {
   const value = String(source || '');
   if (value === 'intervals') return 100;
   if (value === 'garmin') return 80;
+  if (value === 'oura') return 70;
   if (value.startsWith('mcp')) return 50;
   if (value === 'demo') return 10;
   return 0;

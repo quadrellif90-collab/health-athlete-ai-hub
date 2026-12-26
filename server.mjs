@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import {
   initStore, upsertProfile, getMe, getState, getStateWithVersion, saveState, withStateVersionContext, updateProfile, saveRules,
   listConnections, getConnection, saveConnection, touchConnection, deleteConnection, addSyncRun, listSyncRuns,
-  listIntervalsConnections, listGarminConnections, listMcpConnections, listProfiles,
+  listIntervalsConnections, listGarminConnections, listOuraConnections, listMcpConnections, listProfiles,
   listAiProviders, getAiProvider, saveAiProvider, deleteAiProvider,
   listThreads, createThread, getMessages, addMessage,
   athleteLinks, createCoachInvite, acceptCoachInvite, updateConsent, revokeLink, coachRoster, getCoachAthlete,
@@ -22,6 +22,7 @@ import { isSameOriginRequest, requestOrigin } from './server/http-security.mjs';
 import { withGraphQLContext, setGraphQLAccessToken, withGraphQLAdmin } from './server/nhost-graphql.mjs';
 import { syncIntervals, mergeIntervals, addTombstone, foodLookup, weatherLookup, intervalsActivityStreams, intervalsPushEvent, intervalsDeleteEvent } from './server/providers.mjs';
 import { syncGarmin, garminBackfillStart } from './server/garmin.mjs';
+import { syncOura, ouraBackfillStart } from './server/oura.mjs';
 import { syncMcpSource, mcpTools, defaultToolFor, mcpScopesWithTool, normalizeMcpUrl, mcpProviderId, isMcpProvider, encodeMcpMeta, decodeMcpMeta, providerLabel } from './server/mcp-sources.mjs';
 import { discoverMcpOAuth, registerOAuthClient, buildAuthorizeUrl, exchangeOAuthCode, refreshOAuthToken, pkcePair, sealState, openState, serializeTokenBlob, parseTokenBlob, expiresAtFrom, tokenNeedsRefresh } from './server/mcp-oauth.mjs';
 import { buildContext, chatWithProvider, localCoach, validateProviderBase } from './server/llm.mjs';
@@ -384,6 +385,53 @@ async function runGarminSync(userId, apiKey, options = {}) {
   });
 }
 
+/** Esegue un sync Oura (API v2) e registra l'esecuzione. */
+async function runOuraSyncInner(userId, token, options = {}) {
+  const trigger = options.trigger === 'scheduled' ? 'scheduled' : 'manual';
+  const startedAt = new Date().toISOString();
+  const conn = await getConnection(userId, 'oura');
+  const backfill = !options.retryOf && (options.full === true || !conn?.lastSyncAt);
+  const oldest = options.retryOf || (backfill ? ouraBackfillStart(new Date().toISOString().slice(0, 10)) : syncOldestFrom(conn?.lastSyncAt));
+  try {
+    const data = await syncOura(token, { oldest });
+    const { state: merged, counts, stateVersion } = await mutateState(userId, async (st) => {
+      const result = await mergeIntervals(st, data);
+      return { state: result.state, counts: result.counts };
+    });
+    const resources = data.resources.map((r) => ({ resource: r.resource, ok: !!r.ok, imported: r.imported || 0, skipped: r.skipped || 0, error: r.error || null }));
+    const failed = resources.filter((r) => !r.ok);
+    const status = failed.length === 0 ? 'ok' : (failed.length === resources.length ? 'error' : 'partial');
+    await touchConnection(userId, 'oura', {
+      status: status === 'error' ? 'error' : 'connected',
+      ...(status === 'ok' ? { lastSyncAt: data.fetchedAt } : {}),
+      lastError: failed.length ? resourceErrorList(failed) : null
+    });
+    const runId = await addSyncRun(userId, 'oura', status, {
+      wellness: counts?.wellness?.added ?? data.wellness.length
+    }, failed.length ? resourceErrorList(failed) : null, {
+      startedAt, trigger, range: data.range, resources
+    });
+    return { ok: true, runId, status, trigger, state: merged, stateVersion, counts, range: data.range, resources, fetchedAt: data.fetchedAt };
+  } catch (err) {
+    const message = String(err?.message || err);
+    await touchConnection(userId, 'oura', { status: 'error', lastError: message }).catch(() => {});
+    const runId = await addSyncRun(userId, 'oura', 'error', {}, message, {
+      startedAt, trigger,
+      resources: options.retryOf ? [{ resource: 'oura', ok: false, imported: 0, error: message }] : undefined
+    });
+    return { ok: false, runId, status: 'error', trigger, error: message };
+  }
+}
+async function runOuraSync(userId, token, options = {}) {
+  return dedupeSync(userId, 'oura', async () => {
+    const result = await runOuraSyncInner(userId, token, options);
+    await recordSyncOutcome(userId, 'oura', result.ok && result.status === 'ok'
+      ? { ok: true, at: result.fetchedAt || new Date().toISOString() }
+      : { ok: false, error: result.error || 'Sync parziale: vedi cronologia.' });
+    return result;
+  });
+}
+
 /** Sorgenti MCP collegate, con URL e strumento scelti (letti dalla colonna scopes). */
 async function mcpSources(userId) {
   const conns = (await listConnections(userId)).filter((c) => isMcpProvider(c.provider));
@@ -610,6 +658,14 @@ async function executeNightly() {
     const apiKey = decryptSecret(conn.encryptedSecret);
     if (!apiKey) continue;
     const r = await runGarminSync(conn.userId, apiKey, { trigger: 'scheduled' });
+    if (r.ok) out.synced += 1;
+    if (!r.ok || r.status !== 'ok') out.errors += 1;
+  }
+  const ouraConns = await listOuraConnections();
+  for (const conn of ouraConns) {
+    const token = decryptSecret(conn.encryptedSecret);
+    if (!token) continue;
+    const r = await runOuraSync(conn.userId, token, { trigger: 'scheduled' });
     if (r.ok) out.synced += 1;
     if (!r.ok || r.status !== 'ok') out.errors += 1;
   }
@@ -1114,7 +1170,7 @@ async function handleRequest(req, res) {
   }
 
   if (method === 'POST') {
-    const syncPaths = ['/api/connections/intervals', '/api/connections/intervals/sync', '/api/connections/garmin', '/api/connections/garmin/sync', '/api/connections/mcp/tools', '/api/connections/mcp', '/api/connections/mcp/sync', '/api/connections/mcp/oauth/start', '/api/connections/sync-runs/retry', '/api/connections/intervals/sync-runs/retry', '/api/connections/auto-sync'];
+    const syncPaths = ['/api/connections/intervals', '/api/connections/intervals/sync', '/api/connections/garmin', '/api/connections/garmin/sync', '/api/connections/oura', '/api/connections/oura/sync', '/api/connections/mcp/tools', '/api/connections/mcp', '/api/connections/mcp/sync', '/api/connections/mcp/oauth/start', '/api/connections/sync-runs/retry', '/api/connections/intervals/sync-runs/retry', '/api/connections/auto-sync'];
     if (syncPaths.includes(p) && !enforceRateLimit(req, res, RATE_LIMITERS.sync, user.id)) return;
     if ((p === '/api/coach/accept' || p === '/api/teams/join') && !enforceRateLimit(req, res, RATE_LIMITERS.invite, user.id)) return;
     if (/^\/api\/chat\/threads\/[^/]+\/messages$/.test(p) && !enforceRateLimit(req, res, RATE_LIMITERS.chat, user.id)) return;
@@ -1352,6 +1408,35 @@ async function handleAuthed(req, res, url, p, method, user) {
     if (!result.ok) return sendError(res, 502, 'garmin', result.error || 'Sync Garmin non riuscita.');
     return sendJson(res, 200, { ok: true, state: result.state, stateVersion: result.stateVersion ?? null, errors: result.resources.filter((r) => !r.ok).map((r) => `${r.resource}: ${r.error}`), fetchedAt: result.fetchedAt, counts: result.counts, range: result.range, status: result.status, runId: result.runId });
   }
+  if (p === '/api/connections/oura' && method === 'POST') {
+    const body = await readJson(req);
+    const token = String(body.token || '').trim();
+    if (!token) return sendError(res, 400, 'missing', 'Inserisci il token personale Oura.');
+    if (token.length > 4096 || /\s/.test(token)) return sendError(res, 400, 'bad_token', 'Token personale Oura non valido: incollalo senza spazi né a capo.');
+    const result = await runOuraSync(user.id, token, { full: true, trigger: 'manual' });
+    if (!result.ok) return sendError(res, 502, 'oura', result.error || 'Sync Oura non riuscita.');
+    const failed = result.resources.filter((r) => !r.ok);
+    const conn = await saveConnection(user.id, 'oura', {
+      category: 'recovery', authType: 'api_key', athleteRef: 'Oura',
+      encryptedSecret: encryptSecret(token), encryptedToken: null, encryptedRefresh: null,
+      scopes: ['wellness', 'daily', 'backfill'], status: 'connected',
+      lastSyncAt: result.status === 'ok' ? result.fetchedAt : null,
+      lastError: failed.length ? resourceErrorList(failed) : null
+    });
+    await audit(user.id, 'connection.sync', 'oura', conn?.id, { wellness: result.counts?.wellness?.added ?? 0 });
+    return sendJson(res, 200, { ok: true, connection: conn, state: result.state, stateVersion: result.stateVersion ?? null, errors: failed.map((r) => `${r.resource}: ${r.error}`), status: result.status, counts: result.counts, runId: result.runId });
+  }
+  if (p === '/api/connections/oura/sync' && method === 'POST') {
+    const conn = await getConnection(user.id, 'oura');
+    if (!conn) return sendError(res, 404, 'not_found', 'Collega prima Oura.');
+    const body = await readJson(req, 8 * 1024).catch(() => ({}));
+    const token = decryptSecret(conn.encryptedSecret);
+    if (!token) return sendError(res, 400, 'secret', 'Token Oura non leggibile: ricollega Oura.');
+    const full = body?.full === true;
+    const result = await runOuraSync(user.id, token, { full, trigger: 'manual' });
+    if (!result.ok) return sendError(res, 502, 'oura', result.error || 'Sync Oura non riuscita.');
+    return sendJson(res, 200, { ok: true, state: result.state, stateVersion: result.stateVersion ?? null, errors: result.resources.filter((r) => !r.ok).map((r) => `${r.resource}: ${r.error}`), fetchedAt: result.fetchedAt, counts: result.counts, range: result.range, status: result.status, runId: result.runId });
+  }
   if (p === '/api/connections/mcp/oauth/start' && method === 'POST') {
     const body = await readJson(req);
     const name = String(body.name || '').trim().slice(0, 60);
@@ -1527,6 +1612,12 @@ async function handleAuthed(req, res, url, p, method, user) {
         if (!apiKey) { results.push({ provider: conn.provider, skipped: 'credenziali' }); continue; }
         const r = await runGarminSync(user.id, apiKey, { trigger: 'scheduled' });
         results.push({ provider: conn.provider, ok: r.ok && r.status === 'ok', status: r.status, error: r.error || null });
+      } else if (conn.provider === 'oura') {
+        const full = await getConnection(user.id, 'oura');
+        const token = full ? decryptSecret(full.encryptedSecret) : null;
+        if (!token) { results.push({ provider: conn.provider, skipped: 'credenziali' }); continue; }
+        const r = await runOuraSync(user.id, token, { trigger: 'scheduled' });
+        results.push({ provider: conn.provider, ok: r.ok && r.status === 'ok', status: r.status, error: r.error || null });
       } else if (isMcpProvider(conn.provider)) {
         const r = await runMcpSync(user.id, conn.provider, { trigger: 'scheduled' });
         results.push({ provider: conn.provider, ok: r.ok, status: r.status, error: r.error || null, toolResults: r.toolResults || [] });
@@ -1563,6 +1654,16 @@ async function handleAuthed(req, res, url, p, method, user) {
       const oldest = target.range?.wellness?.oldest || target.range?.activities?.oldest || null;
       const result = await runGarminSync(user.id, apiKey, { retryOf: oldest || undefined, full: !oldest, trigger: 'manual' });
       if (!result.ok) return sendError(res, 502, 'garmin', result.error || 'Retry del sync non riuscito.');
+      return sendJson(res, 200, { ok: true, state: result.state, stateVersion: result.stateVersion ?? null, status: result.status, counts: result.counts, range: result.range, runId: result.runId, retriedRunId: target.id });
+    }
+    if (target.provider === 'oura') {
+      const conn = await getConnection(user.id, 'oura');
+      if (!conn) return sendError(res, 404, 'not_found', 'Collega prima Oura.');
+      const token = decryptSecret(conn.encryptedSecret);
+      if (!token) return sendError(res, 400, 'secret', 'Token Oura non leggibile: ricollega Oura.');
+      const oldest = target.range?.wellness?.oldest || target.range?.activities?.oldest || null;
+      const result = await runOuraSync(user.id, token, { retryOf: oldest || undefined, full: !oldest, trigger: 'manual' });
+      if (!result.ok) return sendError(res, 502, 'oura', result.error || 'Retry del sync non riuscito.');
       return sendJson(res, 200, { ok: true, state: result.state, stateVersion: result.stateVersion ?? null, status: result.status, counts: result.counts, range: result.range, runId: result.runId, retriedRunId: target.id });
     }
     const conn = await getConnection(user.id, target.provider);

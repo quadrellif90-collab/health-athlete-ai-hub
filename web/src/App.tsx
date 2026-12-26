@@ -694,7 +694,7 @@ function TodayView({ state, me, save, toast, onAction }: { state: Any; me: Any; 
         <div className="today-head-top"><p className="kicker">OGGI · {dateIt(todayStr())}</p>{customizeButton}</div>
         <h1>{noData ? 'La tua plancia è vuota.' : 'Come stai oggi.'}</h1>
         {noData ? <p>Collega Intervals.icu o usa diario e coach locale.</p> : <>
-          {!!Object.keys(state.syncMeta || {}).length && <p className="mini">Dati {Object.entries(state.syncMeta).map(([provider, meta]: [string, Any]) => `${provider === 'intervals' ? 'Intervals.icu' : provider === 'garmin' ? 'Garmin Connect' : provider.replace(/^mcp:/, '')}: ${freshnessText({ syncMeta: meta })}`).join(' · ')}</p>}
+          {!!Object.keys(state.syncMeta || {}).length && <p className="mini">Dati {Object.entries(state.syncMeta).map(([provider, meta]: [string, Any]) => `${provider === 'intervals' ? 'Intervals.icu' : provider === 'garmin' ? 'Garmin Connect' : provider === 'oura' ? 'Oura' : provider.replace(/^mcp:/, '')}: ${freshnessText({ syncMeta: meta })}`).join(' · ')}</p>}
           <p>{r.score === null ? 'Readiness non disponibile: registra recupero o collega una sorgente.' : r.score >= 80 ? 'Pronto a spingere' : r.score >= 65 ? 'Giorno buono per lavorare' : r.score >= 50 ? 'Tieni la seduta controllata' : 'Meglio scaricare o Z2'}.</p>
         </>}
       </div>
@@ -1802,6 +1802,7 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
   const [athleteId, setAthleteId] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [garminKey, setGarminKey] = useState('');
+  const [ouraToken, setOuraToken] = useState('');
   const [busy, setBusy] = useState('');
   const [alertBusy, setAlertBusy] = useState(false);
   const [testEmailBusy, setTestEmailBusy] = useState(false);
@@ -1829,6 +1830,7 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
   const conns = me.connections || [];
   const intervals = conns.find((c: Any) => c.provider === 'intervals');
   const garmin = conns.find((c: Any) => c.provider === 'garmin');
+  const oura = conns.find((c: Any) => c.provider === 'oura');
   const alertPreferences = {
     weeklyRecap: state.preferences?.trainingAlerts?.weeklyRecap === true,
     monthlyRecap: state.preferences?.trainingAlerts?.monthlyRecap === true,
@@ -2018,6 +2020,41 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
     catch (err: any) { toast(err.message || 'Scollegamento non riuscito: riprova.'); }
     finally { setBusy(''); }
   }
+  async function connectOura(e: FormEvent) {
+    e.preventDefault();
+    if (busy) return;
+    const tokenValue = ouraToken.trim();
+    if (!tokenValue) { toast('Incolla il token personale Oura'); return; }
+    setBusy('oura-connect');
+    try {
+      const d = await api('/api/connections/oura', { method: 'POST', body: JSON.stringify({ token: tokenValue }) });
+      setState(d.state || state); setOuraToken('');
+      const errors = Array.isArray(d.errors) ? d.errors.length : 0;
+      toast(d.status === 'ok' ? 'Oura collegato e sincronizzato' : `Oura collegato, sync parziale${errors ? `: ${errors} errori` : ''}`);
+      await onRefresh(); setSyncReload((n) => n + 1);
+    } catch (err: any) { toast(err.message || 'Connessione Oura non riuscita'); }
+    finally { setBusy(''); }
+  }
+  async function syncOuraNow(full = false) {
+    if (busy) return;
+    setBusy(full ? 'oura-full' : 'oura-sync');
+    try {
+      const d = await api('/api/connections/oura/sync', { method: 'POST', body: JSON.stringify({ full }) });
+      setState(d.state || state);
+      const added = d.counts?.wellness ? Number(d.counts.wellness.added) || 0 : 0;
+      toast(d.status === 'ok' ? `Sync Oura completato${added ? `: ${added} novità` : ' (nessuna novità)'}` : 'Sync Oura parziale: vedi gli errori nella cronologia');
+      await onRefresh(); setSyncReload((n) => n + 1);
+    } catch (err: any) { toast(err.message || 'Sync Oura non riuscita'); }
+    finally { setBusy(''); }
+  }
+  async function disconnectOura() {
+    if (busy) return;
+    if (!window.confirm('Scollegare Oura? I dati già sincronizzati restano nel tuo account.')) return;
+    setBusy('oura-disconnect');
+    try { await api('/api/connections/oura', { method: 'DELETE' }); toast('Oura scollegato'); await onRefresh(); }
+    catch (err: any) { toast(err.message || 'Scollegamento non riuscito: riprova.'); }
+    finally { setBusy(''); }
+  }
   async function copyText(t: string, label: string) { try { await navigator.clipboard.writeText(t); toast(label); } catch { toast('Copia non riuscita'); } }
   async function rotateMcpToken() {
     if (!window.confirm('Ruotare il token MCP? Il token attuale smetterà subito di funzionare e dovrai incollare quello nuovo nel tuo client MCP.')) return;
@@ -2128,6 +2165,21 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
           {(garmin?.lastError || state.syncMeta?.garmin?.lastError) && <p className="hint" role="alert" style={{ color: 'var(--danger)' }}>{garmin?.lastError || state.syncMeta?.garmin?.lastError}</p>}
           {garmin && <p className="hint">Il primo collegamento scarica l’ultimo anno; poi il sync è incrementale e idempotente. Scollegando, i dati già importati restano nel tuo account.</p>}
         </article>
+        <article className="card" data-search-key={searchKey('action', 'oura')}>
+          <div className="card-head"><span className="kicker">Oura</span><span className={`pill${oura ? ' good' : ''}`}>{oura ? 'Collegato' : 'Da collegare'}</span></div>
+          <form onSubmit={connectOura} className="form">
+            <label>Token personale Oura<input type="password" value={ouraToken} onChange={(e) => setOuraToken(e.target.value)} placeholder="Token personale Oura" autoComplete="off" spellCheck={false} /></label>
+            <p className="hint">Crea il token in <a href="https://cloud.ouraring.com/personal-access-tokens" target="_blank" rel="noopener noreferrer">Oura → Token di accesso personali</a> (sola lettura). Resta cifrato sul server e importa sonno, readiness, HRV, FC a riposo, resilienza, SpO2, passi e stress.</p>
+            <div className="row">
+              <button className="btn primary" type="submit" disabled={!!busy}>{busy === 'oura-connect' ? 'Sincronizzo…' : 'Collega'}</button>
+              {oura && <button type="button" className="btn" onClick={() => syncOuraNow(false)} disabled={!!busy}>{busy === 'oura-sync' ? 'Sincronizzo…' : 'Sync ora'}</button>}
+              {oura && <button type="button" className="btn small" onClick={() => syncOuraNow(true)} disabled={!!busy}>{busy === 'oura-full' ? 'Sincronizzo…' : 'Sync completo'}</button>}
+            </div>
+          </form>
+          {oura && <div className="row" style={{ marginTop: 12 }}><span className="mini">Ultimo sync: {freshnessText({ ...oura, syncMeta: state.syncMeta?.oura })}</span><button className="btn small" type="button" onClick={disconnectOura} disabled={!!busy}>{busy === 'oura-disconnect' ? 'Scollego…' : 'Scollega'}</button></div>}
+          {(oura?.lastError || state.syncMeta?.oura?.lastError) && <p className="hint" role="alert" style={{ color: 'var(--danger)' }}>{oura?.lastError || state.syncMeta?.oura?.lastError}</p>}
+          {oura && <p className="hint">Il primo collegamento scarica l’ultimo anno; poi il sync è incrementale e idempotente. Scollegando, i dati già importati restano nel tuo account.</p>}
+        </article>
         <article className="card">
           <div className="card-head"><span className="kicker">Fonti gratuite</span><span className="pill good">Senza chiave</span></div>
           <div className="activity"><span className="sport">OF</span><div><strong>Open Food Facts</strong><p>Ricerca cibo, barcode e macro. Chiamato dal server, senza chiave.</p></div></div>
@@ -2184,7 +2236,7 @@ function ConnectView({ me, state, setState, onRefresh, toast, onAccountDeleted }
       </article>
       <article className="card">
         <div className="card-head"><span className="kicker">Stato connessioni</span><span className="mini">{conns.length}</span></div>
-        {conns.length ? conns.map((c: Any) => <div className="link-row" key={c.id || c.provider}><div><strong>{c.provider === 'intervals' ? 'Intervals.icu' : c.provider === 'garmin' ? 'Garmin Connect' : (c.athleteRef || c.provider)}</strong><span>{c.status === 'connected' ? 'Collegato' : c.status === 'error' ? 'Errore' : c.status} · {c.category === 'recovery' ? 'Recupero' : c.category === 'training' ? 'Allenamento' : c.category}{` · ${freshnessText({ ...c, syncMeta: state.syncMeta?.[c.provider] })}`}</span>{!!toolDiagnostics(state.syncMeta?.[c.provider]) && <span>Strumenti: {toolDiagnostics(state.syncMeta?.[c.provider])}</span>}{c.lastError && <span style={{ color: 'var(--danger)' }}>{c.lastError}</span>}</div></div>) : <p className="empty-mini">Nessuna connessione. Collega Intervals.icu o un server MCP per iniziare.</p>}
+        {conns.length ? conns.map((c: Any) => <div className="link-row" key={c.id || c.provider}><div><strong>{c.provider === 'intervals' ? 'Intervals.icu' : c.provider === 'garmin' ? 'Garmin Connect' : c.provider === 'oura' ? 'Oura' : (c.athleteRef || c.provider)}</strong><span>{c.status === 'connected' ? 'Collegato' : c.status === 'error' ? 'Errore' : c.status} · {c.category === 'recovery' ? 'Recupero' : c.category === 'training' ? 'Allenamento' : c.category}{` · ${freshnessText({ ...c, syncMeta: state.syncMeta?.[c.provider] })}`}</span>{!!toolDiagnostics(state.syncMeta?.[c.provider]) && <span>Strumenti: {toolDiagnostics(state.syncMeta?.[c.provider])}</span>}{c.lastError && <span style={{ color: 'var(--danger)' }}>{c.lastError}</span>}</div></div>) : <p className="empty-mini">Nessuna connessione. Collega Intervals.icu o un server MCP per iniziare.</p>}
         {me.encryption?.ephemeral && <p className="hint" style={{ color: 'var(--danger)' }}>Chiave di cifratura temporanea in sviluppo: i nuovi token si perdono al riavvio.</p>}
       </article>
       <SyncRunsPanel key={syncReload} toast={toast} onRefresh={onRefresh} />
