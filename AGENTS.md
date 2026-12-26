@@ -45,7 +45,7 @@ La produzione richiede `TOKEN_ENCRYPTION_KEY` (32 byte hex/base64 oppure segreto
 
 ## Cosa resta da fare
 
-Roadmap: **123 di 176 fatte** (tutte le 118 voci storiche completate più l’export CSV, i totali giornalieri di fibre, zuccheri e sodio, il filtro dei pasti del diario per gruppo, l’andamento settimanale di fibre, zuccheri e sodio e Garmin Connect con la chiave personale; 53 nuove proposte dalla ricerca GitHub in attesa). Versione **1.2.0** deployata su Render e verificata dall'esterno (`/api/health`, `/api/config`); CI GitHub verde sul commit allineato `ed26d9e`. Restano gli step che richiedono un account reale o una decisione (prove OAuth/cancellazione/isolamento, migrazione CAS su Nhost, merge di `main`, VAPID push): elenco preciso in [docs/HANDOFF.md](docs/HANDOFF.md) §8. Piano a wave P0–P3: [docs/ROADMAP.md](docs/ROADMAP.md).
+Roadmap: **124 di 176 fatte** (tutte le 118 voci storiche completate più l’export CSV, i totali giornalieri di fibre, zuccheri e sodio, il filtro dei pasti del diario per gruppo, l’andamento settimanale di fibre, zuccheri e sodio, Garmin Connect con la chiave personale e Oura con il token personale; 52 nuove proposte dalla ricerca GitHub in attesa). Versione **1.2.0** deployata su Render e verificata dall'esterno (`/api/health`, `/api/config`); CI GitHub verde sul commit allineato `09434ea`. Restano gli step che richiedono un account reale o una decisione (prove OAuth/cancellazione/isolamento, migrazione CAS su Nhost, merge di `main`, VAPID push): elenco preciso in [docs/HANDOFF.md](docs/HANDOFF.md) §8. Piano a wave P0–P3: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Allineamento servizi (regola di Filippo, 2026-12-22)
 
