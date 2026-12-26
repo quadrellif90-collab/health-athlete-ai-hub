@@ -20,6 +20,7 @@ import { DAY_NOTE_MAX_CHARS, dayNoteForDate, dayNoteSavedLabel, dayNoteTextError
 import { diaryCsv, diaryRows } from './diary-report.mjs';
 import { groupDayMeals, diaryMealFilters, filterDayGroups, DIARY_MEAL_FILTER_ALL } from './diary-groups.mjs';
 import { diaryMicroRows, diaryMicroTotals } from './diary-micros.mjs';
+import { diaryMicroWeek } from './diary-micro-week.mjs';
 import { diaryCalorieChart } from './diary-calories.mjs';
 // Viste pesanti caricate a richiesta: login e shell restano leggeri,
 // i chunk arrivano quando apri la sezione (cache immutabile sugli asset).
@@ -954,6 +955,7 @@ function NutritionView({ state, save, toast, refresh, request, onRequestHandled,
   const activeMealFilter = mealFilter === DIARY_MEAL_FILTER_ALL || !mealGroups.groups.some((group: Any) => group.meal === mealFilter) ? DIARY_MEAL_FILTER_ALL : mealFilter;
   const visibleMealGroups = filterDayGroups(mealGroups.groups, activeMealFilter);
   const microTotals = diaryMicroTotals(nut.meals);
+  const microWeek = diaryMicroWeek(state?.nutrition, day);
   const tg = targets(state);
   const calorieChart = diaryCalorieChart(state?.nutrition, day, { targetKcal: tg.kcal });
   const ad = adaptiveTdee(state, tg.bmr);
@@ -1100,6 +1102,26 @@ function NutritionView({ state, save, toast, refresh, request, onRequestHandled,
           ))}
         </dl>
       </article>
+      {microWeek && (
+        <article className="card diary-micro-week-card">
+          <div className="card-head"><span className="kicker">Fibre, zuccheri e sodio ultimi 7 giorni</span><span className="mini">{microWeek.daysWithData}/7 giorni con pasti</span></div>
+          {microWeek.nutrients.map((nutrient: Any) => (
+            <section className="diary-mw-nutrient" key={nutrient.key}>
+              <div className="diary-mw-head"><strong>{nutrient.label}</strong><span className="mini">{nutrient.daysWithData}/7 giorni con dati</span></div>
+              <ol className="diary-mw-bars" role="list" aria-label={`${nutrient.label} degli ultimi 7 giorni: ${nutrient.days.map((d: Any) => `${dateIt(d.date)} ${d.text}`).join(', ')}`}>
+                {nutrient.days.map((d: Any) => (
+                  <li className={`diary-mw-day${d.date === day ? ' today' : ''}${d.available ? '' : ' empty'}`} key={d.date} role="listitem" aria-label={`${nutrient.label}, ${dateIt(d.date)}: ${d.text}`} title={`${d.date}: ${d.text}`}>
+                    <span className="diary-mw-value" aria-hidden="true">{d.available ? d.text.replace(' g', '') : '—'}</span>
+                    <span className="diary-mw-track" aria-hidden="true"><span style={{ height: `${d.heightPercent}%` }} /></span>
+                    <span className="diary-mw-label" aria-hidden="true">{d.date.slice(8)}</span>
+                  </li>
+                ))}
+              </ol>
+            </section>
+          ))}
+          <p className="hint">Solo i pasti registrati negli ultimi 7 giorni; «—» dove il nutriente non è disponibile e nessun valore viene stimato.</p>
+        </article>
+      )}
       <article className="card diary-calories-card">
         <div className="card-head"><span className="kicker">Calorie ultimi 14 giorni</span><span className="mini">{fmt(calorieChart.daysWithData)}/14 giorni con pasti</span></div>
         <div className="diary-cal-chart">
