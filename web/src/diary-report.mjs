@@ -1,10 +1,13 @@
 // CSV del diario alimentare: tutte le voci registrate, ordinate per data,
 // con escaping e protezione dalle formule come gli altri report.
 
-const COLUMNS = ['date', 'meal', 'name', 'grams', 'kcal', 'protein_g', 'carbs_g', 'fat_g'];
+const COLUMNS = ['date', 'meal', 'name', 'grams', 'kcal', 'protein_g', 'carbs_g', 'fat_g', 'fiber_g', 'sugar_g', 'sodium_g'];
 
 function numberOrNull(value) {
-  return value == null || value === '' || !Number.isFinite(Number(value)) ? null : Number(value);
+  if (value == null) return null;
+  if (typeof value === 'string' && value.trim() === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
 }
 
 function csvCell(value) {
@@ -38,7 +41,10 @@ export function diaryRows(state) {
         kcal: numberOrNull(meal.kcal),
         protein: numberOrNull(meal.protein),
         carbs: numberOrNull(meal.carbs),
-        fat: numberOrNull(meal.fat)
+        fat: numberOrNull(meal.fat),
+        fiber: numberOrNull(meal.fiber),
+        sugar: numberOrNull(meal.sugar),
+        sodium: numberOrNull(meal.sodium)
       });
     }
   }
@@ -49,7 +55,7 @@ export function diaryRows(state) {
 export function diaryCsv(state) {
   const lines = [COLUMNS.join(',')];
   for (const row of diaryRows(state)) {
-    lines.push(csvRow([row.date, row.meal, row.name, row.grams, row.kcal, row.protein, row.carbs, row.fat]));
+    lines.push(csvRow([row.date, row.meal, row.name, row.grams, row.kcal, row.protein, row.carbs, row.fat, row.fiber, row.sugar, row.sodium]));
   }
   return lines.join('\n');
 }

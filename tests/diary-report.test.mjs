@@ -7,11 +7,11 @@ import { diaryCsv, diaryRows } from '../web/src/diary-report.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
-const HEADER = 'date,meal,name,grams,kcal,protein_g,carbs_g,fat_g';
+const HEADER = 'date,meal,name,grams,kcal,protein_g,carbs_g,fat_g,fiber_g,sugar_g,sodium_g';
 const state = {
   nutrition: {
     '2026-12-26': { meals: [
-      { meal: 'pranzo', name: '=SUM(A1:A2)', grams: 150, kcal: 250, protein: 46, carbs: 0, fat: 6 },
+      { meal: 'pranzo', name: '=SUM(A1:A2)', grams: 150, kcal: 250, protein: 46, carbs: 0, fat: 6, fiber: 3.2, sugar: 0, sodium: 0.45 },
       { meal: 'cena', name: 'Pasta "speciale", 80 g', grams: 80, kcal: 280, protein: 10, carbs: 56, fat: 2 }
     ], waterMl: 500 },
     '2026-12-25': { meals: [
@@ -28,15 +28,34 @@ test('diario CSV: righe ordinate per data, colonne richieste e valori mancanti v
   const rows = diaryRows(state);
   assert.equal(rows.length, 6);
   assert.deepEqual(rows.map((row) => row.date), ['2026-12-25', '2026-12-25', '2026-12-25', '2026-12-25', '2026-12-26', '2026-12-26']);
-  assert.deepEqual(rows[0], { date: '2026-12-25', meal: 'colazione', name: 'Yogurt, greco', grams: null, kcal: 100, protein: 17, carbs: null, fat: 0 });
+  assert.deepEqual(rows[0], { date: '2026-12-25', meal: 'colazione', name: 'Yogurt, greco', grams: null, kcal: 100, protein: 17, carbs: null, fat: 0, fiber: null, sugar: null, sodium: null });
   assert.equal(rows[1].meal, 'spuntino');
   assert.equal(rows[4].kcal, 250);
   const lines = diaryCsv(state).split('\n');
   assert.equal(lines.length, 7);
   assert.equal(lines[0], HEADER);
-  assert.equal(lines[1], '"2026-12-25","colazione","Yogurt, greco","",100,17,"",0');
-  assert.equal(lines[5], '"2026-12-26","pranzo","\'=SUM(A1:A2)",150,250,46,0,6');
-  assert.equal(lines[6], '"2026-12-26","cena","Pasta ""speciale"", 80 g",80,280,10,56,2');
+  assert.equal(lines[1], '"2026-12-25","colazione","Yogurt, greco","",100,17,"",0,"","",""');
+  assert.equal(lines[5], '"2026-12-26","pranzo","\'=SUM(A1:A2)",150,250,46,0,6,3.2,0,0.45');
+  assert.equal(lines[6], '"2026-12-26","cena","Pasta ""speciale"", 80 g",80,280,10,56,2,"","",""');
+});
+
+test('diario CSV: fibre, zuccheri e sodio salvati, zero valido e celle vuote se mancano o non validi', () => {
+  const microsState = {
+    nutrition: {
+      '2026-12-26': { meals: [
+        { meal: 'colazione', name: 'Yogurt', grams: 100, kcal: 100, protein: 17, carbs: 6, fat: 0, fiber: 2.4, sugar: 0, sodium: 0.21 },
+        { meal: 'pranzo', name: 'Pasta', grams: 80, kcal: 280, protein: 10, carbs: 56, fat: 2, fiber: null, sugar: '', sodium: undefined },
+        { meal: 'cena', name: 'Mela', grams: 150, kcal: 78, protein: 0, carbs: 20, fat: 0, fiber: NaN, sugar: '3.5', sodium: 'abc' }
+      ] }
+    }
+  };
+  const snapshot = JSON.stringify(microsState);
+  const lines = diaryCsv(microsState).split('\n');
+  assert.equal(JSON.stringify(microsState), snapshot);
+  assert.equal(lines[0], HEADER);
+  assert.equal(lines[1], '"2026-12-26","colazione","Yogurt",100,100,17,6,0,2.4,0,0.21');
+  assert.equal(lines[2], '"2026-12-26","pranzo","Pasta",80,280,10,56,2,"","",""');
+  assert.equal(lines[3], '"2026-12-26","cena","Mela",150,78,0,20,0,"",3.5,""');
 });
 
 test('diario CSV: protezione formule, escaping e dati non modificati', () => {
