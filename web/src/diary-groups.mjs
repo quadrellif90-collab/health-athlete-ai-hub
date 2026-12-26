@@ -64,3 +64,31 @@ export function groupDayMeals(meals) {
   });
   return { groups, totals: totalsOf(items) };
 }
+
+export const DIARY_MEAL_FILTER_ALL = 'all';
+
+function nonEmptyGroup(group) {
+  return group && typeof group === 'object' && !Array.isArray(group) && !(Array.isArray(group.items) && group.items.length === 0);
+}
+
+/** Filtri del diario: «Tutti» più i gruppi con pasti, nell'ordine in cui compaiono. */
+export function diaryMealFilters(groups) {
+  const list = Array.isArray(groups) ? groups.filter(nonEmptyGroup) : [];
+  const options = [{ key: DIARY_MEAL_FILTER_ALL, label: 'Tutti' }];
+  const seen = new Set();
+  for (const group of list) {
+    const key = typeof group.meal === 'string' ? group.meal : '';
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const label = typeof group.label === 'string' && group.label.trim() ? group.label : mealLabel(key);
+    options.push({ key, label });
+  }
+  return options;
+}
+
+/** Gruppi visibili per il filtro scelto; «all» mostra tutti i gruppi con pasti. */
+export function filterDayGroups(groups, filter = DIARY_MEAL_FILTER_ALL) {
+  const list = Array.isArray(groups) ? groups.filter(nonEmptyGroup) : [];
+  if (filter == null || filter === DIARY_MEAL_FILTER_ALL) return list;
+  return list.filter((group) => (typeof group.meal === 'string' ? group.meal : '') === filter);
+}

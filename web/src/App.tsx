@@ -18,7 +18,7 @@ import { isNetworkError, isOffline, isPullViewport, networkNotice, pullDistance,
 import { TODAY_CARDS, accountTodayCards, defaultTodayCards, moveTodayCard, normalizeTodayCards, readTodayCards, serializeTodayCards, toggleTodayCard, visibleTodayCards, withAccountTodayCards, writeTodayCards } from './today-cards.mjs';
 import { DAY_NOTE_MAX_CHARS, dayNoteForDate, dayNoteSavedLabel, dayNoteTextError, normalizeDayNoteText, withDayNote } from './day-note.mjs';
 import { diaryCsv, diaryRows } from './diary-report.mjs';
-import { groupDayMeals } from './diary-groups.mjs';
+import { groupDayMeals, diaryMealFilters, filterDayGroups, DIARY_MEAL_FILTER_ALL } from './diary-groups.mjs';
 import { diaryMicroRows, diaryMicroTotals } from './diary-micros.mjs';
 import { diaryCalorieChart } from './diary-calories.mjs';
 // Viste pesanti caricate a richiesta: login e shell restano leggeri,
@@ -933,6 +933,7 @@ function NutritionView({ state, save, toast, refresh, request, onRequestHandled,
   const [results, setResults] = useState<Any[]>([]);
   const [busy, setBusy] = useState('');
   const [grams, setGrams] = useState('100');
+  const [mealFilter, setMealFilter] = useState(DIARY_MEAL_FILTER_ALL);
   const foodSearchRef = useRef<HTMLInputElement | null>(null);
   const diet = state?.diet || {};
   const [goal, setGoal] = useState(diet.goal || 'performance');
@@ -949,6 +950,9 @@ function NutritionView({ state, save, toast, refresh, request, onRequestHandled,
   const day = todayStr();
   const nut = todayMeals(state);
   const mealGroups = groupDayMeals(nut.meals);
+  const mealFilterOptions = diaryMealFilters(mealGroups.groups);
+  const activeMealFilter = mealFilter === DIARY_MEAL_FILTER_ALL || !mealGroups.groups.some((group: Any) => group.meal === mealFilter) ? DIARY_MEAL_FILTER_ALL : mealFilter;
+  const visibleMealGroups = filterDayGroups(mealGroups.groups, activeMealFilter);
   const microTotals = diaryMicroTotals(nut.meals);
   const tg = targets(state);
   const calorieChart = diaryCalorieChart(state?.nutrition, day, { targetKcal: tg.kcal });
@@ -1060,15 +1064,29 @@ function NutritionView({ state, save, toast, refresh, request, onRequestHandled,
           <p className="hint">Per 100 g. Open Food Facts: controlla l’etichetta.</p>
         </article>
       </div>
+      {mealGroups.groups.length > 0 && (
+        <div className="diary-meal-filter" role="group" aria-label="Filtra i pasti di oggi per gruppo">
+          {mealFilterOptions.map((option: Any, index: number) => (
+            <button
+              key={`${option.key}:${index}`}
+              type="button"
+              className={`chip${activeMealFilter === option.key ? ' active' : ''}`}
+              aria-pressed={activeMealFilter === option.key}
+              aria-label={option.key === DIARY_MEAL_FILTER_ALL ? 'Mostra tutti i gruppi' : `Mostra solo ${option.label}`}
+              onClick={() => setMealFilter(option.key)}
+            >{option.label}</button>
+          ))}
+        </div>
+      )}
       <article className="card">
         <div className="card-head"><span className="kicker">Pasti di oggi</span><span className="row"><span className="mini">{nut.meals.length}</span><button className="btn small" type="button" onClick={exportDiaryCsv} aria-label="Esporta il diario alimentare in CSV">Esporta diario CSV</button></span></div>
         {mealGroups.groups.length ? <>
-          {mealGroups.groups.map((group: Any) => (
+          {visibleMealGroups.length ? visibleMealGroups.map((group: Any) => (
             <section className="diary-group" key={group.meal || 'altro'} aria-label={`${group.label}: ${fmt(group.totals.kcal)} kcal, P ${fmt(group.totals.protein)} g, C ${fmt(group.totals.carbs)} g, G ${fmt(group.totals.fat)} g`}>
               <div className="diary-group-head"><strong>{group.label}</strong><span className="mini">{fmt(group.totals.kcal)} kcal · P {fmt(group.totals.protein)} g · C {fmt(group.totals.carbs)} g · G {fmt(group.totals.fat)} g</span></div>
               {group.items.map((m: Any) => <DiaryMealRow key={m.id} m={m} busy={busy} removeMeal={removeMeal} />)}
             </section>
-          ))}
+          )) : <p className="empty-mini">Nessun pasto in questo gruppo oggi.</p>}
           <div className="diary-total" aria-label={`Totale giornata: ${fmt(mealGroups.totals.kcal)} kcal, P ${fmt(mealGroups.totals.protein)} g, C ${fmt(mealGroups.totals.carbs)} g, G ${fmt(mealGroups.totals.fat)} g`}>
             <strong>Totale giornata</strong><span className="mini">{fmt(mealGroups.totals.kcal)} kcal · P {fmt(mealGroups.totals.protein)} g · C {fmt(mealGroups.totals.carbs)} g · G {fmt(mealGroups.totals.fat)} g</span>
           </div>

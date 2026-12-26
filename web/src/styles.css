@@ -1856,6 +1856,9 @@ body {
 .diary-micro-total dd { margin: 2px 0 0; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .diary-micro-total dd.missing { font-weight: 500; color: var(--muted); }
 :root[data-density="compact"] .diary-micro-totals { gap: 6px; padding: 8px 10px; margin-top: 8px; }
+/* Filtro dei pasti del diario per gruppo */
+.diary-meal-filter { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
+:root[data-density="compact"] .diary-meal-filter { gap: 4px; margin-bottom: 8px; }
 @media (prefers-reduced-motion: reduce) { .diary-micro-toggle svg { transition: none !important; } }
 
 /* Grafico calorie degli ultimi 14 giorni nel Diario */
