@@ -30,6 +30,7 @@ export function NavIcon({ name }: { name: string }) {
 export function BottomNav({ tab, onSelect, onKeyNav, onPreload }: { tab: string; onSelect: (id: string) => void; onKeyNav: (event: KeyboardEvent<HTMLDivElement>) => void; onPreload?: (id: string) => void }) {
   return (
     <nav className="bottom-nav" aria-label="Sezioni">
+      <div className="rail-brand">Health Athlete <span>AI Hub</span></div>
       <div className="nav-inner" role="tablist" aria-label="Sezioni" onKeyDown={onKeyNav}>
         {NAV_ITEMS.map((item: Any) => {
           const active = tab === item.id;

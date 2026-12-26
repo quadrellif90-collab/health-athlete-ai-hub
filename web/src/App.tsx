@@ -698,7 +698,6 @@ function TodayView({ state, me, save, toast, onAction }: { state: Any; me: Any; 
       </div>
       {customizePanel}
       <DayNoteCard state={state} save={save} toast={toast} date={todayStr()} />
-      <FirstStepsCard state={state} me={me} onAction={onAction} />
       {noData
         ? <EmptyState title="Collega i tuoi servizi" description="Intervals.icu, Open Food Facts e Open-Meteo sono gratuiti. MCP opzionali." actionLabel="Apri Integrazioni" onAction={() => onAction('integrations')} />
         : <div className="grid two today-cards">
@@ -706,6 +705,7 @@ function TodayView({ state, me, save, toast, onAction }: { state: Any; me: Any; 
               <div className={`today-card-slot today-card-slot-${id}`} key={id}>{cardContent[id]}</div>
             )) : <p className="card empty-mini today-cards-empty">Nessuna card visibile. Usa Modifica per mostrarne una.</p>}
           </div>}
+      <FirstStepsCard state={state} me={me} onAction={onAction} />
     </section>
   );
 }
