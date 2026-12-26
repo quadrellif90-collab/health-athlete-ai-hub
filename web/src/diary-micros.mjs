@@ -13,7 +13,8 @@ export const DIARY_MICRO_FIELDS = Object.freeze([
 export const DIARY_MICRO_MISSING = 'non disponibile';
 
 function savedNumber(value) {
-  if (value === null || value === undefined || value === '') return null;
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'string' && value.trim() === '') return null;
   const n = Number(value);
   return Number.isFinite(n) ? n : null;
 }
@@ -27,6 +28,11 @@ export function formatDiaryMicro(value, digits = 1) {
   return `${text} g`;
 }
 
+function roundTo(value, digits) {
+  const factor = 10 ** digits;
+  return Math.round(value * factor) / factor;
+}
+
 /** Righe fibre, zuccheri e sodio di un alimento del diario; l'input non viene modificato. */
 export function diaryMicroRows(meal) {
   const source = meal && typeof meal === 'object' && !Array.isArray(meal) ? meal : {};
@@ -36,4 +42,32 @@ export function diaryMicroRows(meal) {
     available: savedNumber(source[field.key]) !== null,
     text: formatDiaryMicro(source[field.key], field.digits)
   }));
+}
+
+/**
+ * Totali giornalieri di fibre, zuccheri e sodio dai soli valori salvati:
+ * somma i valori presenti e lascia «non disponibile» un nutriente che nessun
+ * pasto riporta. L'input non viene modificato.
+ */
+export function diaryMicroTotals(meals) {
+  const items = Array.isArray(meals) ? meals.filter((meal) => meal && typeof meal === 'object' && !Array.isArray(meal)) : [];
+  return DIARY_MICRO_FIELDS.map((field) => {
+    let total = 0;
+    let count = 0;
+    for (const meal of items) {
+      const value = savedNumber(meal[field.key]);
+      if (value === null) continue;
+      total += value;
+      count += 1;
+    }
+    const available = count > 0;
+    const rounded = available ? roundTo(total, field.digits) : null;
+    return {
+      key: field.key,
+      label: field.label,
+      available,
+      total: rounded,
+      text: available ? formatDiaryMicro(rounded, field.digits) : DIARY_MICRO_MISSING
+    };
+  });
 }

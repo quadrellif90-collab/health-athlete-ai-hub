@@ -19,7 +19,7 @@ import { TODAY_CARDS, accountTodayCards, defaultTodayCards, moveTodayCard, norma
 import { DAY_NOTE_MAX_CHARS, dayNoteForDate, dayNoteSavedLabel, dayNoteTextError, normalizeDayNoteText, withDayNote } from './day-note.mjs';
 import { diaryCsv, diaryRows } from './diary-report.mjs';
 import { groupDayMeals } from './diary-groups.mjs';
-import { diaryMicroRows } from './diary-micros.mjs';
+import { diaryMicroRows, diaryMicroTotals } from './diary-micros.mjs';
 import { diaryCalorieChart } from './diary-calories.mjs';
 // Viste pesanti caricate a richiesta: login e shell restano leggeri,
 // i chunk arrivano quando apri la sezione (cache immutabile sugli asset).
@@ -949,6 +949,7 @@ function NutritionView({ state, save, toast, refresh, request, onRequestHandled,
   const day = todayStr();
   const nut = todayMeals(state);
   const mealGroups = groupDayMeals(nut.meals);
+  const microTotals = diaryMicroTotals(nut.meals);
   const tg = targets(state);
   const calorieChart = diaryCalorieChart(state?.nutrition, day, { targetKcal: tg.kcal });
   const ad = adaptiveTdee(state, tg.bmr);
@@ -1072,6 +1073,14 @@ function NutritionView({ state, save, toast, refresh, request, onRequestHandled,
             <strong>Totale giornata</strong><span className="mini">{fmt(mealGroups.totals.kcal)} kcal · P {fmt(mealGroups.totals.protein)} g · C {fmt(mealGroups.totals.carbs)} g · G {fmt(mealGroups.totals.fat)} g</span>
           </div>
         </> : <EmptyState className="empty-state-inline" title="Nessun pasto registrato oggi" description="Cerca un alimento o aggiungi una ricetta per iniziare il diario." actionLabel="Cerca un alimento" onAction={focusFoodSearch} />}
+        <dl className="diary-micro-totals" aria-label={`Totali giornalieri di fibre, zuccheri e sodio: ${microTotals.map((micro: Any) => `${micro.label} ${micro.text}`).join(', ')}`}>
+          {microTotals.map((micro: Any) => (
+            <div className="diary-micro-total" key={micro.key}>
+              <dt>{micro.label}</dt>
+              <dd className={micro.available ? '' : 'missing'}>{micro.text}</dd>
+            </div>
+          ))}
+        </dl>
       </article>
       <article className="card diary-calories-card">
         <div className="card-head"><span className="kicker">Calorie ultimi 14 giorni</span><span className="mini">{fmt(calorieChart.daysWithData)}/14 giorni con pasti</span></div>

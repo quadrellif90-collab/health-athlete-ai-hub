@@ -1849,6 +1849,13 @@ body {
 .diary-micro-item dd { margin: 2px 0 0; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .diary-micro-item dd.missing { font-weight: 500; color: var(--muted); }
 :root[data-density="compact"] .diary-micro-panel { gap: 6px; padding: 8px 10px; margin-bottom: 8px; }
+/* Totali giornalieri di fibre, zuccheri e sodio */
+.diary-micro-totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 10px 0 0; padding: 10px 12px; border: 1px solid var(--glass-edge); border-radius: var(--radius-sm); background: rgba(var(--ink-rgb), 0.04); }
+.diary-micro-total { min-width: 0; }
+.diary-micro-total dt { font-size: 11px; font-weight: 600; color: var(--muted); }
+.diary-micro-total dd { margin: 2px 0 0; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.diary-micro-total dd.missing { font-weight: 500; color: var(--muted); }
+:root[data-density="compact"] .diary-micro-totals { gap: 6px; padding: 8px 10px; margin-top: 8px; }
 @media (prefers-reduced-motion: reduce) { .diary-micro-toggle svg { transition: none !important; } }
 
 /* Grafico calorie degli ultimi 14 giorni nel Diario */
@@ -2095,7 +2102,7 @@ input[type="checkbox"], input[type="radio"], input[type="range"], progress { acc
 .profile-link-icon, .sport { background: var(--accent-soft); color: var(--accent-dark); box-shadow: inset 0 0 0 1px var(--line); }
 .mode, .step, .food-result, .thread, .alert-status, .template-dialog, .analysis-note, .week-note,
 .week-comparison-period, .today-account-sync, .backup-summary, .weather-day, .week-comparison-load-period,
-.completion-consistency-state, .search-palette-close, .diary-micro-panel {
+.completion-consistency-state, .search-palette-close, .diary-micro-totals, .diary-micro-panel {
   background-color: var(--soft);
   border-color: var(--glass-line);
 }
