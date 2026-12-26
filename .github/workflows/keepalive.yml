@@ -1,0 +1,42 @@
+name: keepalive
+
+# Tiene sveglio il servizio Render Free (spin-down dopo 15 minuti senza
+# richieste) con una GET pubblica a /api/health ogni 5 minuti: nessuna
+# registrazione, nessuna API key e nessun secret o variabile da aggiungere.
+# Il file vive su main (default branch, dove GitHub esegue le pianificazioni)
+# ed è presente anche sul branch di lavoro. GitHub può ritardare le
+# pianificazioni e le sospende dopo 60 giorni senza attività nel repository:
+# una modifica a questo file le riattiva.
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: haah-keepalive
+  cancel-in-progress: true
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Chiama /api/health
+        run: |
+          set -u
+          URL="https://health-athlete-ai-hub.onrender.com/api/health"
+          code="000"
+          for attempt in 1 2 3; do
+            code="$(curl -sS --max-time 90 -o /dev/null -w '%{http_code}' -H 'User-Agent: haah-keepalive' "$URL" 2>/dev/null || true)"
+            code="${code:-000}"
+            echo "Tentativo $attempt: HTTP $code"
+            case "$code" in
+              2*|503) exit 0 ;;
+            esac
+            sleep 20
+          done
+          echo "::warning::Ping keepalive non riuscito (HTTP $code): il servizio potrebbe essere spento."
