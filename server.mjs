@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import {
   initStore, upsertProfile, getMe, getState, getStateWithVersion, saveState, withStateVersionContext, updateProfile, saveRules,
   listConnections, getConnection, saveConnection, touchConnection, deleteConnection, addSyncRun, listSyncRuns,
-  listIntervalsConnections, listMcpConnections, listProfiles,
+  listIntervalsConnections, listGarminConnections, listMcpConnections, listProfiles,
   listAiProviders, getAiProvider, saveAiProvider, deleteAiProvider,
   listThreads, createThread, getMessages, addMessage,
   athleteLinks, createCoachInvite, acceptCoachInvite, updateConsent, revokeLink, coachRoster, getCoachAthlete,
@@ -21,6 +21,7 @@ import { isAuthorizedCronRequest, trimmedCronSecret, cronSecretLengths } from '.
 import { isSameOriginRequest, requestOrigin } from './server/http-security.mjs';
 import { withGraphQLContext, setGraphQLAccessToken, withGraphQLAdmin } from './server/nhost-graphql.mjs';
 import { syncIntervals, mergeIntervals, addTombstone, foodLookup, weatherLookup, intervalsActivityStreams, intervalsPushEvent, intervalsDeleteEvent } from './server/providers.mjs';
+import { syncGarmin, garminBackfillStart } from './server/garmin.mjs';
 import { syncMcpSource, mcpTools, defaultToolFor, mcpScopesWithTool, normalizeMcpUrl, mcpProviderId, isMcpProvider, encodeMcpMeta, decodeMcpMeta, providerLabel } from './server/mcp-sources.mjs';
 import { discoverMcpOAuth, registerOAuthClient, buildAuthorizeUrl, exchangeOAuthCode, refreshOAuthToken, pkcePair, sealState, openState, serializeTokenBlob, parseTokenBlob, expiresAtFrom, tokenNeedsRefresh } from './server/mcp-oauth.mjs';
 import { buildContext, chatWithProvider, localCoach, validateProviderBase } from './server/llm.mjs';
@@ -335,6 +336,54 @@ async function runIntervalsSync(userId, athleteRef, apiKey, options = {}) {
   });
 }
 
+/** Esegue un sync Garmin Connect (Personal API) e registra l'esecuzione. */
+async function runGarminSyncInner(userId, apiKey, options = {}) {
+  const trigger = options.trigger === 'scheduled' ? 'scheduled' : 'manual';
+  const startedAt = new Date().toISOString();
+  const conn = await getConnection(userId, 'garmin');
+  const backfill = !options.retryOf && (options.full === true || !conn?.lastSyncAt);
+  const oldest = options.retryOf || (backfill ? garminBackfillStart(new Date().toISOString().slice(0, 10)) : syncOldestFrom(conn?.lastSyncAt));
+  try {
+    const data = await syncGarmin(apiKey, { oldest });
+    const { state: merged, counts, stateVersion } = await mutateState(userId, async (st) => {
+      const result = await mergeIntervals(st, data);
+      return { state: result.state, counts: result.counts };
+    });
+    const resources = data.resources.map((r) => ({ resource: r.resource, ok: !!r.ok, imported: r.imported || 0, skipped: r.skipped || 0, error: r.error || null }));
+    const failed = resources.filter((r) => !r.ok);
+    const status = failed.length === 0 ? 'ok' : (failed.length === resources.length ? 'error' : 'partial');
+    await touchConnection(userId, 'garmin', {
+      status: status === 'error' ? 'error' : 'connected',
+      ...(status === 'ok' ? { lastSyncAt: data.fetchedAt } : {}),
+      lastError: failed.length ? resourceErrorList(failed) : null
+    });
+    const runId = await addSyncRun(userId, 'garmin', status, {
+      wellness: counts?.wellness?.added ?? data.wellness.length,
+      activities: counts?.activities?.added ?? data.activities.length
+    }, failed.length ? resourceErrorList(failed) : null, {
+      startedAt, trigger, range: data.range, resources
+    });
+    return { ok: true, runId, status, trigger, state: merged, stateVersion, counts, range: data.range, resources, fetchedAt: data.fetchedAt };
+  } catch (err) {
+    const message = String(err?.message || err);
+    await touchConnection(userId, 'garmin', { status: 'error', lastError: message }).catch(() => {});
+    const runId = await addSyncRun(userId, 'garmin', 'error', {}, message, {
+      startedAt, trigger,
+      resources: options.retryOf ? [{ resource: 'garmin', ok: false, imported: 0, error: message }] : undefined
+    });
+    return { ok: false, runId, status: 'error', trigger, error: message };
+  }
+}
+async function runGarminSync(userId, apiKey, options = {}) {
+  return dedupeSync(userId, 'garmin', async () => {
+    const result = await runGarminSyncInner(userId, apiKey, options);
+    await recordSyncOutcome(userId, 'garmin', result.ok && result.status === 'ok'
+      ? { ok: true, at: result.fetchedAt || new Date().toISOString() }
+      : { ok: false, error: result.error || 'Sync parziale: vedi cronologia.' });
+    return result;
+  });
+}
+
 /** Sorgenti MCP collegate, con URL e strumento scelti (letti dalla colonna scopes). */
 async function mcpSources(userId) {
   const conns = (await listConnections(userId)).filter((c) => isMcpProvider(c.provider));
@@ -553,6 +602,14 @@ async function executeNightly() {
     const apiKey = decryptSecret(conn.encryptedSecret);
     if (!apiKey || !conn.athleteRef) continue;
     const r = await runIntervalsSync(conn.userId, conn.athleteRef, apiKey, { trigger: 'scheduled' });
+    if (r.ok) out.synced += 1;
+    if (!r.ok || r.status !== 'ok') out.errors += 1;
+  }
+  const garminConns = await listGarminConnections();
+  for (const conn of garminConns) {
+    const apiKey = decryptSecret(conn.encryptedSecret);
+    if (!apiKey) continue;
+    const r = await runGarminSync(conn.userId, apiKey, { trigger: 'scheduled' });
     if (r.ok) out.synced += 1;
     if (!r.ok || r.status !== 'ok') out.errors += 1;
   }
@@ -1057,7 +1114,7 @@ async function handleRequest(req, res) {
   }
 
   if (method === 'POST') {
-    const syncPaths = ['/api/connections/intervals', '/api/connections/intervals/sync', '/api/connections/mcp/tools', '/api/connections/mcp', '/api/connections/mcp/sync', '/api/connections/mcp/oauth/start', '/api/connections/sync-runs/retry', '/api/connections/intervals/sync-runs/retry', '/api/connections/auto-sync'];
+    const syncPaths = ['/api/connections/intervals', '/api/connections/intervals/sync', '/api/connections/garmin', '/api/connections/garmin/sync', '/api/connections/mcp/tools', '/api/connections/mcp', '/api/connections/mcp/sync', '/api/connections/mcp/oauth/start', '/api/connections/sync-runs/retry', '/api/connections/intervals/sync-runs/retry', '/api/connections/auto-sync'];
     if (syncPaths.includes(p) && !enforceRateLimit(req, res, RATE_LIMITERS.sync, user.id)) return;
     if ((p === '/api/coach/accept' || p === '/api/teams/join') && !enforceRateLimit(req, res, RATE_LIMITERS.invite, user.id)) return;
     if (/^\/api\/chat\/threads\/[^/]+\/messages$/.test(p) && !enforceRateLimit(req, res, RATE_LIMITERS.chat, user.id)) return;
@@ -1266,6 +1323,35 @@ async function handleAuthed(req, res, url, p, method, user) {
     if (!result.ok) return sendError(res, 502, 'intervals', result.error || 'Sync Intervals.icu non riuscita.');
     return sendJson(res, 200, { ok: true, state: result.state, stateVersion: result.stateVersion ?? null, errors: result.resources.filter((r) => !r.ok).map((r) => `${r.resource}: ${r.error}`), fetchedAt: result.fetchedAt, counts: result.counts, range: result.range, status: result.status, runId: result.runId });
   }
+  if (p === '/api/connections/garmin' && method === 'POST') {
+    const body = await readJson(req);
+    const apiKey = String(body.apiKey || '').trim();
+    if (!apiKey) return sendError(res, 400, 'missing', 'Inserisci la chiave personale Garmin Connect.');
+    if (apiKey.length > 4096 || /\s/.test(apiKey)) return sendError(res, 400, 'bad_key', 'Chiave personale Garmin non valida: incollala senza spazi né a capo.');
+    const result = await runGarminSync(user.id, apiKey, { full: true, trigger: 'manual' });
+    if (!result.ok) return sendError(res, 502, 'garmin', result.error || 'Sync Garmin non riuscita.');
+    const failed = result.resources.filter((r) => !r.ok);
+    const conn = await saveConnection(user.id, 'garmin', {
+      category: 'training', authType: 'api_key', athleteRef: 'Garmin Connect',
+      encryptedSecret: encryptSecret(apiKey), encryptedToken: null, encryptedRefresh: null,
+      scopes: ['wellness', 'activities', 'backfill'], status: 'connected',
+      lastSyncAt: result.status === 'ok' ? result.fetchedAt : null,
+      lastError: failed.length ? resourceErrorList(failed) : null
+    });
+    await audit(user.id, 'connection.sync', 'garmin', conn?.id, { activities: result.counts?.activities?.added ?? 0 });
+    return sendJson(res, 200, { ok: true, connection: conn, state: result.state, stateVersion: result.stateVersion ?? null, errors: failed.map((r) => `${r.resource}: ${r.error}`), status: result.status, counts: result.counts, runId: result.runId });
+  }
+  if (p === '/api/connections/garmin/sync' && method === 'POST') {
+    const conn = await getConnection(user.id, 'garmin');
+    if (!conn) return sendError(res, 404, 'not_found', 'Collega prima Garmin Connect.');
+    const body = await readJson(req, 8 * 1024).catch(() => ({}));
+    const apiKey = decryptSecret(conn.encryptedSecret);
+    if (!apiKey) return sendError(res, 400, 'secret', 'Chiave Garmin non leggibile: ricollega Garmin Connect.');
+    const full = body?.full === true;
+    const result = await runGarminSync(user.id, apiKey, { full, trigger: 'manual' });
+    if (!result.ok) return sendError(res, 502, 'garmin', result.error || 'Sync Garmin non riuscita.');
+    return sendJson(res, 200, { ok: true, state: result.state, stateVersion: result.stateVersion ?? null, errors: result.resources.filter((r) => !r.ok).map((r) => `${r.resource}: ${r.error}`), fetchedAt: result.fetchedAt, counts: result.counts, range: result.range, status: result.status, runId: result.runId });
+  }
   if (p === '/api/connections/mcp/oauth/start' && method === 'POST') {
     const body = await readJson(req);
     const name = String(body.name || '').trim().slice(0, 60);
@@ -1435,6 +1521,12 @@ async function handleAuthed(req, res, url, p, method, user) {
         if (!apiKey || !full?.athleteRef) { results.push({ provider: conn.provider, skipped: 'credenziali' }); continue; }
         const r = await runIntervalsSync(user.id, full.athleteRef, apiKey, { trigger: 'scheduled' });
         results.push({ provider: conn.provider, ok: r.ok && r.status === 'ok', status: r.status, error: r.error || null });
+      } else if (conn.provider === 'garmin') {
+        const full = await getConnection(user.id, 'garmin');
+        const apiKey = full ? decryptSecret(full.encryptedSecret) : null;
+        if (!apiKey) { results.push({ provider: conn.provider, skipped: 'credenziali' }); continue; }
+        const r = await runGarminSync(user.id, apiKey, { trigger: 'scheduled' });
+        results.push({ provider: conn.provider, ok: r.ok && r.status === 'ok', status: r.status, error: r.error || null });
       } else if (isMcpProvider(conn.provider)) {
         const r = await runMcpSync(user.id, conn.provider, { trigger: 'scheduled' });
         results.push({ provider: conn.provider, ok: r.ok, status: r.status, error: r.error || null, toolResults: r.toolResults || [] });
@@ -1461,6 +1553,16 @@ async function handleAuthed(req, res, url, p, method, user) {
     if (isMcpProvider(target.provider)) {
       const result = await runMcpSync(user.id, target.provider, { trigger: 'manual' });
       if (!result.ok) return sendJson(res, 200, { ok: true, status: 'error', error: result.error, runId: result.runId || null, retriedRunId: target.id });
+      return sendJson(res, 200, { ok: true, state: result.state, stateVersion: result.stateVersion ?? null, status: result.status, counts: result.counts, range: result.range, runId: result.runId, retriedRunId: target.id });
+    }
+    if (target.provider === 'garmin') {
+      const conn = await getConnection(user.id, 'garmin');
+      if (!conn) return sendError(res, 404, 'not_found', 'Collega prima Garmin Connect.');
+      const apiKey = decryptSecret(conn.encryptedSecret);
+      if (!apiKey) return sendError(res, 400, 'secret', 'Chiave Garmin non leggibile: ricollega Garmin Connect.');
+      const oldest = target.range?.wellness?.oldest || target.range?.activities?.oldest || null;
+      const result = await runGarminSync(user.id, apiKey, { retryOf: oldest || undefined, full: !oldest, trigger: 'manual' });
+      if (!result.ok) return sendError(res, 502, 'garmin', result.error || 'Retry del sync non riuscito.');
       return sendJson(res, 200, { ok: true, state: result.state, stateVersion: result.stateVersion ?? null, status: result.status, counts: result.counts, range: result.range, runId: result.runId, retriedRunId: target.id });
     }
     const conn = await getConnection(user.id, target.provider);

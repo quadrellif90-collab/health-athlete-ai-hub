@@ -740,3 +740,22 @@ test('HTTP demo: SIGTERM chiude il processo con exit 0 (deploy senza tagli)', as
   const result = await Promise.race([exited, new Promise((resolve) => setTimeout(() => resolve(null), 5000))]);
   assert.deepEqual(result, { code: 0, signal: null });
 });
+
+test('HTTP demo: Garmin — chiave mancante o non valida e sync senza connessione in italiano', async () => {
+  const auth = { Authorization: 'Bearer demo:athlete' };
+  const post = (path, body) => fetch(`${base}${path}`, { method: 'POST', headers: mutatingHeaders(auth), body: JSON.stringify(body) });
+  const missing = await post('/api/connections/garmin', {});
+  assert.equal(missing.status, 400);
+  assert.equal((await missing.json()).error.message, 'Inserisci la chiave personale Garmin Connect.');
+  const spaced = await post('/api/connections/garmin', { apiKey: 'chiave con spazi' });
+  assert.equal(spaced.status, 400);
+  assert.match((await spaced.json()).error.message, /senza spazi né a capo/);
+  const sync = await post('/api/connections/garmin/sync', {});
+  assert.equal(sync.status, 404);
+  const syncBody = await sync.json();
+  assert.equal(syncBody.error.code, 'not_found');
+  assert.equal(syncBody.error.message, 'Collega prima Garmin Connect.');
+  const del = await fetch(`${base}/api/connections/garmin`, { method: 'DELETE', headers: mutatingHeaders(auth) });
+  assert.equal(del.status, 200);
+  assert.equal((await del.json()).ok, true);
+});

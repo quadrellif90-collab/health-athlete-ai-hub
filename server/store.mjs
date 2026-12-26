@@ -620,6 +620,12 @@ export async function listIntervalsConnections() {
   const data = await graphQLRequest('query { integration_connections(where: {provider: {_eq: "intervals"}}) { id user_id provider athlete_ref encrypted_secret status last_sync_at } }', {}, { admin: true });
   return rows(data, 'integration_connections').map((x) => ({ id: x.id, userId: x.user_id, provider: x.provider, athleteRef: x.athlete_ref, encryptedSecret: x.encrypted_secret, status: x.status, lastSyncAt: x.last_sync_at }));
 }
+/** Tutte le sorgenti Garmin collegate, per il sync notturno. */
+export async function listGarminConnections() {
+  if (!isGraphQL) return [...requireMem().connections.values()].filter((c) => c.provider === 'garmin' && !c.demo).map((c) => ({ ...c }));
+  const data = await graphQLRequest('query { integration_connections(where: {provider: {_eq: "garmin"}}) { id user_id provider athlete_ref encrypted_secret status last_sync_at } }', {}, { admin: true });
+  return rows(data, 'integration_connections').map((x) => ({ id: x.id, userId: x.user_id, provider: x.provider, athleteRef: x.athlete_ref, encryptedSecret: x.encrypted_secret, status: x.status, lastSyncAt: x.last_sync_at }));
+}
 /** Tutte le sorgenti MCP collegate, per il sync notturno. */
 export async function listMcpConnections() {
   if (!isGraphQL) return [...requireMem().connections.values()].filter((c) => String(c.provider || '').startsWith('mcp:') && !c.demo).map((c) => ({ ...c }));

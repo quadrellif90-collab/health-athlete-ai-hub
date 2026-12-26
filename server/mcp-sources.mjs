@@ -87,6 +87,7 @@ export function isMcpProvider(provider) {
 export function providerLabel(provider, name) {
   const p = String(provider || '');
   if (p === 'intervals') return 'Intervals.icu';
+  if (p === 'garmin') return 'Garmin Connect';
   if (isMcpProvider(p)) return String(name || '').trim() || `Server MCP ${p.slice(4)}`;
   return p || 'Sorgente';
 }
