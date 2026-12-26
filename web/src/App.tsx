@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type ComponentType, type FormEvent, type KeyboardEvent } from 'react';
+import { lazy, Suspense, useEffect, useId, useRef, useState, type ComponentType, type FormEvent, type KeyboardEvent } from 'react';
 import { installBannerMode, isIosSafari, isStandalone } from './pwa-install.mjs';
 import { pushEnvironment, pushLastText, subscribeOptions, subscriptionPayload } from './push.mjs';
 import { barcodeEnvironment, barcodeSupportMessage, cameraErrorMessage, createBarcodeDetector, pickBarcodeCode, rearCameraConstraints, stopCameraStream } from './barcode.mjs';
@@ -19,6 +19,7 @@ import { TODAY_CARDS, accountTodayCards, defaultTodayCards, moveTodayCard, norma
 import { DAY_NOTE_MAX_CHARS, dayNoteForDate, dayNoteSavedLabel, dayNoteTextError, normalizeDayNoteText, withDayNote } from './day-note.mjs';
 import { diaryCsv, diaryRows } from './diary-report.mjs';
 import { groupDayMeals } from './diary-groups.mjs';
+import { diaryMicroRows } from './diary-micros.mjs';
 import { diaryCalorieChart } from './diary-calories.mjs';
 // Viste pesanti caricate a richiesta: login e shell restano leggeri,
 // i chunk arrivano quando apri la sezione (cache immutabile sugli asset).
@@ -896,6 +897,34 @@ function BarcodeScanner({ onDetected, toast }: { onDetected: (code: string) => v
   );
 }
 
+/** Riga alimento del diario: macro compatti e pannello espandibile con fibre, zuccheri e sodio salvati. */
+function DiaryMealRow({ m, busy, removeMeal }: { m: Any; busy: string; removeMeal: (id: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
+  const micros = diaryMicroRows(m);
+  return (
+    <div className="diary-meal">
+      <div className="meal">
+        <div><strong>{m.name}</strong><span>{m.meal} · {fmt(m.kcal)} kcal · P {fmt(m.protein)} · C {fmt(m.carbs)} · G {fmt(m.fat)}</span></div>
+        <div className="diary-meal-actions">
+          <button type="button" className="diary-micro-toggle" aria-expanded={open} aria-controls={panelId} aria-label={`${open ? 'Nascondi' : 'Mostra'} fibre, zuccheri e sodio di ${m.name}`} title="Fibre, zuccheri e sodio" onClick={() => setOpen((value) => !value)}>
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
+          </button>
+          <button className="x" onClick={() => removeMeal(m.id)} disabled={!!busy} aria-busy={busy === `meal:${m.id}`} aria-label={`Elimina ${m.name}`}>{busy === `meal:${m.id}` ? '…' : '×'}</button>
+        </div>
+      </div>
+      <dl className="diary-micro-panel" id={panelId} aria-label={`Fibre, zuccheri e sodio di ${m.name}`} hidden={!open}>
+        {micros.map((micro) => (
+          <div className="diary-micro-item" key={micro.key}>
+            <dt>{micro.label}</dt>
+            <dd className={micro.available ? '' : 'missing'}>{micro.text}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
 function NutritionView({ state, save, toast, refresh, request, onRequestHandled, searchFocusKey }: { state: Any; save: (s: Any) => Promise<void>; toast: (s: string) => void; refresh: () => Promise<void>; request?: { nonce: number; subtab: string } | null; onRequestHandled?: (nonce: number) => void; searchFocusKey?: string }) {
   const [sub, setSub] = useState(() => (request && NUTRITION_SUBTABS.includes(request.subtab) ? request.subtab : 'piano'));
   const [q, setQ] = useState('');
@@ -1036,7 +1065,7 @@ function NutritionView({ state, save, toast, refresh, request, onRequestHandled,
           {mealGroups.groups.map((group: Any) => (
             <section className="diary-group" key={group.meal || 'altro'} aria-label={`${group.label}: ${fmt(group.totals.kcal)} kcal, P ${fmt(group.totals.protein)} g, C ${fmt(group.totals.carbs)} g, G ${fmt(group.totals.fat)} g`}>
               <div className="diary-group-head"><strong>{group.label}</strong><span className="mini">{fmt(group.totals.kcal)} kcal · P {fmt(group.totals.protein)} g · C {fmt(group.totals.carbs)} g · G {fmt(group.totals.fat)} g</span></div>
-              {group.items.map((m: Any) => <div className="meal" key={m.id}><div><strong>{m.name}</strong><span>{m.meal} · {fmt(m.kcal)} kcal · P {fmt(m.protein)} · C {fmt(m.carbs)} · G {fmt(m.fat)}</span></div><button className="x" onClick={() => removeMeal(m.id)} disabled={!!busy} aria-busy={busy === `meal:${m.id}`} aria-label={`Elimina ${m.name}`}>{busy === `meal:${m.id}` ? '…' : '×'}</button></div>)}
+              {group.items.map((m: Any) => <DiaryMealRow key={m.id} m={m} busy={busy} removeMeal={removeMeal} />)}
             </section>
           ))}
           <div className="diary-total" aria-label={`Totale giornata: ${fmt(mealGroups.totals.kcal)} kcal, P ${fmt(mealGroups.totals.protein)} g, C ${fmt(mealGroups.totals.carbs)} g, G ${fmt(mealGroups.totals.fat)} g`}>

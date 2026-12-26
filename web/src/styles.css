@@ -1677,6 +1677,24 @@ body {
 :root[data-density="compact"] .diary-group { margin-top: 9px; padding-top: 8px; }
 :root[data-density="compact"] .diary-total { margin-top: 9px; padding-top: 8px; }
 
+/* Micro-nutrienti espandibili per singolo alimento nel diario */
+.diary-meal { border-bottom: 1px solid var(--line); }
+.diary-meal:last-child { border-bottom: 0; }
+.diary-meal .meal { border-bottom: 0; }
+.diary-meal-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.diary-micro-toggle { width: 44px; height: 44px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 50%; background: var(--paper); color: var(--muted); flex: none; }
+.diary-micro-toggle svg { width: 18px; height: 18px; transition: transform 0.18s ease; }
+.diary-micro-toggle[aria-expanded="true"] { background: var(--moss); border-color: var(--moss); color: var(--on-accent); }
+.diary-micro-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+.diary-micro-panel { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0 0 10px; padding: 10px 12px; border: 1px solid var(--glass-edge); border-radius: var(--radius-sm); background: rgba(var(--ink-rgb), 0.04); }
+.diary-micro-panel[hidden] { display: none; }
+.diary-micro-item { min-width: 0; }
+.diary-micro-item dt { font-size: 11px; font-weight: 600; color: var(--muted); }
+.diary-micro-item dd { margin: 2px 0 0; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.diary-micro-item dd.missing { font-weight: 500; color: var(--muted); }
+:root[data-density="compact"] .diary-micro-panel { gap: 6px; padding: 8px 10px; margin-bottom: 8px; }
+@media (prefers-reduced-motion: reduce) { .diary-micro-toggle svg { transition: none !important; } }
+
 /* Grafico calorie degli ultimi 14 giorni nel Diario */
 .diary-calories-card { margin: 18px 0; }
 .diary-cal-chart { position: relative; margin-top: 6px; }
